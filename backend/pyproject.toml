@@ -1,0 +1,71 @@
+[project]
+name = "pitchfund-backend"
+version = "1.0.0"
+description = "PitchFund — simulated academic crowdfunding platform with a hint-only AI Pitch Coach and an evidence-cited AI Judge (FastAPI backend)."
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    # Web framework and server
+    "fastapi>=0.164",
+    "uvicorn[standard]>=0.54",
+    "python-multipart>=0.0.34",
+    "sse-starlette>=3.7",
+    # Settings and validation
+    "pydantic>=2.14",
+    "pydantic-settings>=2.16",
+    "email-validator>=2.2",
+    # Database: PostgreSQL + pgvector
+    "sqlalchemy[asyncio]>=2.1",
+    "asyncpg>=0.32",
+    "alembic>=1.20",
+    "pgvector>=0.5",
+    # Security
+    "argon2-cffi>=25.1",
+    # Document parsing (proposals, rubrics, briefs)
+    "pdfplumber>=0.11",
+    "python-docx>=1.2",
+    # Retrieval: local sentence-transformer embeddings via ONNX (no student text leaves the server)
+    "fastembed>=0.9",
+    "numpy>=2.2",
+    # Statistics for the evaluation studies (kappa, ICC, Spearman, Mann-Whitney)
+    "scipy>=1.14",
+    # Language model SDKs (official clients). Coach and Judge use different families (NFR3).
+    "anthropic>=2.10",
+    "openai>=3.55",
+    "google-genai>=3.5",
+    # HTTP + utilities
+    "httpx>=0.28",
+    "tenacity>=9.0",
+]
+
+[project.optional-dependencies]
+s3 = ["boto3>=1.40"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0",
+    "pytest-asyncio>=1.2",
+    "ruff>=0.14",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = [
+    "ignore::DeprecationWarning:pdfminer.*",
+    "ignore::DeprecationWarning:docx.*",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501", "B008"]
