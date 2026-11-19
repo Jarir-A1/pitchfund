@@ -11,7 +11,7 @@ import { Notice } from "@/components/ui/feedback";
 import { Checkbox, Field, Input, Kbd } from "@/components/ui/field";
 import { Avatar } from "@/components/ui/identity";
 import { api, ApiError } from "@/lib/api";
-import { homeFor, loadSignedInUser, useMe } from "@/lib/auth";
+import { homeFor, loadSignedInUser, safeNext, useMe } from "@/lib/auth";
 import { money } from "@/lib/format";
 
 type DemoAccounts = {
@@ -81,13 +81,12 @@ function LoginScreen() {
 
   // Already signed in: go home.
   useEffect(() => {
-    if (me) router.replace(params.get("next") || homeFor(me));
+    if (me) router.replace(safeNext(params.get("next")) ?? homeFor(me));
   }, [me, params, router]);
 
   const afterSignIn = async () => {
     const fresh = await loadSignedInUser(qc);
-    const next = params.get("next");
-    router.replace(next && next.startsWith("/") ? next : homeFor(fresh));
+    router.replace(safeNext(params.get("next")) ?? homeFor(fresh));
   };
 
   const login = useMutation({

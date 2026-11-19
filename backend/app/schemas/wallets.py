@@ -93,6 +93,7 @@ class WalletEntry(BaseModel):
     reversed: bool = Field(description="For an INVEST: true once it has been withdrawn or refunded.")
     can_withdraw: bool = Field(description="True when this investment can be withdrawn right now.")
     note: str | None = Field(description="Set on refunds, e.g. when the lecturer removed the team.")
+    listed: bool = Field(description="False when the pitch is no longer shown to you (removed or low-visibility).")
 
 
 class MyWallet(BaseModel):

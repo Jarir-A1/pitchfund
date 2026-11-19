@@ -13,6 +13,7 @@ export function judgingHref(id: string): string {
 export function stepHref(id: string, target: string): string {
   if (target === "judging" || target === "awards") return judgingHref(id);
   if (target === "brief") return campaignHref(id, "rubric");
+  if (target === "clone") return `/lecturer/campaigns/new?from=${id}`;
   if ((CAMPAIGN_TABS as readonly string[]).includes(target)) return campaignHref(id, target);
   return campaignHref(id);
 }

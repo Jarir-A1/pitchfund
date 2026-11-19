@@ -22,6 +22,7 @@ from tests.test_campaigns import (
     sse_events,
     wait_for_event,
 )
+from tests.test_rubric_api import upload as upload_rubric
 
 
 async def _ready_draft(factory, owner_db):
@@ -102,6 +103,30 @@ async def test_forward_path_sets_every_timestamp(client, factory, owner_db):
     assert row["opened_at"] <= row["funding_started_at"] <= row["locked_at"] <= row["review_started_at"]
     reasons = [e["payload"]["reason"] for e in await audit_rows(owner_db, campaign, "campaign.transition")]
     assert reasons == ["Moving to open", "Moving to funding", "Moving to locked", None]
+
+
+# =============================================================================
+# open -> funding: the rubric locks, so a newer version must be confirmed first
+# =============================================================================
+async def test_funding_waits_until_a_new_rubric_version_is_confirmed(client, factory, owner_db):
+    lecturer, campaign = await _ready_draft(factory, owner_db)
+    url = f"/api/campaigns/{campaign}"
+    await login(client, lecturer["email"])
+    assert (await _move(client, campaign, "open")).status_code == 200
+    draft = (await upload_rubric(client, url)).json()["rubric"]
+    assert draft["status"] == "parsed" and draft["version_no"] == 2
+
+    blocked = error_of(await _move(client, campaign, "funding"), 409, "PRECONDITIONS_NOT_MET")
+    assert blocked["details"]["problems"] == [
+        "A new rubric version is waiting for your check. Confirm it before you start the investment window."
+    ]
+    moves = {m["to"]: m for m in (await client.get(url)).json()["manage"]["transitions"]}
+    assert moves["funding"]["allowed"] is False and "new rubric version" in moves["funding"]["problems"][0]
+    assert await owner_db.fetchval("SELECT status FROM campaigns WHERE id = $1", campaign) == "open"
+
+    assert (await client.post(f"{url}/rubric/confirm")).status_code == 200
+    response = await _move(client, campaign, "funding")
+    assert response.status_code == 200, response.text
 
 
 # =============================================================================

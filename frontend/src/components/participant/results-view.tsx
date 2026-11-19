@@ -1,6 +1,6 @@
 "use client";
 
-import { Award as AwardIcon, Coins, Hourglass, MessageSquareWarning, Printer, ShieldCheck, Trophy } from "lucide-react";
+import { Archive, Award as AwardIcon, Coins, Hourglass, MessageSquareWarning, Printer, ShieldCheck, Trophy } from "lucide-react";
 import Link from "next/link";
 import { Crumbs } from "@/components/shell/crumbs";
 import { AwardBadge, Badge, StatusBadge } from "@/components/ui/badge";
@@ -79,7 +79,6 @@ function PodiumCard({ data }: { data: ResultsOut }) {
 
 function OwnScorecard({ own, total, lecturer }: { own: NonNullable<ResultsOut["own_team"]>; total: number; lecturer?: string }) {
   const card: Scorecard | null = own.scorecard;
-  const max = card?.criteria.reduce((s, c) => s + c.max_score, 0) ?? 0;
   return (
     <Card>
       <CardHeader
@@ -91,7 +90,7 @@ function OwnScorecard({ own, total, lecturer }: { own: NonNullable<ResultsOut["o
       <CardBody className="space-y-5">
         <StatRow>
           <Stat label="Your rank" value={own.rank ? `${own.rank} of ${total}` : "Not shown"} tone="award" />
-          {card && <Stat label="Rubric score" value={score(card.rubric_score, max || null)} />}
+          {card && <Stat label="Rubric score" value={score(card.rubric_score, 100)} hint="Weighted across all criteria, out of 100" />}
           {card && <Stat label="Version marked" value={card.submission_version ? `v${card.submission_version}` : "—"} />}
         </StatRow>
         {!own.rank && <p className="text-[13px] text-fg-muted">{lecturer ?? "Your lecturer"} chose not to show ranks to participants.</p>}
@@ -215,15 +214,22 @@ export function ResultsView({ cid, role }: { cid: string; role: Role }) {
   }
   if (isApiError(query.error, "RESULTS_NOT_PUBLISHED")) {
     const lecturerName = campaign.data?.lecturer_name ?? "The lecturer";
+    const archived = campaign.data?.status === "archived";
     return (
       <div className="space-y-5">
         <Crumbs items={crumbs} />
         <PageHeader eyebrow={campaign.data ? <StatusBadge status={campaign.data.status} /> : undefined} title="Results" description={campaign.data?.title} />
         <Card>
-          <EmptyState icon={Hourglass} title="Results are not published yet">
-            The AI Judge only proposes scores. {lecturerName} reads the evidence for each score and confirms the awards personally. Nothing is
-            final until then. This page updates by itself when the results go live.
-          </EmptyState>
+          {archived ? (
+            <EmptyState icon={Archive} title="Results were not published">
+              This campaign was archived without published results. It is now a read-only record.
+            </EmptyState>
+          ) : (
+            <EmptyState icon={Hourglass} title="Results are not published yet">
+              The AI Judge only proposes scores. {lecturerName} reads the evidence for each score and confirms the awards personally. Nothing is
+              final until then. This page updates by itself when the results go live.
+            </EmptyState>
+          )}
         </Card>
       </div>
     );

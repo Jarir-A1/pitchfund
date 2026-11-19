@@ -48,6 +48,8 @@ export default function Page() {
   const locked = !!status && PRE_JUDGING.includes(status);
   const evaluation = useEvaluation(id, !!status && !locked);
   const summary = evaluation.data;
+  // The backend records marks and verdicts only while locked, in review or published. An archived campaign is read-only.
+  const readOnly = status === "archived";
   const base = `/lecturer/campaigns/${id}`;
   const crumbs = [{ label: "Campaigns", href: "/lecturer" }, { label: campaign.data?.title ?? "Campaign", href: base }, { label: "Judging", href: `${base}/judging` }, { label: "Evaluation lab" }];
 
@@ -103,6 +105,12 @@ export default function Page() {
 
       {summary && (
         <div className="space-y-5">
+          {readOnly && (
+            <Notice tone="info" title="This campaign is archived">
+              The lab is read-only now. You can still read every result and export the data.
+            </Notice>
+          )}
+
           {summary.running.length > 0 && (
             <Card>
               <CardHeader title="Studies in progress" description="Each study is a set of judging runs. This page updates by itself." />
@@ -135,10 +143,10 @@ export default function Page() {
               <LengthSection cid={id} summary={summary} />
             </TabPanel>
             <TabPanel value="citations">
-              <CitationSection cid={id} summary={summary} />
+              <CitationSection cid={id} summary={summary} readOnly={readOnly} />
             </TabPanel>
             <TabPanel value="agreement">
-              <AgreementSection cid={id} summary={summary} />
+              <AgreementSection cid={id} summary={summary} readOnly={readOnly} />
             </TabPanel>
             <TabPanel value="fairness">
               <FairnessSection summary={summary} />

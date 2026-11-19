@@ -12,6 +12,9 @@ export type CampaignEvent = {
 
 const EVENT_TYPES = ["hello", "funding", "lifecycle", "submission", "judge_progress", "results", "settings"];
 
+/** Judge run states after which nothing more changes (backend RunStatus). */
+const RUN_FINISHED = ["completed", "failed", "cancelled"];
+
 /**
  * Subscribe to a campaign's live event stream (Server-Sent Events, IR 2.4.4).
  *
@@ -54,6 +57,13 @@ export function useCampaignEvents(campaignId: string | null | undefined, onEvent
           qc.invalidateQueries({ queryKey: ["me"] });
           qc.invalidateQueries({ queryKey: ["pitches", campaignId] });
           qc.invalidateQueries({ queryKey: ["room"] });
+          // Participant pages that change with the campaign's status or settings.
+          qc.invalidateQueries({ queryKey: ["pitch"] });
+          qc.invalidateQueries({ queryKey: ["wallet", campaignId] });
+          qc.invalidateQueries({ queryKey: ["submission"] });
+          qc.invalidateQueries({ queryKey: ["coach-limits"] });
+          qc.invalidateQueries({ queryKey: ["results", campaignId] });
+          qc.invalidateQueries({ queryKey: ["notice", campaignId] });
           break;
         case "submission":
           qc.invalidateQueries({ queryKey: ["submission"] });
@@ -61,7 +71,13 @@ export function useCampaignEvents(campaignId: string | null | undefined, onEvent
           break;
         case "judge_progress":
           qc.invalidateQueries({ queryKey: ["judging", campaignId] });
-          qc.invalidateQueries({ queryKey: ["judge-run"] });
+          // A finished run can move the campaign on and change the integrity report.
+          // Progress ticks only refresh the judging overview above.
+          if (RUN_FINISHED.includes(String(payload.data.status ?? ""))) {
+            qc.invalidateQueries({ queryKey: ["campaign", campaignId] });
+            qc.invalidateQueries({ queryKey: ["integrity", campaignId] });
+            qc.invalidateQueries({ queryKey: ["evaluation", campaignId] });
+          }
           break;
         case "results":
           qc.invalidateQueries({ queryKey: ["results", campaignId] });

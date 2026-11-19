@@ -15,6 +15,9 @@ import { money, num } from "@/lib/format";
 import { base, usePitches, type BrowseFilter, type PitchBrowse, type PitchBrowseCard, type Role, type SortKey } from "@/lib/queries/participant";
 import { pluralize } from "@/lib/utils";
 
+/** The pitches route refuses a longer search (q, max_length=100). */
+const SEARCH_MAX = 100;
+
 export function PitchCard({
   card,
   href,
@@ -121,7 +124,7 @@ export function PitchGrid({ cid, role }: { cid: string; role: Role }) {
   const [sort, setSort] = useState<SortKey | "">("");
 
   useEffect(() => {
-    const t = setTimeout(() => setQ(search.trim()), 250);
+    const t = setTimeout(() => setQ(search.trim().slice(0, SEARCH_MAX)), 250);
     return () => clearTimeout(t);
   }, [search]);
 
@@ -131,66 +134,31 @@ export function PitchGrid({ cid, role }: { cid: string; role: Role }) {
   const scaleMax = useMemo(() => Math.max(0, ...(data?.teams ?? []).map((t) => t.funding?.total ?? 0)), [data]);
   const filtering = q !== "" || filter !== "all";
 
-  if (query.isLoading) {
-    return (
-      <div className="space-y-5" aria-busy="true">
-        <Skeleton className="h-24" />
-        <Skeleton className="h-9 w-full" />
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <Skeleton key={i} className="h-56" />
-          ))}
-        </div>
-      </div>
-    );
-  }
-  if (query.isError || !data) {
-    return (
-      <Notice
-        tone="danger"
-        title="We could not load the pitches"
-        action={
-          <Button size="sm" variant="secondary" onClick={() => query.refetch()}>
-            Try again
-          </Button>
-        }
-      >
-        {errorMessage(query.error)}
-      </Notice>
-    );
-  }
-
-  return (
-    <div className="space-y-5">
-      <WalletStrip data={data} />
-
-      {!data.can_invest && data.invest_note && (
-        <Notice tone="info" title="Investing is not open to you right now">
-          {data.invest_note}
-        </Notice>
-      )}
-
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-        <div className="lg:w-80">
-          <Input
-            type="search"
-            placeholder="Search ideas and summaries"
-            aria-label="Search pitches"
-            leading={<Search />}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        <Segmented
-          label="Filter pitches"
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: "all", label: "All" },
-            { value: "backed", label: "Backed" },
-            { value: "not_backed", label: "Not yet" },
-          ]}
+  // The search and filter bar stays mounted while loading and after an error, so the viewer can change the search.
+  const filters = (
+    <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+      <div className="lg:w-80">
+        <Input
+          type="search"
+          placeholder="Search ideas and summaries"
+          aria-label="Search pitches"
+          leading={<Search />}
+          maxLength={SEARCH_MAX}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
         />
+      </div>
+      <Segmented
+        label="Filter pitches"
+        value={filter}
+        onChange={setFilter}
+        options={[
+          { value: "all", label: "All" },
+          { value: "backed", label: "Backed" },
+          { value: "not_backed", label: "Not yet" },
+        ]}
+      />
+      {data && (
         <div className="flex items-center gap-2 lg:ml-auto">
           <label htmlFor="pitch-sort" className="text-[13px] text-fg-muted">
             Sort by
@@ -203,46 +171,82 @@ export function PitchGrid({ cid, role }: { cid: string; role: Role }) {
             ))}
           </Select>
         </div>
-      </div>
+      )}
+    </div>
+  );
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-fg-muted" aria-live="polite">
-        <span>
-          Showing <span className="num font-medium text-fg">{num(data.teams.length)}</span> of {num(data.total_teams)} teams
-        </span>
-        <span>{data.funding_note}</span>
-      </div>
-      {data.sort_note && <Notice tone="neutral">{data.sort_note}</Notice>}
+  return (
+    <div className="space-y-5" aria-busy={query.isLoading || undefined}>
+      {data ? <WalletStrip data={data} /> : query.isLoading ? <Skeleton className="h-24" /> : null}
 
-      {data.teams.length === 0 ? (
-        <Card>
-          <EmptyState
-            icon={Users}
-            title={filtering ? "No pitches match" : "No pitches to show yet"}
-            action={
-              filtering ? (
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setSearch("");
-                    setFilter("all");
-                  }}
-                >
-                  Clear search and filter
-                </Button>
-              ) : undefined
-            }
-          >
-            {filtering ? "Try a different word, or show every team again." : "Pitches appear here as soon as teams write their idea."}
-          </EmptyState>
-        </Card>
-      ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {data.teams.map((t) => (
-            <li key={t.team_id} className="flex">
-              <PitchCard card={t} href={`${base(role, cid)}/teams/${t.team_id}`} scaleMax={scaleMax} totalsVisible={data.totals_visible} />
-            </li>
+      {data && !data.can_invest && data.invest_note && (
+        <Notice tone="info" title="Investing is not open to you right now">
+          {data.invest_note}
+        </Notice>
+      )}
+
+      {filters}
+
+      {query.isLoading ? (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Skeleton key={i} className="h-56" />
           ))}
-        </ul>
+        </div>
+      ) : query.isError || !data ? (
+        <Notice
+          tone="danger"
+          title="We could not load the pitches"
+          action={
+            <Button size="sm" variant="secondary" onClick={() => query.refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          {errorMessage(query.error)}
+        </Notice>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-fg-muted" aria-live="polite">
+            <span>
+              Showing <span className="num font-medium text-fg">{num(data.teams.length)}</span> of {num(data.total_teams)} teams
+            </span>
+            <span>{data.funding_note}</span>
+          </div>
+          {data.sort_note && <Notice tone="neutral">{data.sort_note}</Notice>}
+
+          {data.teams.length === 0 ? (
+            <Card>
+              <EmptyState
+                icon={Users}
+                title={filtering ? "No pitches match" : "No pitches to show yet"}
+                action={
+                  filtering ? (
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        setSearch("");
+                        setFilter("all");
+                      }}
+                    >
+                      Clear search and filter
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {filtering ? "Try a different word, or show every team again." : "Pitches appear here as soon as teams write their idea."}
+              </EmptyState>
+            </Card>
+          ) : (
+            <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {data.teams.map((t) => (
+                <li key={t.team_id} className="flex">
+                  <PitchCard card={t} href={`${base(role, cid)}/teams/${t.team_id}`} scaleMax={scaleMax} totalsVisible={data.totals_visible} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </div>
   );

@@ -67,15 +67,19 @@ export function OverrideDialog({
   }
 
   const id = `override-${criterion.criterion_id}`;
+  // Changing an existing hand mark still uses mark mode, because the criterion stays escalated.
+  const remark = mark && criterion.overridden;
   return (
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title={mark ? `Mark ${criterion.code} by hand` : `Override ${criterion.code} score`}
+      title={remark ? `Change your mark for ${criterion.code}` : mark ? `Mark ${criterion.code} by hand` : `Override ${criterion.code} score`}
       description={
-        mark
-          ? "The AI could not find a quotation it could verify. Give your own score for this criterion."
-          : `${criterion.title}. The AI scored ${fmtScore(criterion.ai_score, criterion.max_score)}. Your score replaces it in the totals.`
+        remark
+          ? `Your current mark is ${fmtScore(criterion.effective_score, criterion.max_score)}. Enter the new score and say why it changed.`
+          : mark
+            ? "The AI could not find a quotation it could verify. Give your own score for this criterion."
+            : `${criterion.title}. The AI scored ${fmtScore(criterion.ai_score, criterion.max_score)}. Your score replaces it in the totals.`
       }
       onSubmit={(e) => {
         e.preventDefault();

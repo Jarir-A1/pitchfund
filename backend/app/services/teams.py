@@ -25,7 +25,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import case, exists, func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -69,6 +69,7 @@ from app.services.access import (
 from app.services.accounts import InviteResult, ensure_user, invite_user, require_student_email
 from app.services.campaigns import days_left, lecturer_name, live_investments_by_team
 from app.services.funding import campaign_totals
+from app.services.ledger import net_stake
 from app.services.lifecycle import lock_campaign
 
 TEAM_PALETTE_SIZE = 8  # colour slots the interface cycles through for team avatars
@@ -185,19 +186,6 @@ async def _require_not_in_team(session: AsyncSession, campaign: Campaign, people
                 field=field,
                 details={"email": user.email, "team_name": taken[user.id]},
             )
-
-
-async def _net_stake(session: AsyncSession, campaign_id: uuid.UUID, user_id: uuid.UUID, team_id: uuid.UUID) -> int:
-    """Virtual dollars this user's wallet currently holds in the team (INVEST minus REVERSAL)."""
-    signed = case((LedgerEntry.entry_type == EntryType.INVEST.value, LedgerEntry.amount), else_=-LedgerEntry.amount)
-    value = (
-        await session.execute(
-            select(func.coalesce(func.sum(signed), 0))
-            .join(Wallet, Wallet.id == LedgerEntry.wallet_id)
-            .where(Wallet.campaign_id == campaign_id, Wallet.user_id == user_id, LedgerEntry.team_id == team_id)
-        )
-    ).scalar_one()
-    return int(value)
 
 
 async def _active_members(session: AsyncSession, team_id: uuid.UUID) -> list[TeamMember]:
@@ -520,7 +508,7 @@ async def add_member(s: Scope, team_id: uuid.UUID, email: str) -> tuple[Team, Ca
     if any(m.user_id == user.id for m in active):
         raise Conflict(f"{user.email} is already a member of this team.", code="ALREADY_MEMBER", field="email")
     await _require_not_in_team(s.session, campaign, [(user, "email")])
-    stake = await _net_stake(s.session, campaign.id, user.id, team.id)
+    stake = await net_stake(s.session, campaign.id, user.id, team.id)
     if stake > 0:
         raise Conflict(
             f"{user.email} has V${stake:,} invested in this team. They must withdraw it before joining, "

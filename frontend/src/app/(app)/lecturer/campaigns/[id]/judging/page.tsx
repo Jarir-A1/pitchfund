@@ -61,6 +61,9 @@ export default function Page() {
   const overview = judging.data;
   const flagged = integrity.data?.reciprocity.flagged_count ?? 0;
   const itemsToReview = integrity.data?.items_to_review ?? 0;
+  // Trust the backend's own check: after a reopen the scores shown can come from an out-of-date run.
+  const reviewMove = campaign.data?.manage?.transitions.find((t) => t.to === "review");
+  const canStartReview = status === "locked" && !!reviewMove?.allowed;
 
   const header = (
     <PageHeader
@@ -138,7 +141,7 @@ export default function Page() {
         <div className="space-y-5">
           {!published && <RunPanel campaignId={id} overview={overview} liveMessage={liveMessage} hasResults={overview.proposals.length > 0} />}
 
-          {status === "locked" && overview.proposals.length > 0 && (
+          {canStartReview && (
             <Notice
               tone="primary"
               title="The AI Judge has finished. Start your review."

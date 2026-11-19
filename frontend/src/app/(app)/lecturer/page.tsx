@@ -210,7 +210,7 @@ function CampaignCard({ c }: { c: CampaignListItem }) {
           <Stat size="sm" label="Backed" value={money(c.stats?.raised ?? 0)} tone="funding" />
           <Stat
             size="sm"
-            label={running ? "Days left" : "Closed"}
+            label={running ? "Days left" : c.status === "draft" ? "Closes" : "Closed"}
             value={running ? (c.days_left !== null ? Math.max(0, c.days_left) : "—") : date(c.closes_at)}
           />
         </div>

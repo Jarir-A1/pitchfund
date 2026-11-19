@@ -47,7 +47,8 @@ export function CampaignLayoutGuard({ children }: { children: ReactNode }) {
     );
   }
 
-  const needsNotice = campaign.data.viewer.notice_acknowledged === false;
+  // An archived campaign is a read-only record and its notice cannot be acknowledged, so it never blocks.
+  const needsNotice = campaign.data.viewer.notice_acknowledged === false && campaign.data.status !== "archived";
   return (
     <>
       {children}
@@ -69,6 +70,9 @@ function DataNoticeGate({ cid }: { cid: string }) {
     onError: (e) => toast.error(errorMessage(e)),
   });
 
+  // The server says there is nothing to acknowledge (already done, or not allowed now): do not lock the viewer out.
+  if (notice.data && notice.data.can_acknowledge === false) return null;
+
   return (
     <Dialog
       open
@@ -82,7 +86,7 @@ function DataNoticeGate({ cid }: { cid: string }) {
         <Button
           icon={<ShieldCheck />}
           loading={ack.isPending}
-          disabled={!notice.data || notice.data.can_acknowledge === false}
+          disabled={!notice.data}
           onClick={() => ack.mutate()}
         >
           I have read this
