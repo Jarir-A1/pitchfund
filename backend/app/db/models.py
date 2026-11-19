@@ -30,7 +30,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.config import settings
 from app.db.base import Base, created_at_col, enum_check, owner_fk, updated_at_col, uuid_pk
 from app.db.enums import (
-    AwardLabel,
     BackerVisibility,
     CampaignStatus,
     CitationVerdict,
@@ -39,7 +38,6 @@ from app.db.enums import (
     EntryType,
     FundingVisibility,
     HintStatus,
-    InvestorType,
     JobStatus,
     LanguageBackground,
     OverrideReason,
