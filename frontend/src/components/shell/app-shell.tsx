@@ -12,8 +12,7 @@ import { useConfirm } from "@/components/ui/dialog";
 import { Avatar } from "@/components/ui/identity";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { api, errorMessage } from "@/lib/api";
-import { homeFor, ME_KEY, ROLE_LABEL, useSignOut, type Me } from "@/lib/auth";
-import { daysLeft } from "@/lib/format";
+import { homeFor, loadSignedInUser, ROLE_LABEL, useSignOut, type Me } from "@/lib/auth";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useActiveCampaignId } from "./campaign-context";
@@ -40,6 +39,7 @@ function ShellInner({ me, children }: { me: Me; children: ReactNode }) {
   const membership = me.memberships.find((m) => m.campaign_id === cid) ?? null;
   const groups = navFor(me.user.role, cid, membership?.status);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing with browser storage / navigation after mount (not available during server rendering)
   useEffect(() => setNavOpen(false), [pathname]);
 
   return (
@@ -115,11 +115,14 @@ function Sidebar({
             <div className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-[0.07em] text-fg-subtle">{group.title}</div>
             <ul className="space-y-0.5">
               {group.items.map((item) => {
-                const [itemPath] = item.href.split("?");
+                const [itemPath, itemQuery] = item.href.split("?");
+                // Items that point at a tab of another page (e.g. ?tab=audit) are shortcuts:
+                // never highlight them, so only the page's own item is marked as current.
                 const active =
-                  pathname === itemPath ||
+                  !itemQuery &&
+                  (pathname === itemPath ||
                   (item.match ?? []).some((m) => m !== itemPath && pathname.startsWith(m)) ||
-                  (item.match?.includes(pathname) ?? false);
+                  (item.match?.includes(pathname) ?? false));
                 const Icon = item.icon;
                 return (
                   <li key={item.key}>
@@ -246,8 +249,7 @@ function AccountMenu({ me, compact, align = "end" }: { me: Me; compact?: boolean
   const switchAccount = useMutation({
     mutationFn: (demo_key: string) => api.post<Me>("/demo/switch", { demo_key }),
     onSuccess: async () => {
-      qc.clear();
-      const fresh = await qc.fetchQuery<Me | null>({ queryKey: ME_KEY, queryFn: () => api.get<Me>("/auth/me") });
+      const fresh = await loadSignedInUser(qc);
       toast.success(`Signed in as ${fresh?.user.full_name}`, { description: fresh ? ROLE_LABEL[fresh.user.role] : undefined });
       router.replace(homeFor(fresh));
     },
@@ -256,9 +258,8 @@ function AccountMenu({ me, compact, align = "end" }: { me: Me; compact?: boolean
   const resetDemo = useMutation({
     mutationFn: () => api.post("/demo/reset"),
     onSuccess: async () => {
-      qc.clear();
       toast.success("Demo data reset", { description: "Everything is back to the starting point." });
-      const fresh = await qc.fetchQuery<Me | null>({ queryKey: ME_KEY, queryFn: () => api.get<Me>("/auth/me").catch(() => null) });
+      const fresh = await loadSignedInUser(qc);
       router.replace(homeFor(fresh));
     },
     onError: (err) => toast.error(errorMessage(err)),

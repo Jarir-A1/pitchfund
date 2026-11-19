@@ -10,7 +10,7 @@ import { Drawer } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/feedback";
 import { Meter } from "@/components/ui/data";
 import { api, errorMessage } from "@/lib/api";
-import { ME_KEY, type Me } from "@/lib/auth";
+import { loadSignedInUser, type Me } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
 type TourStep = { id: string; title: string; hint: string; done: boolean; role: string; demo_key?: string | null; href?: string | null };
@@ -33,8 +33,7 @@ export function GuidedTour({ open, onOpenChange, me }: { open: boolean; onOpenCh
     onSuccess: async ({ step, switched }) => {
       onOpenChange(false);
       if (switched) {
-        qc.clear();
-        await qc.fetchQuery({ queryKey: ME_KEY, queryFn: () => api.get<Me>("/auth/me") });
+        await loadSignedInUser(qc);
         toast.info("Switched demo account", { description: `Now signed in as the ${step.role}.` });
       }
       if (step.href) router.push(step.href);

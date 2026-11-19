@@ -18,6 +18,7 @@ export function useActiveCampaignId(me: Me | null | undefined): string | null {
 
   useEffect(() => {
     try {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing with browser storage / navigation after mount (not available during server rendering)
       setRemembered(localStorage.getItem(KEY));
     } catch {
       /* storage unavailable */
@@ -31,6 +32,7 @@ export function useActiveCampaignId(me: Me | null | undefined): string | null {
       } catch {
         /* ignore */
       }
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing with browser storage / navigation after mount (not available during server rendering)
       setRemembered(fromUrl);
     }
   }, [fromUrl]);

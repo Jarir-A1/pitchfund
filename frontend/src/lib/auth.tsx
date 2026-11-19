@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useCallback } from "react";
 import { api, ApiError } from "@/lib/api";
@@ -48,6 +48,24 @@ export function useMe() {
     },
     staleTime: 60_000,
   });
+}
+
+/**
+ * Call after the signed-in identity changes (sign in, demo switch, accepted invite,
+ * password reset). Drops everything cached for the previous visitor, then loads the new
+ * user with a direct request. `fetchQuery` is not used on purpose: with the client's
+ * default staleTime it would hand back the cached "nobody signed in" from a moment ago.
+ */
+export async function loadSignedInUser(qc: QueryClient): Promise<Me | null> {
+  qc.clear();
+  let fresh: Me | null = null;
+  try {
+    fresh = await api.get<Me>("/auth/me");
+  } catch (err) {
+    if (!(err instanceof ApiError && err.status === 401)) throw err;
+  }
+  qc.setQueryData(ME_KEY, fresh);
+  return fresh;
 }
 
 /** Where each role lands after signing in. */

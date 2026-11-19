@@ -31,6 +31,7 @@ export function useTheme() {
 
   useEffect(() => {
     const initial = readChoice();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing with browser storage / navigation after mount (not available during server rendering)
     setChoice(initial);
     setResolved(resolve(initial));
     const media = window.matchMedia("(prefers-color-scheme: dark)");
