@@ -27,6 +27,7 @@ from app.api.routes import (
     investors,
     judging,
     me,
+    pitches,
     results,
     rubric,
     submissions,
@@ -44,7 +45,7 @@ from app.logging_setup import setup_logging
 log = logging.getLogger("pitchfund")
 
 ROUTERS = (
-    system, auth, me, admin, demo, campaigns, rubric, teams, submissions, wallets,
+    system, auth, me, admin, demo, campaigns, rubric, teams, submissions, wallets, pitches,
     investors, coach, judging, results, evaluation, integrity, audit, events, files,
 )
 

@@ -210,7 +210,7 @@ def _apply_overrides(spec: ModelSpec, cfg: Settings, role: str) -> ModelSpec:
     model = getattr(cfg, f"ai_{role}_model")
     fallback = getattr(cfg, f"ai_{role}_fallback_model")
     effort = getattr(cfg, f"ai_{role}_effort")
-    concurrency = getattr(cfg, "ai_judge_concurrency") if role == "judge" else None
+    concurrency = cfg.ai_judge_concurrency if role == "judge" else None
     if provider:
         provider = provider.strip().lower()
         if provider != spec.provider:
