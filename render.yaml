@@ -1,0 +1,46 @@
+# Render Blueprint for the PitchFund API (free tier friendly).
+# Render dashboard -> New -> Blueprint -> pick this repository.
+# The database is NOT created here: use a free Neon or Supabase Postgres (pgvector is
+# built in) and paste its connection string into DATABASE_URL when Render asks.
+services:
+  - type: web
+    name: pitchfund-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false   # postgresql+asyncpg://USER:PASSWORD@HOST/DBNAME
+      - key: DB_STATEMENT_CACHE_SIZE
+        value: "0"    # safe with connection poolers (Neon / Supabase)
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ENVIRONMENT
+        value: production
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: PUBLIC_BASE_URL
+        sync: false   # your Vercel URL, e.g. https://pitchfund.vercel.app
+      - key: ALLOWED_ORIGINS
+        sync: false   # same as PUBLIC_BASE_URL
+      - key: DEMO_MODE
+        value: "true"
+      - key: SEED_ON_STARTUP
+        value: "true"
+      - key: LOG_JSON
+        value: "true"
+      - key: AI_PRESET
+        value: auto
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: EMAIL_BACKEND
+        value: console

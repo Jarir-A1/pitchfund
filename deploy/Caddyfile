@@ -1,0 +1,10 @@
+# HTTPS in front of the web app. Caddy obtains and renews certificates automatically.
+{$DOMAIN} {
+	encode gzip zstd
+	# Live funding updates (Server-Sent Events) must not be buffered.
+	@events path /api/campaigns/*/events
+	reverse_proxy @events frontend:3000 {
+		flush_interval -1
+	}
+	reverse_proxy frontend:3000
+}

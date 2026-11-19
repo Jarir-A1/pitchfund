@@ -1,0 +1,77 @@
+# PitchFund - the whole platform in containers (IR 2.4.10: reproducible deployment).
+#
+#   1. copy .env.example to .env and fill in what you need (API keys are optional)
+#   2. docker compose up --build
+#   3. open http://localhost:3000
+#
+# On a server with a domain name, add HTTPS with:  docker compose --profile https up -d --build
+# (set DOMAIN in .env and point the domain's DNS A record at the server first).
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pitchfund
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pitchfund-local-password}
+      POSTGRES_DB: pitchfund
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pitchfund -d pitchfund"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+asyncpg://pitchfund:${POSTGRES_PASSWORD:-pitchfund-local-password}@db:5432/pitchfund
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
+      ALLOWED_ORIGINS: ${PUBLIC_BASE_URL:-http://localhost:3000}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SEED_ON_STARTUP: ${SEED_ON_STARTUP:-true}
+      DEMO_MODE: ${DEMO_MODE:-true}
+      LOG_JSON: "true"
+    volumes:
+      - uploads:/app/data/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        BACKEND_INTERNAL_URL: http://backend:8000
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      - backend
+
+  # Optional HTTPS reverse proxy with automatic Let's Encrypt certificates.
+  caddy:
+    image: caddy:2
+    profiles: ["https"]
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - frontend
+
+volumes:
+  pgdata:
+  uploads:
+  caddy_data:
