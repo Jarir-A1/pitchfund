@@ -72,6 +72,13 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         from app.worker.runner import start_worker
 
         await start_worker()
+    if settings.environment != "test":
+        # Load the embedding model in the background so the first upload is not slow.
+        import asyncio
+
+        from app.rag import embeddings
+
+        asyncio.get_running_loop().create_task(embeddings.warmup())
     try:
         yield
     finally:

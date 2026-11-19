@@ -156,6 +156,33 @@ class Settings(BaseSettings):
     def _csv_lists(cls, value: object) -> object:
         return _split_csv(value)
 
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _normalise_database_url(cls, value: object) -> object:
+        """Accept the connection string exactly as Neon/Supabase/Render show it.
+
+        postgres:// or postgresql://  -> postgresql+asyncpg://
+        ?sslmode=require              -> ?ssl=require   (asyncpg's name for it)
+        channel_binding=...           -> removed (asyncpg negotiates it itself)
+        """
+        if not isinstance(value, str):
+            return value
+        from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+        url = value.strip()
+        for prefix in ("postgres://", "postgresql://"):
+            if url.startswith(prefix):
+                url = "postgresql+asyncpg://" + url[len(prefix):]
+        parts = urlsplit(url)
+        query = []
+        for key, val in parse_qsl(parts.query, keep_blank_values=True):
+            if key == "channel_binding":
+                continue
+            if key == "sslmode":
+                key = "ssl"
+            query.append((key, val))
+        return urlunsplit(parts._replace(query=urlencode(query)))
+
     @property
     def is_production(self) -> bool:
         return self.environment == "production"

@@ -395,7 +395,8 @@ class TeamMember(Base):
     removed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
 
     team: Mapped[Team] = relationship(back_populates="members")
-    user: Mapped[User] = relationship()
+    # team_members has two FKs to users (user_id, owner_lecturer_id): name the one we follow.
+    user: Mapped[User] = relationship(foreign_keys=[user_id])
 
 
 class Submission(Base):

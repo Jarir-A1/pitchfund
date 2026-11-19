@@ -1,0 +1,57 @@
+{
+  "description": "Relevance labels for the retrieval benchmark. For each proposal and rubric criterion, passages copied verbatim from the proposal that a marker would cite as evidence for that criterion.",
+  "rubric": "rubric.md",
+  "proposals": {
+    "campuscrate": {
+      "file": "proposal_campuscrate.md",
+      "relevant": {
+        "C1": [
+          "According to the Ministry of Higher Education statistics for 2024, the four universities in this area enrol about 38,000 students",
+          "We compared CampusCrate with three kinds of competitors on price per meal, preparation time, flexibility and student focus.",
+          "No current provider designs kits for a shared student kitchen with a single pan"
+        ],
+        "C2": [
+          "Our forecast is based on the following assumptions.",
+          "Revenue is forecast at RM 520,000 in year one, RM 1.48 million in year two and RM 2.71 million in year three.",
+          "we need about 6,500 meals a month to break even"
+        ],
+        "C3": [
+          "Daniel Lim (Software Engineering) builds and maintains the ordering app and the delivery routing.",
+          "None of us has run a commercial kitchen, so we will hire an experienced kitchen supervisor part-time",
+          "Packing happens on Saturday in the rented commercial kitchen, which already holds the required food premises licence.",
+          "In month two we will run a paid pilot with 100 students in two condominiums."
+        ],
+        "C4": [
+          "The first is food safety: a contamination incident would destroy trust.",
+          "The second is supplier price increases, which are likely and of medium impact",
+          "The fourth is legal compliance with food labelling and personal data rules"
+        ]
+      }
+    },
+    "reloop": {
+      "file": "proposal_reloop.md",
+      "relevant": {
+        "C1": [
+          "At our own university there are 4,300 students in these programmes.",
+          "the total opportunity is close to RM 2.9 million a year",
+          "Facebook marketplace groups and Carousell let students sell used items"
+        ],
+        "C2": [
+          "We assume 600 rentals in year one, 1,800 in year two and 3,600 in year three",
+          "On these assumptions income is RM 54,000 in the first year, RM 168,000 in the second and RM 345,000 in the third.",
+          "The point at which income pays for all monthly costs is about 105 rentals per month"
+        ],
+        "C3": [
+          "Mei Ling Tan studies Industrial Design and decides which equipment to stock",
+          "none of us knows how to repair electronics, so we have agreed a repair arrangement",
+          "The counter is open from 11 am to 3 pm on weekdays"
+        ],
+        "C4": [
+          "Damaged or stolen equipment is the most likely problem and would cost us money directly",
+          "A third danger is that the university changes its policy and does not let us keep a counter in the student centre",
+          "there are legal questions about rental contracts and about storing student card numbers"
+        ]
+      }
+    }
+  }
+}

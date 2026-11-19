@@ -124,6 +124,9 @@ def translate_db_error(exc: BaseException) -> AppError | None:
     if match and match.group(1) in _DB_CODES:
         status, code, message = _DB_CODES[match.group(1)]
         return AppError(message, code=code, status_code=status, details={"db": match.group(1)})
+    lowered_text = text.lower()
+    if "invalid byte sequence" in lowered_text or "0x00" in lowered_text or "unsupported unicode escape" in lowered_text:
+        return AppError("The text contains characters that are not allowed.", code="VALIDATION_ERROR", status_code=422)
     if isinstance(exc, IntegrityError):
         lowered = text.lower()
         if "unique" in lowered or "duplicate key" in lowered:
