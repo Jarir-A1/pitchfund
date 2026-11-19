@@ -97,6 +97,17 @@ class JobContext:
 
 Handler = Callable[[JobInfo, JobContext], Awaitable[JobOutcome]]
 HANDLERS: dict[str, Handler] = {}
+FailureHook = Callable[[JobInfo, str], Awaitable[None]]
+# Called once when a job has finally failed (after its last attempt).
+FAILURE_HOOKS: dict[str, FailureHook] = {}
+
+
+def on_failure(kind: str) -> Callable[[FailureHook], FailureHook]:
+    def register(fn: FailureHook) -> FailureHook:
+        FAILURE_HOOKS[str(kind)] = fn
+        return fn
+
+    return register
 
 
 def handler(kind: str) -> Callable[[Handler], Handler]:

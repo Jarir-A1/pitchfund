@@ -30,7 +30,7 @@ from sqlalchemy import text
 from app.ai.base import ProviderConfigError, ProviderUnavailable
 from app.config import settings
 from app.db.session import SecurityContext, tenant_session
-from app.worker.queue import HANDLERS, JobContext, JobInfo, JobOutcome
+from app.worker.queue import FAILURE_HOOKS, HANDLERS, JobContext, JobInfo, JobOutcome
 
 log = logging.getLogger("pitchfund.worker")
 
@@ -102,9 +102,9 @@ async def _finish(job: JobInfo, outcome: JobOutcome) -> None:
         await session.execute(
             text(
                 """
-                UPDATE jobs SET status = :s, run_after = :ra, locked_at = NULL, locked_by = NULL,
+                UPDATE jobs SET status = CAST(:s AS varchar), run_after = :ra, locked_at = NULL, locked_by = NULL,
                        last_error = :err, updated_at = now(),
-                       finished_at = CASE WHEN :s IN ('done', 'failed') THEN now() ELSE NULL END,
+                       finished_at = CASE WHEN CAST(:s AS varchar) IN ('done', 'failed') THEN now() ELSE NULL END,
                        progress = CASE WHEN CAST(:p AS jsonb) IS NULL THEN progress ELSE CAST(:p AS jsonb) END
                  WHERE id = :id
                 """
@@ -117,6 +117,13 @@ async def _finish(job: JobInfo, outcome: JobOutcome) -> None:
                 "id": job.id,
             },
         )
+    if status == "failed" and job.kind in FAILURE_HOOKS:
+        # Let the owner of the job kind clean up (e.g. mark a proposal 'failed' instead of
+        # leaving it 'processing' for ever).
+        try:
+            await FAILURE_HOOKS[job.kind](job, outcome.message or "failed")
+        except Exception:  # pragma: no cover - logged, never fatal
+            log.exception("failure hook for job %s raised", job.id)
 
 
 async def run_job(job: JobInfo) -> JobOutcome:

@@ -18,6 +18,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
+from pydantic import AfterValidator
 from sqlalchemy import func, select
 
 from app.api.deps import Scope, scoped
@@ -30,11 +31,24 @@ router = APIRouter(tags=["audit"])
 
 # scope="function": the transaction ends before the response is sent (see routes/campaigns.py).
 LecturerScope = Annotated[Scope, Depends(scoped("lecturer"), scope="function")]
+_ACTION_CHARS = re.compile(r"^[A-Za-z0-9_.]*$")
+
+
+def _action_prefix(value: str | None) -> str | None:
+    """Action names are dotted words (core/audit.py), so anything else cannot match. Checking
+    here also keeps characters PostgreSQL rejects (e.g. NUL) from turning into a 500."""
+    if value is not None and not _ACTION_CHARS.match(value):
+        raise ValueError("Filter by an action name such as 'team.' or 'ledger.invest' (letters, digits, '_' and '.').")
+    return value
+
+
 ActionFilter = Annotated[
     str | None,
     Query(max_length=80, description="Only actions starting with this text, e.g. 'team.' or 'campaign.transition'."),
+    AfterValidator(_action_prefix),
 ]
 MAX_PAGE = 200
+PG_BIGINT_MAX = 2**63 - 1  # audit_log.id is BIGINT; a larger before_id cannot even be sent to PostgreSQL
 
 
 # --------------------------------------------------------------------------- plain-English summaries
@@ -219,7 +233,7 @@ async def list_audit(
     s: LecturerScope,
     action: ActionFilter = None,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE, description="Entries per page (at most 200).")] = 50,
-    before_id: Annotated[int | None, Query(ge=1, description="Return entries older than this id.")] = None,
+    before_id: Annotated[int | None, Query(ge=1, le=PG_BIGINT_MAX, description="Return entries older than this id.")] = None,
 ) -> AuditPage:
     campaign = await _owned_campaign(s, campaign_id)
     rows = await _entries(s, campaign, action=action, before_id=before_id, limit=limit + 1)

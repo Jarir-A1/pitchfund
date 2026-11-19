@@ -13,6 +13,15 @@ from app.schemas.campaigns import MAX_MONEY
 from app.schemas.teams import Email, InviteOut
 
 
+def _no_control_characters(value: str | None) -> str | None:
+    """Names, organisations and emails are single lines of text. PostgreSQL cannot store a
+    NUL character at all, so without this check such input reached the database and
+    failed as a 500 instead of a form error (found by tests/test_investors.py)."""
+    if value is not None and any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise ValueError("Remove the invisible control characters (for example from a copy and paste).")
+    return value
+
+
 def _full_name(value: str) -> str:
     if not value.strip():
         raise ValueError("Enter the investor's full name.")
@@ -28,10 +37,10 @@ def _opening(value: int) -> int:
 class InvestorInviteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    full_name: Annotated[str, Field(max_length=200), AfterValidator(_full_name)]
-    email: Email
+    full_name: Annotated[str, Field(max_length=200), AfterValidator(_no_control_characters), AfterValidator(_full_name)]
+    email: Annotated[Email, AfterValidator(_no_control_characters)]
     investor_type: InvestorType
-    organisation: Annotated[str, Field(max_length=200)] | None = None
+    organisation: Annotated[str, Field(max_length=200), AfterValidator(_no_control_characters)] | None = None
     opening_balance: Annotated[int, AfterValidator(_opening)] | None = Field(
         None, description="Virtual dollars for this investor; defaults to the campaign's investor opening balance."
     )

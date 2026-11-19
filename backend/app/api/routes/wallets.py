@@ -41,6 +41,9 @@ router = APIRouter(tags=["wallets"])
 ParticipantScope = Annotated[Scope, Depends(scoped("student", "investor"), scope="function")]
 LecturerScope = Annotated[Scope, Depends(scoped("lecturer"), scope="function")]
 MAX_PAGE = 200
+# OFFSET is a BIGINT in PostgreSQL: a larger value cannot be sent at all and used to end
+# in a 500 instead of a validation error (found by tests/test_ledger_api.py).
+PG_BIGINT_MAX = 2**63 - 1
 
 
 @router.get("/campaigns/{campaign_id}/wallet", response_model=MyWallet, summary="My wallet in a campaign")
@@ -86,7 +89,7 @@ async def campaign_ledger(
     campaign_id: uuid.UUID,
     s: LecturerScope,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE, description="Entries per page (at most 200).")] = 50,
-    offset: Annotated[int, Query(ge=0, description="Entries to skip (newest first).")] = 0,
+    offset: Annotated[int, Query(ge=0, le=PG_BIGINT_MAX, description="Entries to skip (newest first).")] = 0,
     team_id: Annotated[uuid.UUID | None, Query(description="Only entries into this team.")] = None,
     user_id: Annotated[uuid.UUID | None, Query(description="Only entries of this wallet owner.")] = None,
     entry_type: Annotated[EntryKind | None, Query(description="INVEST or REVERSAL.")] = None,

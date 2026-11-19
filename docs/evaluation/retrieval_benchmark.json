@@ -1,0 +1,206 @@
+{
+  "rows": [
+    {
+      "model": "BAAI/bge-small-en-v1.5",
+      "window": 700,
+      "overlap": 120,
+      "mode": "vector",
+      "recall_at_1": 0.5,
+      "recall_at_3": 0.958,
+      "mrr": 0.792,
+      "text_share_at_3": 0.841,
+      "chunks_per_proposal": 3.5,
+      "queries": 8
+    },
+    {
+      "model": "-",
+      "window": 700,
+      "overlap": 120,
+      "mode": "lexical",
+      "recall_at_1": 0.583,
+      "recall_at_3": 1.0,
+      "mrr": 0.812,
+      "text_share_at_3": 0.893,
+      "chunks_per_proposal": 3.5,
+      "queries": 8
+    },
+    {
+      "model": "BAAI/bge-small-en-v1.5",
+      "window": 700,
+      "overlap": 120,
+      "mode": "hybrid",
+      "recall_at_1": 0.708,
+      "recall_at_3": 1.0,
+      "mrr": 0.854,
+      "text_share_at_3": 0.881,
+      "chunks_per_proposal": 3.5,
+      "queries": 8
+    },
+    {
+      "model": "BAAI/bge-small-en-v1.5",
+      "window": 350,
+      "overlap": 60,
+      "mode": "vector",
+      "recall_at_1": 0.427,
+      "recall_at_3": 0.875,
+      "mrr": 0.823,
+      "text_share_at_3": 0.48,
+      "chunks_per_proposal": 6.5,
+      "queries": 8
+    },
+    {
+      "model": "-",
+      "window": 350,
+      "overlap": 60,
+      "mode": "lexical",
+      "recall_at_1": 0.5,
+      "recall_at_3": 0.958,
+      "mrr": 0.854,
+      "text_share_at_3": 0.479,
+      "chunks_per_proposal": 6.5,
+      "queries": 8
+    },
+    {
+      "model": "BAAI/bge-small-en-v1.5",
+      "window": 350,
+      "overlap": 60,
+      "mode": "hybrid",
+      "recall_at_1": 0.51,
+      "recall_at_3": 0.958,
+      "mrr": 0.875,
+      "text_share_at_3": 0.473,
+      "chunks_per_proposal": 6.5,
+      "queries": 8
+    },
+    {
+      "model": "BAAI/bge-small-en-v1.5",
+      "window": 250,
+      "overlap": 50,
+      "mode": "vector",
+      "recall_at_1": 0.438,
+      "recall_at_3": 0.75,
+      "mrr": 0.775,
+      "text_share_at_3": 0.355,
+      "chunks_per_proposal": 9.5,
+      "queries": 8
+    },
+    {
+      "model": "-",
+      "window": 250,
+      "overlap": 50,
+      "mode": "lexical",
+      "recall_at_1": 0.375,
+      "recall_at_3": 0.833,
+      "mrr": 0.781,
+      "text_share_at_3": 0.335,
+      "chunks_per_proposal": 9.5,
+      "queries": 8
+    },
+    {
+      "model": "BAAI/bge-small-en-v1.5",
+      "window": 250,
+      "overlap": 50,
+      "mode": "hybrid",
+      "recall_at_1": 0.479,
+      "recall_at_3": 0.958,
+      "mrr": 0.854,
+      "text_share_at_3": 0.331,
+      "chunks_per_proposal": 9.5,
+      "queries": 8
+    },
+    {
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "window": 700,
+      "overlap": 120,
+      "mode": "vector",
+      "recall_at_1": 0.375,
+      "recall_at_3": 0.875,
+      "mrr": 0.688,
+      "text_share_at_3": 0.857,
+      "chunks_per_proposal": 3.5,
+      "queries": 8
+    },
+    {
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "window": 700,
+      "overlap": 120,
+      "mode": "hybrid",
+      "recall_at_1": 0.417,
+      "recall_at_3": 1.0,
+      "mrr": 0.708,
+      "text_share_at_3": 0.904,
+      "chunks_per_proposal": 3.5,
+      "queries": 8
+    },
+    {
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "window": 350,
+      "overlap": 60,
+      "mode": "vector",
+      "recall_at_1": 0.354,
+      "recall_at_3": 0.958,
+      "mrr": 0.771,
+      "text_share_at_3": 0.474,
+      "chunks_per_proposal": 6.5,
+      "queries": 8
+    },
+    {
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "window": 350,
+      "overlap": 60,
+      "mode": "hybrid",
+      "recall_at_1": 0.562,
+      "recall_at_3": 0.917,
+      "mrr": 0.938,
+      "text_share_at_3": 0.476,
+      "chunks_per_proposal": 6.5,
+      "queries": 8
+    },
+    {
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "window": 250,
+      "overlap": 50,
+      "mode": "vector",
+      "recall_at_1": 0.417,
+      "recall_at_3": 0.792,
+      "mrr": 0.844,
+      "text_share_at_3": 0.318,
+      "chunks_per_proposal": 9.5,
+      "queries": 8
+    },
+    {
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "window": 250,
+      "overlap": 50,
+      "mode": "hybrid",
+      "recall_at_1": 0.5,
+      "recall_at_3": 0.917,
+      "mrr": 0.938,
+      "text_share_at_3": 0.334,
+      "chunks_per_proposal": 9.5,
+      "queries": 8
+    }
+  ],
+  "best": {
+    "model": "sentence-transformers/all-MiniLM-L6-v2",
+    "window": 350,
+    "overlap": 60,
+    "mode": "hybrid",
+    "recall_at_1": 0.562,
+    "recall_at_3": 0.917,
+    "mrr": 0.938,
+    "text_share_at_3": 0.476,
+    "chunks_per_proposal": 6.5,
+    "queries": 8
+  },
+  "embedding_ms_per_chunk": {
+    "BAAI/bge-small-en-v1.5": 65.48,
+    "sentence-transformers/all-MiniLM-L6-v2": 25.17
+  },
+  "queries": 8,
+  "proposal_words": {
+    "campuscrate": 1419,
+    "reloop": 1371
+  },
+  "rrf_k": 60
+}

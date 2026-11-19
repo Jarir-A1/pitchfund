@@ -40,7 +40,9 @@ _QUEUE_SIZE = 200
 
 
 def _asyncpg_dsn() -> str:
-    return settings.database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    # The SQLAlchemy URL uses asyncpg's keyword "ssl"; a raw DSN expects "sslmode".
+    dsn = settings.database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    return dsn.replace("?ssl=", "?sslmode=").replace("&ssl=", "&sslmode=")
 
 
 async def publish(session: AsyncSession, campaign_id: uuid.UUID, event_type: str, data: dict[str, Any] | None = None) -> None:
