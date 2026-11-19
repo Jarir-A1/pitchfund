@@ -18,6 +18,8 @@ const ORDER = ["draft", "open", "funding", "locked", "review", "published", "arc
 
 export function LifecycleTimeline({ campaign }: { campaign: CampaignDetail }) {
   const current = ORDER.indexOf(campaign.status);
+  // A campaign can be archived early, so an archived campaign only ticks the steps it really reached.
+  const archived = campaign.status === "archived";
   return (
     <Card>
       <CardHeader title="What happens next" description={campaign.status_description} />
@@ -25,8 +27,8 @@ export function LifecycleTimeline({ campaign }: { campaign: CampaignDetail }) {
         <ol className="space-y-0">
           {STEPS.map((s, i) => {
             const idx = ORDER.indexOf(s.key);
-            const state = idx < current ? "done" : idx === current ? "current" : "todo";
             const when = campaign.timeline[s.at] as string | null;
+            const state = archived && !when ? "skipped" : idx < current ? "done" : idx === current ? "current" : "todo";
             return (
               <li key={s.key} className="relative flex gap-3 pb-5 last:pb-0" aria-current={state === "current" ? "step" : undefined}>
                 {i < STEPS.length - 1 && <span className="absolute left-[10px] top-6 h-[calc(100%-18px)] w-px bg-line" aria-hidden />}
@@ -35,7 +37,7 @@ export function LifecycleTimeline({ campaign }: { campaign: CampaignDetail }) {
                     "relative mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border text-[10px]",
                     state === "done" && "border-success bg-success text-on-fill",
                     state === "current" && "border-primary bg-primary text-on-fill",
-                    state === "todo" && "border-line-strong bg-surface text-fg-subtle",
+                    (state === "todo" || state === "skipped") && "border-line-strong bg-surface text-fg-subtle",
                   )}
                   aria-hidden
                 >
@@ -43,8 +45,9 @@ export function LifecycleTimeline({ campaign }: { campaign: CampaignDetail }) {
                 </span>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className={cn("text-[13.5px] font-semibold", state === "todo" && "text-fg-muted")}>{s.title}</h3>
+                    <h3 className={cn("text-[13.5px] font-semibold", (state === "todo" || state === "skipped") && "text-fg-muted")}>{s.title}</h3>
                     {state === "current" && <span className="text-[12px] font-medium text-link">You are here</span>}
+                    {state === "skipped" && <span className="text-[12px] text-fg-subtle">Not reached</span>}
                     {when && state !== "todo" && <span className="text-[12px] text-fg-subtle">{date(when)}</span>}
                   </div>
                   <p className="text-[13px] text-fg-muted">{s.text}</p>

@@ -6604,6 +6604,11 @@ export interface components {
              * @description Set on refunds, e.g. when the lecturer removed the team.
              */
             note: string | null;
+            /**
+             * Listed
+             * @description False when the pitch is no longer shown to you (removed or low-visibility).
+             */
+            listed: boolean;
         };
         /**
          * WalletHolding

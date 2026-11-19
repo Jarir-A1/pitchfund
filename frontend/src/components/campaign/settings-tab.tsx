@@ -90,7 +90,8 @@ function fromCampaign(c: CampaignDetail): Form {
     min_distinct_allocations: String(c.min_distinct_allocations),
     exclude_incomplete_wallets: c.exclude_incomplete_wallets,
     scoring_mode: c.scoring_mode,
-    funding_percent: Math.round(c.funding_weight * 100) || (c.scoring_mode === "graded" ? 10 : 10),
+    // A graded campaign shows its real weight, even 0%. A separate prize stores 0 by design, so the slider starts at the usual 10%.
+    funding_percent: c.scoring_mode === "graded" ? Math.round(c.funding_weight * 100) : 10,
     funding_visibility: c.funding_visibility,
     funding_threshold: String(c.manage?.funding_threshold ?? 10),
     backer_visibility: c.backer_visibility,

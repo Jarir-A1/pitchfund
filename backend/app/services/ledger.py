@@ -26,8 +26,9 @@ import uuid
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import func, select, text
+from sqlalchemy import case, func, select, text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.api.deps import Scope
@@ -73,7 +74,8 @@ MONEY_ROLES = ("student", "investor")
 
 
 # =============================================================================
-# Small shared helpers (also used by services.pitches, services.integrity and the SSE route)
+# Small shared helpers (also used by services.pitches, services.integrity, services.teams,
+# services.auth and the SSE route)
 # =============================================================================
 def format_vd(amount: int) -> str:
     """Money as the interface writes it, e.g. V$1,250."""
@@ -96,6 +98,20 @@ async def require_campaign_viewer(s: Scope, campaign_id: uuid.UUID) -> Campaign:
             code="INVESTORS_DISABLED",
         )
     return await require_participant(s, campaign_id)
+
+
+async def net_stake(session: AsyncSession, campaign_id: uuid.UUID, user_id: uuid.UUID, team_id: uuid.UUID) -> int:
+    """Virtual dollars this user's wallet currently holds in the team (INVEST minus REVERSAL).
+    Used before someone joins a team: a team cannot invest in itself (FR14)."""
+    signed = case((LedgerEntry.entry_type == EntryType.INVEST.value, LedgerEntry.amount), else_=-LedgerEntry.amount)
+    value = (
+        await session.execute(
+            select(func.coalesce(func.sum(signed), 0))
+            .join(Wallet, Wallet.id == LedgerEntry.wallet_id)
+            .where(Wallet.campaign_id == campaign_id, Wallet.user_id == user_id, LedgerEntry.team_id == team_id)
+        )
+    ).scalar_one()
+    return int(value)
 
 
 async def campaign_teams(s: Scope, campaign_id: uuid.UUID, *, include_removed: bool = False) -> list[Team]:
@@ -346,6 +362,7 @@ def _entry_out(
         reversed=reversed_,
         can_withdraw=can_withdraw,
         note=entry.note,
+        listed=team_listed_for(viewer, team) if team else False,
     )
 
 

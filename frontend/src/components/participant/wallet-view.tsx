@@ -222,9 +222,13 @@ export function WalletView({ cid, role }: { cid: string; role: Role }) {
                     <Tr key={e.id}>
                       <Td className="whitespace-nowrap text-fg-muted">{dateTime(e.created_at)}</Td>
                       <Td>
-                        <Link href={`${root}/teams/${e.team_id}`} className="font-medium hover:underline">
-                          {e.display_name}
-                        </Link>
+                        {e.listed ? (
+                          <Link href={`${root}/teams/${e.team_id}`} className="font-medium hover:underline">
+                            {e.display_name}
+                          </Link>
+                        ) : (
+                          <span className="font-medium">{e.display_name}</span>
+                        )}
                       </Td>
                       <Td>
                         {reversal ? (

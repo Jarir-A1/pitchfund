@@ -15,7 +15,7 @@ import { NoteLine, pText, Section, statText } from "./parts";
 const key = (s: string, c: string) => `${s}:${c}`;
 
 /** Landis and Koch's wording for kappa; the API sends it as `label`. */
-export function AgreementSection({ cid, summary }: { cid: string; summary: EvaluationSummary }) {
+export function AgreementSection({ cid, summary, readOnly = false }: { cid: string; summary: EvaluationSummary; readOnly?: boolean }) {
   const blind = useBlindMarking(cid);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -106,6 +106,8 @@ export function AgreementSection({ cid, summary }: { cid: string; summary: Evalu
                             step="0.5"
                             className="num h-8 w-20 text-right"
                             value={valueOf(s.submission_id, c.id, saved)}
+                            readOnly={readOnly}
+                            disabled={readOnly}
                             onChange={(e) => setEdits((p) => ({ ...p, [key(s.submission_id, c.id)]: e.target.value }))}
                           />
                         </Td>
@@ -116,11 +118,13 @@ export function AgreementSection({ cid, summary }: { cid: string; summary: Evalu
               </tbody>
             </Table>
           </TableWrap>
-          <div className="flex justify-end">
-            <Button icon={<Save />} loading={save.isPending} disabled={!dirty} onClick={onSave}>
-              Save marks
-            </Button>
-          </div>
+          {!readOnly && (
+            <div className="flex justify-end">
+              <Button icon={<Save />} loading={save.isPending} disabled={!dirty} onClick={onSave}>
+                Save marks
+              </Button>
+            </div>
+          )}
         </div>
       )}
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { KeyRound, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, Users } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -16,7 +16,7 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/compo
 import { api, ApiError, errorMessage } from "@/lib/api";
 import type { components } from "@/lib/api-types";
 import { money } from "@/lib/format";
-import { campaignKeys, useTeams, type CampaignDetail, type TeamRow } from "@/lib/queries/campaign";
+import { useRefreshCampaign, useTeams, type CampaignDetail, type TeamRow } from "@/lib/queries/campaign";
 import { CopyChip, PanelSkeleton, QueryError } from "./common";
 import { EmailChipInput, isEmail } from "./email-chips";
 import { InviteLinksDialog, type Invite } from "./invite-links";
@@ -25,23 +25,14 @@ type TeamFormResult = components["schemas"]["TeamFormResult"];
 type MemberResult = components["schemas"]["MemberResult"];
 type RemoveResult = components["schemas"]["TeamRemoveResult"];
 
-function useTeamRefresh(campaignId: string) {
-  const qc = useQueryClient();
-  return () =>
-    Promise.all([
-      qc.invalidateQueries({ queryKey: campaignKeys.teams(campaignId) }),
-      qc.invalidateQueries({ queryKey: campaignKeys.overview(campaignId) }),
-      qc.invalidateQueries({ queryKey: campaignKeys.integrity(campaignId) }),
-    ]);
-}
-
 export function TeamsTab({ campaign }: { campaign: CampaignDetail }) {
   const q = useTeams(campaign.id);
   const [forming, setForming] = useState(false);
   const [invites, setInvites] = useState<Invite[]>([]);
   const [renaming, setRenaming] = useState<TeamRow | null>(null);
   const [managing, setManaging] = useState<string | null>(null);
-  const refresh = useTeamRefresh(campaign.id);
+  // Teams feed the readiness checks, so refresh the whole campaign (detail, overview, teams and integrity).
+  const refresh = useRefreshCampaign(campaign.id);
   const confirm = useConfirm();
 
   const regenerate = useMutation({

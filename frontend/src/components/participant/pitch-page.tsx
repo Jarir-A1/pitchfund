@@ -309,7 +309,9 @@ export function PitchPage({ cid, tid, role }: { cid: string; tid: string; role: 
 
       {p.low_visibility && p.is_mine && (
         <Notice tone="warning" title="Low visibility is on">
-          Other students do not see your pitch in their list.
+          External investors do not see your pitch. Classmates and your lecturer still do.
+          {campaign.data?.external_investors_enabled === false &&
+            " This campaign has no external investors, so this only matters if your lecturer invites them."}
         </Notice>
       )}
     </>

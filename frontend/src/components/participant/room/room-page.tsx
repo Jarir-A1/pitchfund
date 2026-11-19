@@ -38,6 +38,9 @@ function nextStep(campaign: CampaignDetail, room: TeamRoom, sub: SubmissionView 
   }
   if (status === "locked") return { tone: "neutral", title: "Your submission is locked", text: "The AI Judge is reading the proposals. Nothing more to do right now." };
   if (status === "review") return { tone: "neutral", title: "Your lecturer is reviewing", text: "They are checking the evidence behind every score." };
+  if (status === "archived" && !campaign.timeline.published_at) {
+    return { tone: "neutral", title: "The campaign is archived", text: "This campaign was closed without published results." };
+  }
   return { tone: "success", title: "Results are out", text: "Open the results page to see your scorecard." };
 }
 
@@ -75,7 +78,7 @@ export function StudentRoomPage({ cid }: { cid: string }) {
             title="You are not in a team yet"
             action={
               <Button asChild>
-                <Link href="/student">Join a team</Link>
+                <Link href="/student?join=1">Join a team</Link>
               </Button>
             }
           >
@@ -113,7 +116,8 @@ export function StudentRoomPage({ cid }: { cid: string }) {
   const main = (
     <>
       <SubmissionCard tid={r.team_id} canUpload={r.permissions.can_upload} />
-      <PitchEditor key={r.pitch.updated_at} room={r} />
+      {/* Keyed on the pitch text, not updated_at: that is the team row's timestamp, which also moves when low visibility or the name changes. */}
+      <PitchEditor key={JSON.stringify([r.pitch.idea, r.pitch.summary, r.pitch.highlights])} room={r} />
       <CoachPanel tid={r.team_id} canUse={r.permissions.can_use_coach} />
     </>
   );

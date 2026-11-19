@@ -156,9 +156,10 @@ export function CriterionCard({
 
         {canEdit && c.score_id && (
           <div className="flex justify-end">
-            {escalated && !c.overridden ? (
-              <Button size="sm" icon={<Pencil />} onClick={() => setDialog("mark")}>
-                Mark manually
+            {escalated ? (
+              // An escalated criterion is always marked by hand, even when it already has a mark.
+              <Button size="sm" variant={c.overridden ? "secondary" : "primary"} icon={<Pencil />} onClick={() => setDialog("mark")}>
+                {c.overridden ? "Change your mark" : "Mark manually"}
               </Button>
             ) : (
               <Button size="sm" variant="secondary" icon={<Pencil />} onClick={() => setDialog("override")}>

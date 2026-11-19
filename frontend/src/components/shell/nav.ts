@@ -78,7 +78,7 @@ export function navFor(role: Role, cid: string | null, campaignStatus?: string |
   }
 
   if (role === "student") {
-    if (!cid) return [{ title: "Start", items: [{ key: "join", label: "Join a team", href: "/student", icon: Briefcase }] }, account];
+    if (!cid) return [{ title: "Start", items: [{ key: "join", label: "Join a team", href: "/student?join=1", icon: Briefcase, match: ["/student"] }] }, account];
     return [
       {
         title: "My team",

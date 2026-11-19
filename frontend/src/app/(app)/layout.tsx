@@ -3,7 +3,9 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 import { AppShell } from "@/components/shell/app-shell";
-import { Skeleton } from "@/components/ui/feedback";
+import { Button } from "@/components/ui/button";
+import { Notice, Skeleton } from "@/components/ui/feedback";
+import { errorMessage } from "@/lib/api";
 import { homeFor, useMe } from "@/lib/auth";
 
 /** Areas each role may open. Everyone may open /profile. */
@@ -15,7 +17,7 @@ const AREA_ROLE: Record<string, string> = { admin: "admin", lecturer: "lecturer"
  * this only avoids showing pages that would fail.
  */
 export default function AppLayout({ children }: { children: ReactNode }) {
-  const { data: me, isLoading } = useMe();
+  const { data: me, isLoading, isError, error, isFetching, refetch } = useMe();
   const router = useRouter();
   const pathname = usePathname();
   const area = pathname.split("/")[1] ?? "";
@@ -26,6 +28,26 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     if (me === null) router.replace(`/login?next=${encodeURIComponent(pathname)}`);
     else if (wrongArea) router.replace(homeFor(me));
   }, [isLoading, me, wrongArea, pathname, router]);
+
+  // useMe() turns a 401 into null, so an error here means the server could not be reached.
+  if (isError && !me) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center px-4 py-10">
+        <Notice
+          tone="danger"
+          title="We could not reach PitchFund"
+          className="w-full max-w-[480px]"
+          action={
+            <Button size="sm" variant="secondary" loading={isFetching} onClick={() => void refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          {errorMessage(error)}
+        </Notice>
+      </div>
+    );
+  }
 
   if (isLoading || !me || wrongArea) {
     return (

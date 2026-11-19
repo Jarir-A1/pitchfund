@@ -143,7 +143,6 @@ export function WalletsCard({ memberships }: { memberships: Membership[] }) {
       retry: false,
     })),
   });
-  const base = memberships[0]?.role === "investor" ? "investor" : "student";
   return (
     <Card>
       <CardHeader icon={<IconTile tone="funding"><Wallet /></IconTile>} title="My wallets" description="One wallet for each campaign you take part in." />
@@ -196,7 +195,9 @@ export function WalletsCard({ memberships }: { memberships: Membership[] }) {
                     }
                   />
                   <Button asChild size="sm" variant="secondary">
-                    <Link href={`/${base}/c/${m.campaign_id}/wallet`}>Open wallet</Link>
+                    <Link href={m.role === "investor" ? `/investor/c/${m.campaign_id}/portfolio` : `/student/c/${m.campaign_id}/wallet`}>
+                      {m.role === "investor" ? "Open portfolio" : "Open wallet"}
+                    </Link>
                   </Button>
                 </div>
               )}

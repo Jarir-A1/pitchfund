@@ -118,11 +118,11 @@ function Sidebar({
                 const [itemPath, itemQuery] = item.href.split("?");
                 // Items that point at a tab of another page (e.g. ?tab=audit) are shortcuts:
                 // never highlight them, so only the page's own item is marked as current.
+                // An exact `match` entry still marks such an item (e.g. /student?join=1 on /student).
                 const active =
-                  !itemQuery &&
-                  (pathname === itemPath ||
-                  (item.match ?? []).some((m) => m !== itemPath && pathname.startsWith(m)) ||
-                  (item.match?.includes(pathname) ?? false));
+                  (item.match?.includes(pathname) ?? false) ||
+                  (!itemQuery &&
+                    (pathname === itemPath || (item.match ?? []).some((m) => m !== itemPath && pathname.startsWith(m))));
                 const Icon = item.icon;
                 return (
                   <li key={item.key}>
@@ -154,10 +154,16 @@ function Sidebar({
         <div className="mx-3 mb-3 rounded-[var(--r-lg)] border border-line bg-surface p-3">
           <div className="flex items-center justify-between gap-2">
             <StatusBadge status={membershipStatus ?? membership.status} />
-            {me.memberships.length > 1 && (
-              <Link href={me.user.role === "lecturer" ? "/lecturer" : `/${me.user.role}`} className="text-[12px]">
+            {me.memberships.length > 1 ? (
+              <Link href={me.user.role === "lecturer" ? "/lecturer" : `/${me.user.role}?pick=1`} className="text-[12px]">
                 Switch
               </Link>
+            ) : (
+              me.user.role === "student" && (
+                <Link href="/student?join=1" className="text-[12px]">
+                  {membership.team_id ? "Join another team" : "Join a team"}
+                </Link>
+              )
             )}
           </div>
           <div className="mt-2 line-clamp-2 text-[13px] font-semibold leading-snug text-fg">{membership.title}</div>

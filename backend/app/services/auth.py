@@ -83,6 +83,7 @@ from app.schemas.auth import (
     SignupOut,
     VerifyEmailOut,
 )
+from app.schemas.teams import MAX_TEAM_SIZE
 from app.services.access import TEAM_EDIT_STATES, require_status
 from app.services.accounts import (
     create_email_token,
@@ -93,6 +94,7 @@ from app.services.accounts import (
     require_student_email,
 )
 from app.services.funding import campaign_totals
+from app.services.ledger import net_stake
 
 log = logging.getLogger("pitchfund.auth")
 
@@ -868,9 +870,14 @@ async def join_team(s: Scope, raw_code: str) -> JoinTeamOut:
 
 
 async def _add_member(user: User, team_id: uuid.UUID, campaign_id: uuid.UUID, owner_id: uuid.UUID) -> JoinTeamOut:
-    """The privileged part of joining, in its own short transaction scoped to ONE tenant."""
+    """The privileged part of joining, in its own short transaction scoped to ONE tenant.
+
+    The campaign row is locked first, as the lecturer's team changes do (lifecycle.lock_campaign),
+    so the size check below cannot race with another join or with the lecturer adding someone."""
     async with tenant_session(SecurityContext.system([owner_id])) as session:
-        campaign = await session.get(Campaign, campaign_id)
+        campaign = (
+            await session.execute(select(Campaign).where(Campaign.id == campaign_id).with_for_update())
+        ).scalar_one_or_none()
         team = await session.get(Team, team_id)
         if campaign is None or team is None or team.removed_at is not None:
             raise NotFound("That team no longer exists.", code="JOIN_CODE_INVALID", field="join_code")
@@ -889,6 +896,28 @@ async def _add_member(user: User, team_id: uuid.UUID, campaign_id: uuid.UUID, ow
         ).scalar_one_or_none()
         if current is not None:
             raise _already_in_team(current, campaign.title)
+        # The same two rules as the lecturer's add-member path (services.teams.add_member).
+        members = (
+            await session.execute(
+                select(func.count())
+                .select_from(TeamMember)
+                .where(TeamMember.team_id == team.id, TeamMember.removed_at.is_(None))
+            )
+        ).scalar_one()
+        if members >= MAX_TEAM_SIZE:
+            raise Conflict(
+                f"Team {team.name} already has the maximum of {MAX_TEAM_SIZE} members, so you cannot join it.",
+                code="TEAM_FULL",
+                field="join_code",
+            )
+        stake = await net_stake(session, campaign.id, user.id, team.id)
+        if stake > 0:
+            raise Conflict(
+                f"You have V${stake:,} invested in team {team.name}. Withdraw it before you join, "
+                "because a team cannot invest in itself.",
+                code="INVESTED_IN_TEAM",
+                field="join_code",
+            )
 
         session.add(
             TeamMember(

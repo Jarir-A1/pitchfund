@@ -14,7 +14,7 @@ import { Input, Textarea } from "@/components/ui/field";
 import { QuoteBlock } from "@/components/ui/quote";
 import { api, errorMessage } from "@/lib/api";
 import { date, num } from "@/lib/format";
-import { campaignKeys, useBrief, useRubric, type BriefView, type CampaignDetail, type CriterionOut, type LevelBand, type RubricView } from "@/lib/queries/campaign";
+import { campaignKeys, useBrief, useRefreshCampaign, useRubric, type BriefView, type CampaignDetail, type CriterionOut, type LevelBand, type RubricView } from "@/lib/queries/campaign";
 import { cn } from "@/lib/utils";
 import { PanelSkeleton, QueryError } from "./common";
 
@@ -64,12 +64,14 @@ export function RubricTab({ campaign }: { campaign: CampaignDetail }) {
 function RubricCard({ campaignId }: { campaignId: string }) {
   const q = useRubric(campaignId);
   const qc = useQueryClient();
+  const refresh = useRefreshCampaign(campaignId);
   const confirm = useConfirm();
   const [dirty, setDirty] = useState(false);
 
+  // The rubric decides whether the campaign can open, so refresh the whole campaign, not only this card.
   const put = (view: RubricView) => {
     qc.setQueryData(campaignKeys.rubric(campaignId), view);
-    qc.invalidateQueries({ queryKey: campaignKeys.overview(campaignId) });
+    void refresh();
   };
 
   const upload = useMutation({
@@ -191,6 +193,18 @@ function RubricCard({ campaignId }: { campaignId: string }) {
         }
       />
       <CardBody className="space-y-4">
+        {!isConfirmed && !can_edit && (
+          <Notice tone="warning" title="This version was never confirmed">
+            {rubric.version_no > 1
+              ? "The AI Judge and the Pitch Coach use the earlier confirmed version. This draft cannot be changed at this stage."
+              : "This draft cannot be changed at this stage."}
+          </Notice>
+        )}
+        {editable && rubric.version_no > 1 && q.data.campaign_status === "open" && (
+          <Notice tone="info" title="This new version is not in force yet">
+            Until you confirm it, the AI Judge and the Pitch Coach use the earlier confirmed version. Confirm it before you start the investment window.
+          </Notice>
+        )}
         {report.hidden_text_removed ? (
           <Notice tone="warning" title="Hidden text was removed">
             {num(report.hidden_text_removed)} characters of hidden text were removed from this file before it was read.
@@ -399,6 +413,7 @@ function CriteriaEditor({ campaignId, criteria, editable, onDirty, onSaved }: { 
 function BriefCard({ campaignId }: { campaignId: string }) {
   const q = useBrief(campaignId);
   const qc = useQueryClient();
+  const refresh = useRefreshCampaign(campaignId);
   const confirm = useConfirm();
   const [openSection, setOpenSection] = useState<number | null>(null);
 
@@ -410,7 +425,7 @@ function BriefCard({ campaignId }: { campaignId: string }) {
     },
     onSuccess: (v) => {
       qc.setQueryData(campaignKeys.brief(campaignId), v);
-      qc.invalidateQueries({ queryKey: campaignKeys.overview(campaignId) });
+      void refresh();
       setOpenSection(null);
       toast.success("Assignment brief uploaded.");
     },

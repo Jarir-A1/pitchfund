@@ -68,6 +68,20 @@ export async function loadSignedInUser(qc: QueryClient): Promise<Me | null> {
   return fresh;
 }
 
+/**
+ * A `?next=` value that is safe to redirect to: a path on this site, or null.
+ * Rejects full URLs and protocol-relative ones such as "//evil.example" or "/\evil.example".
+ */
+export function safeNext(raw: string | null | undefined): string | null {
+  if (!raw || typeof window === "undefined") return null;
+  if (!raw.startsWith("/") || raw[1] === "/" || raw[1] === "\\") return null;
+  try {
+    return new URL(raw, window.location.origin).origin === window.location.origin ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Where each role lands after signing in. */
 export function homeFor(me: Me | null | undefined): string {
   if (!me) return "/login";
@@ -77,8 +91,11 @@ export function homeFor(me: Me | null | undefined): string {
       return "/admin";
     case "lecturer":
       return "/lecturer";
-    case "student":
-      return first ? `/student/c/${first.campaign_id}/room` : "/student";
+    case "student": {
+      // Only a campaign where the student is in a team has a room to open.
+      const room = me.memberships.find((m) => m.status !== "archived" && !!m.team_id);
+      return room ? `/student/c/${room.campaign_id}/room` : "/student";
+    }
     case "investor":
       return first ? `/investor/c/${first.campaign_id}/browse` : "/investor";
     default:

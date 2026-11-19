@@ -20,7 +20,7 @@ const VERDICTS: { value: CitationVerdict; label: string }[] = [
 
 const rate = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${num(v * 100, 1)}%`);
 
-function AuditItem({ cid, item }: { cid: string; item: CitationSampleItem }) {
+function AuditItem({ cid, item, readOnly }: { cid: string; item: CitationSampleItem; readOnly: boolean }) {
   const audit = useJudgingMutation(
     cid,
     (verdict: CitationVerdict) => api.post(`/judge-scores/${item.score_id}/citation-audit`, { verdict }),
@@ -58,7 +58,7 @@ function AuditItem({ cid, item }: { cid: string; item: CitationSampleItem }) {
             size="sm"
             variant="secondary"
             aria-pressed={item.verdict === v.value}
-            disabled={audit.isPending}
+            disabled={readOnly || audit.isPending}
             className={cn(item.verdict === v.value && "border-primary bg-primary-soft text-link")}
             onClick={() => audit.mutate(v.value)}
           >
@@ -70,7 +70,7 @@ function AuditItem({ cid, item }: { cid: string; item: CitationSampleItem }) {
   );
 }
 
-export function CitationSection({ cid, summary }: { cid: string; summary: EvaluationSummary }) {
+export function CitationSection({ cid, summary, readOnly = false }: { cid: string; summary: EvaluationSummary; readOnly?: boolean }) {
   const c = summary.citations;
   const sample = useCitationSample(cid, !!c.run_id && c.audit_target > 0, Math.max(c.audit_target, 1));
   const [filter, setFilter] = useState<"todo" | "all">("todo");
@@ -140,7 +140,7 @@ export function CitationSection({ cid, summary }: { cid: string; summary: Evalua
               ) : (
                 <ul className="divide-y divide-line">
                   {items.slice(0, limit).map((i) => (
-                    <AuditItem key={i.score_id} cid={cid} item={i} />
+                    <AuditItem key={i.score_id} cid={cid} item={i} readOnly={readOnly} />
                   ))}
                 </ul>
               )}

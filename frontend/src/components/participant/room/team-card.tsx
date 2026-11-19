@@ -46,8 +46,8 @@ function LowVisibility({ room }: { room: TeamRoom }) {
         label="Low visibility"
         description={
           room.campaign.external_investors_enabled
-            ? "Hides your team from the lists outside investors see. Students and your lecturer still see you."
-            : "Hides your team from other lists. Your lecturer still sees you."
+            ? "When it is on, external investors do not see your pitch. Classmates and your lecturer still do."
+            : "When it is on, external investors do not see your pitch. This campaign has none, so it only matters if your lecturer invites them."
         }
         onCheckedChange={(on) => {
           if (on) {

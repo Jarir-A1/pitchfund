@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { Handshake, Plus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -15,7 +15,7 @@ import { Field, Input, Select } from "@/components/ui/field";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import type { components } from "@/lib/api-types";
 import { money } from "@/lib/format";
-import { campaignKeys, useInvestors, type CampaignDetail, type InvestorRow } from "@/lib/queries/campaign";
+import { useInvestors, useRefreshCampaign, type CampaignDetail, type InvestorRow } from "@/lib/queries/campaign";
 import { PanelSkeleton, QueryError } from "./common";
 import { isEmail } from "./email-chips";
 import { InviteLinksDialog, type Invite } from "./invite-links";
@@ -33,16 +33,15 @@ const TYPES: { value: InviteBody["investor_type"]; label: string }[] = [
 
 export function InvestorsTab({ campaign }: { campaign: CampaignDetail }) {
   const q = useInvestors(campaign.id);
-  const qc = useQueryClient();
   const confirm = useConfirm();
   const [inviting, setInviting] = useState(false);
   const [links, setLinks] = useState<Invite[]>([]);
-
-  const refresh = () =>
-    Promise.all([
-      qc.invalidateQueries({ queryKey: campaignKeys.investors(campaign.id) }),
-      qc.invalidateQueries({ queryKey: campaignKeys.overview(campaign.id) }),
-    ]);
+  // Investors feed the readiness checks, so refresh the whole campaign, not only this list.
+  const refresh = useRefreshCampaign(campaign.id);
+  // Undo re-invites the investor, which the backend only allows while inviting is allowed.
+  const canUndo = q.data?.can_invite ?? false;
+  // The backend refuses removal once the campaign is archived.
+  const canRemove = campaign.status !== "archived";
 
   const reinstate = useMutation({
     mutationFn: (body: InviteBody) => api.post<InviteResult>(`/campaigns/${campaign.id}/investors`, body),
@@ -54,23 +53,25 @@ export function InvestorsTab({ campaign }: { campaign: CampaignDetail }) {
   });
 
   const remove = useMutation({
-    mutationFn: (inv: InvestorRow) => api.delete<InvestorRow>(`/campaigns/${campaign.id}/investors/${inv.user_id}`),
-    onSuccess: async (_r, inv) => {
+    mutationFn: ({ inv }: { inv: InvestorRow; undo: boolean }) => api.delete<InvestorRow>(`/campaigns/${campaign.id}/investors/${inv.user_id}`),
+    onSuccess: async (_r, { inv, undo }) => {
       await refresh();
       toast(`${inv.full_name} removed.`, {
         description: "Their investments stay in place.",
         duration: 9000,
-        action: {
-          label: "Undo",
-          onClick: () =>
-            reinstate.mutate({
-              full_name: inv.full_name,
-              email: inv.email,
-              investor_type: (inv.investor_type as InviteBody["investor_type"]) ?? "other",
-              organisation: inv.organisation,
-              opening_balance: inv.opening_balance,
-            }),
-        },
+        action: undo
+          ? {
+              label: "Undo",
+              onClick: () =>
+                reinstate.mutate({
+                  full_name: inv.full_name,
+                  email: inv.email,
+                  investor_type: (inv.investor_type as InviteBody["investor_type"]) ?? "other",
+                  organisation: inv.organisation,
+                  opening_balance: inv.opening_balance,
+                }),
+            }
+          : undefined,
       });
     },
     onError: (e) => toast.error(errorMessage(e)),
@@ -79,11 +80,14 @@ export function InvestorsTab({ campaign }: { campaign: CampaignDetail }) {
   async function askRemove(inv: InvestorRow) {
     const { confirmed } = await confirm({
       title: `Remove ${inv.full_name}?`,
-      message: `They can no longer sign in to this campaign or invest. The ${money(inv.invested)} they already invested stays with the teams. You can undo this straight afterwards.`,
+      message: `They can no longer sign in to this campaign or invest. The ${money(inv.invested)} they already invested stays with the teams. ${
+        canUndo ? "You can undo this straight afterwards." : "This cannot be undone at this stage."
+      }`,
       confirmLabel: "Remove investor",
       tone: "danger",
     });
-    if (confirmed) remove.mutate(inv);
+    // Remember what the dialog promised, so the toast offers Undo only when it said so.
+    if (confirmed) remove.mutate({ inv, undo: canUndo });
   }
 
   if (q.isPending) return <PanelSkeleton />;
@@ -172,7 +176,7 @@ export function InvestorsTab({ campaign }: { campaign: CampaignDetail }) {
                       </div>
                     </Td>
                     <Td className="text-right">
-                      {!i.revoked && (
+                      {!i.revoked && canRemove && (
                         <Button size="sm" variant="ghost" onClick={() => askRemove(i)} disabled={remove.isPending}>
                           Remove
                         </Button>

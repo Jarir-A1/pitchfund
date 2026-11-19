@@ -18,8 +18,10 @@ from app.core.email import OUTBOX
 from app.core.errors import RateLimited
 from app.core.ratelimit import SlidingWindowLimiter
 from app.core.security import hash_token
+from app.schemas.teams import MAX_TEAM_SIZE
 from app.services import auth as auth_service
 from tests.conftest import login
+from tests.test_campaigns import invest, withdraw
 
 COOKIE = settings.session_cookie_name
 
@@ -666,6 +668,57 @@ async def test_join_guessing_is_rate_limited(client, factory, monkeypatch):
     for _ in range(2):
         assert (await client.post("/api/auth/join", json={"join_code": "PF-WRONG234"})).status_code == 404
     assert (await client.post("/api/auth/join", json={"join_code": "PF-WRONG234"})).status_code == 429
+
+
+async def test_a_full_team_cannot_be_joined_by_code(client, factory, owner_db):
+    """Same limit as the lecturer's add-member path (TEAM_FULL)."""
+    lecturer, campaign, team, code = await _open_campaign_with_team(factory)
+    for _ in range(MAX_TEAM_SIZE):
+        member = await factory.user("student")
+        await owner_db.execute(
+            """INSERT INTO team_members (team_id, user_id, campaign_id, owner_lecturer_id, role_in_team)
+               VALUES ($1, $2, $3, $4, 'member')""",
+            team, member["id"], campaign, lecturer["id"],
+        )
+    student = await factory.user("student")
+    await login(client, student["email"])
+
+    full = await client.post("/api/auth/join", json={"join_code": code})
+    assert full.status_code == 409, full.text
+    error = full.json()["error"]
+    assert error["code"] == "TEAM_FULL" and error["field"] == "join_code"
+    assert f"maximum of {MAX_TEAM_SIZE} members" in error["message"]
+    assert await owner_db.fetchval("SELECT count(*) FROM team_members WHERE user_id = $1", student["id"]) == 0
+
+    # Once a place is free, a normal join works again.
+    await owner_db.execute(
+        "UPDATE team_members SET removed_at = now() WHERE id = (SELECT id FROM team_members WHERE team_id = $1 LIMIT 1)",
+        team,
+    )
+    joined = await client.post("/api/auth/join", json={"join_code": code})
+    assert joined.status_code == 200, joined.text
+    assert joined.json()["team_id"] == str(team)
+
+
+async def test_a_student_with_money_in_a_team_cannot_join_it_by_code(client, factory, owner_db):
+    """A team may not invest in itself (FR14), so the stake must be withdrawn first."""
+    lecturer, campaign, team, code = await _open_campaign_with_team(factory, status="funding")
+    student = await factory.user("student")
+    wallet = await factory.wallet(campaign, student["id"], lecturer["id"])  # e.g. left another team earlier
+    stake = await invest(owner_db, wallet=wallet, team=team, campaign=campaign, owner=lecturer["id"], amount=100)
+    await login(client, student["email"])
+
+    refused = await client.post("/api/auth/join", json={"join_code": code})
+    assert refused.status_code == 409, refused.text
+    error = refused.json()["error"]
+    assert error["code"] == "INVESTED_IN_TEAM" and error["field"] == "join_code"
+    assert "V$100" in error["message"] and "Bubble Tea Bros" in error["message"]
+    assert await owner_db.fetchval("SELECT count(*) FROM team_members WHERE user_id = $1", student["id"]) == 0
+
+    await withdraw(owner_db, stake)
+    joined = await client.post("/api/auth/join", json={"join_code": code})
+    assert joined.status_code == 200, joined.text
+    assert joined.json()["wallet_created"] is False
 
 
 async def test_rejoining_keeps_the_existing_wallet(client, factory, owner_db):

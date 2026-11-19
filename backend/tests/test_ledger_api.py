@@ -234,6 +234,34 @@ async def test_lecturers_have_no_wallet_to_invest_from(client, factory, owner_db
     error_of(await api_invest(client, world.campaign, world.teams[0], 100), 403, "FORBIDDEN")
 
 
+async def test_wallet_history_marks_rows_whose_pitch_is_no_longer_shown(client, factory, owner_db):
+    """History rows carry the same `listed` flag as holdings, so the interface only links
+    to pitches the viewer may still open: not removed teams, and for investors not
+    low-visibility teams (FR20)."""
+    world = await build_world(factory, external_investors_enabled=True)
+    alpha, bravo, charlie = world.teams
+    investor, wallet = await add_investor(factory, world)
+    for team in world.teams:
+        await seed_invest(owner_db, world, wallet, team, 100)
+    await seed_invest(owner_db, world, world.wallets[2], alpha, 100)  # Charlie's lead backs Alpha
+    await owner_db.execute("UPDATE teams SET low_visibility = true WHERE id = $1", alpha)
+    await login(client, world.lecturer["email"])
+    assert (await client.delete(f"/api/teams/{bravo}")).status_code == 200  # refunds Bravo's backers
+
+    await login(client, investor["email"])
+    entries = (await client.get(f"/api/campaigns/{world.campaign}/wallet")).json()["entries"]
+    assert {(e["team_id"], e["entry_type"]): e["listed"] for e in entries} == {
+        (str(alpha), "INVEST"): False,  # low visibility: hidden from investors
+        (str(bravo), "INVEST"): False,  # removed by the lecturer
+        (str(bravo), "REVERSAL"): False,  # the refund for the removal
+        (str(charlie), "INVEST"): True,
+    }
+
+    await login(client, world.students[2]["email"])
+    [entry] = (await client.get(f"/api/campaigns/{world.campaign}/wallet")).json()["entries"]
+    assert entry["team_id"] == str(alpha) and entry["listed"] is True  # students still see the pitch
+
+
 # =============================================================================
 # Concurrency (NFR2)
 # =============================================================================

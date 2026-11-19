@@ -12,7 +12,8 @@ Two moves are deliberately NOT made here:
 
 The database trigger pf_campaign_lifecycle_guard enforces the same graph even if this code
 had a bug. This module adds what the trigger cannot know: the preconditions (a confirmed
-rubric and a brief before opening, a valid judging run before review), a reason for reopening,
+rubric and a brief before opening, no unconfirmed rubric version before investing, a valid
+judging run before review), a reason for reopening,
 plain-English explanations, the audit entry and the live event.
 """
 
@@ -241,6 +242,17 @@ def _open_problems(campaign: Campaign, ready: Readiness) -> list[str]:
     return problems
 
 
+def _funding_problems(campaign: Campaign, ready: Readiness) -> list[str]:
+    """open -> funding: the rubric locks once investing starts, so a newer version uploaded
+    while open must be confirmed first. Otherwise it could never be confirmed or replaced.
+    A reopen (locked -> funding) is not checked: the rubric cannot change after Open."""
+    if campaign.status != CS.OPEN:
+        return []
+    if ready.rubric_status is not None and ready.rubric_status != RubricStatus.CONFIRMED:
+        return ["A new rubric version is waiting for your check. Confirm it before you start the investment window."]
+    return []
+
+
 def _review_problems(ready: Readiness) -> list[str]:
     """locked -> review: there must be judge scores to review, and they must belong to the
     final state of the campaign (a reopen makes earlier runs stale)."""
@@ -258,6 +270,8 @@ def _review_problems(ready: Readiness) -> list[str]:
 def problems_for(campaign: Campaign, target: str, ready: Readiness) -> list[str]:
     if target == CS.OPEN:
         return _open_problems(campaign, ready)
+    if target == CS.FUNDING:
+        return _funding_problems(campaign, ready)
     if target == CS.REVIEW:
         return _review_problems(ready)
     return []
