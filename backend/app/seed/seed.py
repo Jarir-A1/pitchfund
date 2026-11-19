@@ -104,6 +104,8 @@ class TeamPlan:
     highlights: tuple[str, ...] = ()
     proposal: str | None = None  # markdown file in documents/, uploaded as a generated .docx
     slides: tuple[tuple[str, tuple[str, ...]], ...] = ()  # (heading, bullet lines) per slide
+    # Demo teams have no real pitch videos, so they link to Blender's open-licence short film
+    # "Big Buck Bunny" (CC BY 3.0) on YouTube or Vimeo. That keeps the embedded player working.
     video_url: str | None = None
 
 
@@ -179,17 +181,17 @@ ENT205 = CampaignPlan(
         TeamPlan(
             "PrintPal", "Shared 3D printing hub", (HANA, AARON),
             summary="Shared 3D printing service run from the engineering block: next-day prototypes at RM0.50 a gram.",
-            proposal="ent205_proposal_printpal.md", video_url="https://www.youtube.com/watch?v=PrintPalVid",
+            proposal="ent205_proposal_printpal.md", video_url="https://www.youtube.com/watch?v=aqz-KE-bpKQ",
         ),
         TeamPlan(
             "LunchLoop", "Group lunch ordering", (IMAN, PRIYA),
             summary="Bulk lunch ordering for study groups at a discount, collected in one pickup.",
-            proposal="ent205_proposal_lunchloop.md", video_url="https://www.youtube.com/watch?v=LunchLoopV1",
+            proposal="ent205_proposal_lunchloop.md", video_url="https://vimeo.com/1084537",
         ),
         TeamPlan(
             "NoteNest", "Verified notes exchange", (REZA, CHLOE),
             summary="Peer-verified lecture notes exchange with a credit system.",
-            proposal="ent205_proposal_notenest.md", video_url="https://www.youtube.com/watch?v=NoteNestVid",
+            proposal="ent205_proposal_notenest.md", video_url="https://www.youtube.com/watch?v=aqz-KE-bpKQ",
         ),
     ),
     # One-directional flows on purpose: the archived record shows no reciprocal pair.
@@ -261,7 +263,7 @@ ENT301 = CampaignPlan(
                 ("The numbers", ("12-month monthly cash flow", "Break-even in month 7, month 9 if sales are 20% lower")),
                 ("The team", ("Nurul Aina: production and quality", "Daniel Lim: sales and finance")),
             ),
-            video_url="https://www.youtube.com/watch?v=EcoWrapDemo",
+            video_url="https://www.youtube.com/watch?v=aqz-KE-bpKQ",
         ),
         TeamPlan(
             "CampusRide", "Student carpool app", (FARAH, KUMAR),
@@ -283,7 +285,7 @@ ENT301 = CampaignPlan(
                 ("How it works", ("Post a route, a driver accepts", "Petrol and toll split automatically")),
                 ("Pilot", ("40 students in Puchong and Sri Petaling", "Starts in week 9")),
             ),
-            video_url="https://www.youtube.com/watch?v=CampusRide1",
+            video_url="https://vimeo.com/1084537",
         ),
         TeamPlan(
             "StudyBuddy", "Peer tutoring marketplace", (SITI, JOSHUA),
@@ -304,7 +306,7 @@ ENT301 = CampaignPlan(
                 ("Why now", ("412 students failed at least one core module last semester",)),
                 ("Trust", ("Payment held until both sides confirm", "Lecturer endorsement badge")),
             ),
-            video_url="https://www.youtube.com/watch?v=StudyBuddy1",
+            video_url="https://www.youtube.com/watch?v=aqz-KE-bpKQ",
         ),
     ),
     investors=(

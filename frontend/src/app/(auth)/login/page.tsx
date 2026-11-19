@@ -11,7 +11,7 @@ import { Notice } from "@/components/ui/feedback";
 import { Checkbox, Field, Input, Kbd } from "@/components/ui/field";
 import { Avatar } from "@/components/ui/identity";
 import { api, ApiError } from "@/lib/api";
-import { homeFor, ME_KEY, useMe, type Me } from "@/lib/auth";
+import { homeFor, loadSignedInUser, useMe } from "@/lib/auth";
 import { money } from "@/lib/format";
 
 type DemoAccounts = {
@@ -70,6 +70,7 @@ function LoginScreen() {
     try {
       const saved = localStorage.getItem(REMEMBER_KEY);
       if (saved) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing with browser storage / navigation after mount (not available during server rendering)
         setEmail(saved);
         passwordRef.current?.focus();
       }
@@ -84,7 +85,7 @@ function LoginScreen() {
   }, [me, params, router]);
 
   const afterSignIn = async () => {
-    const fresh = await qc.fetchQuery<Me | null>({ queryKey: ME_KEY, queryFn: () => api.get<Me>("/auth/me") });
+    const fresh = await loadSignedInUser(qc);
     const next = params.get("next");
     router.replace(next && next.startsWith("/") ? next : homeFor(fresh));
   };

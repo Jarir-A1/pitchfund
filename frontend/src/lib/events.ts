@@ -24,7 +24,9 @@ export function useCampaignEvents(campaignId: string | null | undefined, onEvent
   const qc = useQueryClient();
   const [live, setLive] = useState(false);
   const handler = useRef(onEvent);
-  handler.current = onEvent;
+  useEffect(() => {
+    handler.current = onEvent;
+  }, [onEvent]);
 
   useEffect(() => {
     if (!campaignId || typeof window === "undefined" || !("EventSource" in window)) return;
