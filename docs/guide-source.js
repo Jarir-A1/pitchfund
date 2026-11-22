@@ -1,9 +1,11 @@
 // Builds docs/PitchFund_Setup_and_Deployment_Guide.docx
 // Usage:  node docs/guide-source.js docs/PitchFund_Setup_and_Deployment_Guide.docx
+// Screenshots come from docs/guide-images (made by docs/guide-screenshots.js).
 const fs = require("fs");
+const path = require("path");
 const {
   Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType, Table, TableRow, TableCell,
-  WidthType, ShadingType, BorderStyle, LevelFormat, Footer, PageNumber, PageBreak,
+  WidthType, ShadingType, BorderStyle, LevelFormat, Footer, PageNumber, PageBreak, ImageRun,
 } = require("docx");
 
 const FONT = "Calibri";
@@ -99,6 +101,44 @@ function table(headers, rows, widths) {
 }
 const spacer = () => new Paragraph({ children: [], spacing: { after: 120 } });
 
+// A screenshot in a thin grey frame, with a numbered caption under it.
+const IMG_DIR = path.join(__dirname, "guide-images");
+let figureNo = 0;
+function figure(file, caption) {
+  const data = fs.readFileSync(path.join(IMG_DIR, file));
+  const w = data.readUInt32BE(16); // PNG header: width and height
+  const h = data.readUInt32BE(20);
+  const width = 584;
+  const height = Math.round((h * width) / w);
+  figureNo += 1;
+  const line = { style: BorderStyle.SINGLE, size: 6, color: "C3C8D0" };
+  const frame = new Table({
+    width: { size: 9026, type: WidthType.DXA },
+    columnWidths: [9026],
+    rows: [new TableRow({
+      cantSplit: true,
+      children: [new TableCell({
+        width: { size: 9026, type: WidthType.DXA },
+        margins: { top: 60, bottom: 60, left: 60, right: 60 },
+        borders: { top: line, bottom: line, left: line, right: line },
+        children: [new Paragraph({
+          alignment: AlignmentType.CENTER,
+          keepNext: true,
+          children: [new ImageRun({
+            type: "png", data, transformation: { width, height },
+            altText: { name: file, title: `Figure ${figureNo}`, description: caption },
+          })],
+        })],
+      })],
+    })],
+  });
+  const label = new Paragraph({
+    children: [run(`Figure ${figureNo}. `, { bold: true, size: 20, color: "374151" }), run(caption, { size: 20, italics: true, color: "374151" })],
+    spacing: { before: 80, after: 240 },
+  });
+  return [frame, label];
+}
+
 const PROJECT_PATH = "C:\\Users\\jarir\\Documents\\3rd Year 2nd Semester\\FYP\\FYP-2nd Sem\\Project-1st version\\pitchfund";
 
 // =====================================================================
@@ -127,6 +167,7 @@ content.push(...bullets([
   [B("Bold words"), " are things on the screen: a button, a menu, a tab or a label. For example: press ", B("New"), ", then ", B("Blueprint"), "."],
   ["Text in a grey box is something to type or paste exactly as shown. Press ", B("Enter"), " after each line."],
   ["A green ", B("You should see"), " box tells you how to check that a step worked. Do not move on until your screen matches it."],
+  ["In the screenshots of PitchFund, a ", B("red box"), " marks the thing to click, and a red label says what it does."],
   ["Words in angle brackets, like ", M("<your-username>"), ", are placeholders. Replace them with your own value and delete the brackets."],
   ["Web addresses are written like ", M("render.com"), ". Type them into the address bar of your browser."],
 ]));
@@ -236,7 +277,8 @@ content.push(...startSteps([
   ["When the text stops moving for a while, open your browser and go to ", M("http://localhost:3000"), ". If the page does not load, wait one more minute and refresh. The backend loads the demo data on its first start."],
 ]));
 content.push(
-  see(["the PitchFund sign-in page, with a ", B("Demo accounts"), " list under the sign-in form."]),
+  see(["the PitchFund sign-in page, with a ", B("Demo accounts"), " list under the sign-in form, like Figure 1."]),
+  ...figure("01-sign-in.png", "The sign-in page. Click any name in the Demo accounts list to sign in as that person. No password is needed for these buttons."),
   H3("Step 4. Stop it, and start it again later"),
 );
 content.push(...bullets([
@@ -305,10 +347,24 @@ content.push(
   spacer(),
 );
 content.push(...bullets([
-  [B("Guided tour"), ": press the ", B("Guided tour"), " button at the bottom-right of any page. Its twelve steps cover every feature. Each step has a ", B("Take me there"), " button that switches to the right account and opens the right page."],
-  [B("Account menu"), ": on a laptop screen it is your name at the bottom of the left sidebar. On a phone it is your initials at the top-right. It has ", B("My profile"), ", the light or dark theme, ", B("Switch demo account"), " and ", B("Sign out"), "."],
-  [B("Reset demo data"), ": open the account menu, choose ", B("Reset demo data"), " and press ", B("Reset everything"), ". All demo data goes back to the start. Do this before every demo."],
+  [B("Account menu"), ": click your name at the bottom of the left sidebar (Figure 2). Your initials at the top-right open the same menu. It has ", B("My profile"), ", the light or dark theme, ", B("Switch demo account"), " and ", B("Sign out"), "."],
+  [B("Guided tour"), ": press the ", B("Guided tour"), " button at the bottom-right of any page (Figure 2). Its twelve steps cover every feature."],
 ]));
+content.push(
+  ...figure("02-home-menu-and-tour.png", "The lecturer's dashboard. The account menu is at the bottom-left. The Guided tour button is at the bottom-right."),
+);
+content.push(...bullets([
+  [B("Reset demo data"), ": open the account menu, choose ", B("Reset demo data"), " (Figure 3) and press ", B("Reset everything"), ". All demo data goes back to the start. Do this before every demo."],
+]));
+content.push(
+  ...figure("03-account-menu.png", "The account menu, open. Switch demo account lets you become another person without signing out. Reset demo data is near the bottom."),
+);
+content.push(...bullets([
+  ["In the tour, each step has a ", B("Take me there"), " button (Figure 4). It switches to the right account and opens the right page for that step. A tick appears when you finish a step."],
+]));
+content.push(
+  ...figure("04-guided-tour.png", "The guided tour panel. Press Take me there on any step, then do what the step says."),
+);
 content.push(
   H2("2.6 Run the automated tests (optional)"),
   P("The backend has more than 600 tests. They run against a real PostgreSQL database, because the security rules live in the database. They need the database from Option B (section 2.4, step 2)."),
@@ -396,9 +452,10 @@ content.push(...steps([
   ["Sign in as the admin. Click ", B("Nurul Huda"), " in the Demo accounts list."],
   ["Press ", B("System status"), " in the left menu."],
   ["Look at the two cards, one for the Pitch Coach and one for the AI Judge. Each shows the provider, the model and a badge such as ", B("Key set"), "."],
-  ["Press ", B("Test connection"), " on each card."],
+  ["Press ", B("Test connection"), " on each card (Figure 5)."],
 ]));
 content.push(
+  ...figure("05-system-status.png", "System status, as the admin sees it before any key is added. Both cards say offline and No key needed. After you add keys, they show the provider and model, and the badge says Key set."),
   see(["a green result with a response time on both cards. A red message tells you what is wrong, for example a rejected key. There must be no red notice saying both roles use the same model family."]),
 );
 
