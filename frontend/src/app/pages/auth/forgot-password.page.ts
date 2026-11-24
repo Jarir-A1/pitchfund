@@ -17,9 +17,6 @@ type MessageOut = components['schemas']['MessageOut'];
   imports: [RouterLink, LucideArrowLeft, LucideMail, LucideMailCheck, AuthLayout, DevLink, Button, Notice, Autofocus, Field, Input, InputGroup],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <ng-template #back>
-      <a routerLink="/login" class="inline-flex items-center gap-1.5"><svg lucideArrowLeft class="size-3.5" aria-hidden="true"></svg> Back to sign in</a>
-    </ng-template>
     @if (send.data(); as done) {
       <pf-auth-layout title="Check your email">
         <div class="space-y-4">
