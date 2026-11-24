@@ -115,9 +115,8 @@ export class AccountMenu {
   protected readonly switchAccount = injectMutation(() => ({
     mutationFn: (demo_key: string) => this.api.post<Me>('/demo/switch', { demo_key }),
     onSuccess: async () => {
-      const fresh = await this.auth.loadSignedInUser();
+      const fresh = await this.auth.switchTo(homeFor);
       this.toast.success(`Signed in as ${fresh?.user.full_name}`, { description: fresh ? ROLE_LABEL[fresh.user.role] : undefined });
-      await this.router.navigateByUrl(homeFor(fresh), { replaceUrl: true });
     },
     onError: (err: Error) => this.toast.error(errorMessage(err)),
   }));
@@ -126,8 +125,7 @@ export class AccountMenu {
     mutationFn: () => this.api.post('/demo/reset'),
     onSuccess: async () => {
       this.toast.success('Demo data reset', { description: 'Everything is back to the starting point.' });
-      const fresh = await this.auth.loadSignedInUser();
-      await this.router.navigateByUrl(homeFor(fresh), { replaceUrl: true });
+      await this.auth.switchTo(homeFor);
     },
     onError: (err: Error) => this.toast.error(errorMessage(err)),
   }));

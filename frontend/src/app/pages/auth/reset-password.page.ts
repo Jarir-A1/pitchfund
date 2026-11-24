@@ -69,8 +69,7 @@ export class ResetPasswordPage {
     mutationFn: () => this.api.post('/auth/reset-password', { token: this.token(), password: this.password() }),
     onSuccess: async () => {
       this.toast.success('Password changed. You are signed in.');
-      const fresh = await this.auth.loadSignedInUser();
-      await this.router.navigateByUrl(homeFor(fresh), { replaceUrl: true });
+      await this.auth.switchTo(homeFor);
     },
     onError: (err: Error) => {
       if (err instanceof ApiError && err.field === 'password') this.errors.set({ password: err.message });

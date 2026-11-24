@@ -100,9 +100,15 @@ export class AddLecturerDialog {
     },
   }));
 
+  constructor() {
+    // However it closes (Done, Cancel, Escape, the X), the next opening starts with an empty form.
+    effect(() => {
+      if (!this.open()) setTimeout(() => this.reset(), 200);
+    });
+  }
+
   protected onOpenChange(o: boolean): void {
     this.open.set(o);
-    if (!o) setTimeout(() => this.reset(), 200);
   }
 
   private reset(): void {

@@ -229,8 +229,12 @@ export class Segmented<T extends string = string> {
 })
 export class Kbd {}
 
-/** Focuses the element once it is on screen (the HTML autofocus attribute only works on page load). */
-@Directive({ selector: '[pfAutofocus]' })
+/**
+ * Focuses the element once it is on screen (the HTML autofocus attribute only works on page load).
+ * Inside a dialog the CDK focus trap decides the first focus; cdkFocusInitial tells it to pick
+ * this element instead of the dialog's first button.
+ */
+@Directive({ selector: '[pfAutofocus]', host: { '[attr.cdkFocusInitial]': 'pfAutofocus() ? "" : null' } })
 export class Autofocus {
   readonly pfAutofocus = input(true, { transform: booleanAttribute });
   constructor() {

@@ -26,7 +26,8 @@
 		-Server
 	}
 
-	handle /api/* {
+	@api path /api /api/*
+	handle @api {
 		# No compression here, and flush at once, so live updates are never held back.
 		reverse_proxy {$BACKEND_INTERNAL_URL:http://backend:8000} {
 			header_up Host {upstream_hostport}

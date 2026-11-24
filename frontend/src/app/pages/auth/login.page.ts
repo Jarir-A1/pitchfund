@@ -308,7 +308,7 @@ export class LoginPage {
     // Already signed in: go home.
     effect(() => {
       const me = this.auth.me.data();
-      if (me) void this.router.navigateByUrl(safeNext(this.next()) ?? homeFor(me), { replaceUrl: true });
+      if (me && !this.auth.switching()) void this.router.navigateByUrl(safeNext(this.next()) ?? homeFor(me), { replaceUrl: true });
     });
   }
 
@@ -328,7 +328,6 @@ export class LoginPage {
   }
 
   private async afterSignIn(): Promise<void> {
-    const fresh = await this.auth.loadSignedInUser();
-    await this.router.navigateByUrl(safeNext(this.next()) ?? homeFor(fresh), { replaceUrl: true });
+    await this.auth.switchTo((me) => safeNext(this.next()) ?? homeFor(me));
   }
 }

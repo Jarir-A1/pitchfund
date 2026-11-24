@@ -85,7 +85,7 @@ const SERIES_COLOURS = ['var(--primary)', 'var(--ai)', 'var(--funding)'];
                 <tbody>
                   @for (k of cond.criteria; track k.criterion_id) {
                     <tr pfTr>
-                      <td pfTd><span class="font-medium">{{ k.code }}</span> <span class="text-fg-muted">{{ k.title }}</span></td>
+                      <td pfTd><span class="font-medium">{{ k.code }}</span>&ngsp;<span class="text-fg-muted">{{ k.title }}</span></td>
                       <td pfTd numeric>{{ k.items }}</td>
                       <td pfTd numeric>{{ k.mean_sd === null ? '—' : num(k.mean_sd, 2) }}</td>
                       <td pfTd numeric>{{ k.share_beyond_one_band === null ? '—' : num(k.share_beyond_one_band * 100) + '%' }}</td>
@@ -248,7 +248,7 @@ const KIND: Record<string, string> = { original: 'Original', padded: 'Padded wit
     >
       <form actions class="flex items-end gap-2" (submit)="$event.preventDefault(); pick() && run.start({ submission_id: pick() })">
         <pf-field label="Proposal to test" htmlFor="len-pick">
-          <select pfInput id="len-pick" class="!h-9 !w-44" (change)="pick.set($any($event.target).value)">
+          <select pfInput id="len-pick" class="!h-9 !w-auto min-w-44 max-w-full"(change)="pick.set($any($event.target).value)">
             <option value="" [selected]="!pick()">Choose a proposal</option>
             @for (s of blind.data()?.submissions ?? []; track s.submission_id) {
               <option [value]="s.submission_id" [selected]="s.submission_id === pick()">{{ s.label }}{{ s.word_count ? ' (' + num(s.word_count) + ' words)' : '' }}</option>

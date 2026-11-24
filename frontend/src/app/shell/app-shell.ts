@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { Router, RouterLink, RouterOutlet } from '@angular/router';
 import {
   LucideChevronRight,
@@ -54,6 +54,7 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
     GuidedTour,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(document:keydown.escape)': 'closeNavFromKeyboard()' },
   template: `
     @if (auth.me.isError() && !me()) {
       <div class="flex min-h-dvh items-center justify-center px-4 py-10">
@@ -150,7 +151,7 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
           <header
             class="no-print sticky top-0 z-20 flex h-[var(--topbar-h)] items-center gap-2 border-b border-line bg-[color-mix(in_srgb,var(--bg)_88%,transparent)] px-3 backdrop-blur sm:px-5"
           >
-            <button pfIconButton label="Open navigation" class="lg:hidden" (click)="navOpen.set(true)"><svg lucideMenu></svg></button>
+            <button #navButton pfIconButton label="Open navigation" class="lg:hidden" (click)="navOpen.set(true)"><svg lucideMenu></svg></button>
             <nav aria-label="Breadcrumb" class="min-w-0 flex-1">
               <ol class="flex min-w-0 items-center gap-1 text-[13.5px]">
                 <li class="hidden shrink-0 sm:block">
@@ -197,16 +198,16 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
 
         @if (user.demo_mode) {
           <pf-guided-tour [(open)]="tourOpen" [me]="user" />
-          @if (!tourOpen()) {
-            <button
-              type="button"
-              (click)="tourOpen.set(true)"
-              class="no-print fixed bottom-5 right-5 z-30 hidden items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-2 text-[13px] font-medium text-fg shadow-pop hover:bg-surface-3 sm:inline-flex"
-            >
-              <svg lucideCompass class="size-4 text-link" aria-hidden="true"></svg>
-              Guided tour
-            </button>
-          }
+          <!-- Stays in the page while the tour is open (under its backdrop), so closing the
+               tour can give the focus back to it. -->
+          <button
+            type="button"
+            (click)="tourOpen.set(true)"
+            class="no-print fixed bottom-5 right-5 z-30 hidden items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-2 text-[13px] font-medium text-fg shadow-pop hover:bg-surface-3 sm:inline-flex"
+          >
+            <svg lucideCompass class="size-4 text-link" aria-hidden="true"></svg>
+            Guided tour
+          </button>
         }
       </div>
     }
@@ -222,6 +223,15 @@ export class AppShell {
   protected readonly money = money;
   protected readonly me = this.auth.me.data;
   protected readonly navOpen = signal(false);
+  // read: ElementRef, because the ref sits on the IconButton component, not a plain element.
+  private readonly navButton = viewChild('navButton', { read: ElementRef<HTMLButtonElement> });
+
+  /** Escape closes the phone navigation drawer and puts the focus back on its button. */
+  protected closeNavFromKeyboard(): void {
+    if (!this.navOpen()) return;
+    this.navOpen.set(false);
+    this.navButton()?.nativeElement.focus();
+  }
   protected readonly tourOpen = signal(false);
 
   protected readonly area = computed(() => this.shell.pathname().split('/')[1] ?? '');
@@ -266,10 +276,13 @@ export class AppShell {
       const me = this.me();
       const loading = this.auth.me.isPending();
       const wrong = this.wrongArea();
+      // While the person changes, the code doing the switch decides where to go.
+      const switching = this.auth.switching();
       untracked(() => {
-        if (loading || this.auth.me.isError()) return;
+        if (loading || switching || this.auth.me.isError()) return;
         if (me === null) {
-          void this.router.navigate(['/login'], { queryParams: { next: this.shell.pathname() }, replaceUrl: true });
+          // Keep the query too (for example ?tab=teams), so sign-in returns to the same view.
+          void this.router.navigate(['/login'], { queryParams: { next: this.router.url }, replaceUrl: true });
         } else if (me && wrong) {
           void this.router.navigateByUrl(homeFor(me), { replaceUrl: true });
         }
