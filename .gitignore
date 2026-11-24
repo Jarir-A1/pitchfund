@@ -14,9 +14,11 @@ backend/data/
 !.env.example
 !**/.env.example
 
-# Node / Next.js
+# Node / Angular
 node_modules/
 .next/
+.angular/
+.vercel/
 out/
 *.tsbuildinfo
 next-env.d.ts

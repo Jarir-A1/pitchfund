@@ -1,60 +1,62 @@
 # PitchFund — Frontend Specification
 
-Next.js 16 (App Router, React 19, TypeScript, Tailwind CSS v4) in `frontend/`. The
-browser talks only to the Next.js server; `/api/*` is proxied to FastAPI (`next.config.ts`).
-Read `frontend/AGENTS.md`: this Next.js version differs from older ones — check
-`frontend/node_modules/next/dist/docs/` for any API you are unsure of.
+Angular 22 (standalone components, signals, zoneless change detection, TypeScript, Tailwind CSS
+v4) in `frontend/`. Server data goes through TanStack Query for Angular; dialogs, drawers and menus
+use the Angular CDK. The browser talks only to the web app's own address: `/api/*` is forwarded to
+FastAPI (`proxy.conf.json` in development, `Caddyfile` in Docker, `tools/vercel-output.mjs` on
+Vercel).
 
 ## 1. Already built (use it, do not rewrite it)
 
 | File | What it gives you |
 |---|---|
-| `src/app/globals.css` | Design tokens (light + dark). Utilities: `bg-surface`, `bg-surface-2/3`, `bg-sunken`, `border-line`, `text-fg`, `text-fg-muted`, `text-fg-subtle`, `bg-primary`, `text-link`, `bg-primary-soft`, and families `funding`, `award`, `ai`, `danger`, `warning`, `info`, `success` each with `-soft` and `-line`. Classes `.num` (tabular numbers), `.quote` (serif italic citation), `mark.evidence`, `.flash` (live update highlight), `.live-dot`, `.no-print`. |
-| `src/components/ui/button.tsx` | `Button` (primary, secondary, ghost, danger, subtle, link; sm/md/lg; `loading`, `icon`, `block`, `asChild`), `IconButton` |
-| `src/components/ui/badge.tsx` | `Badge` (tones), `StatusBadge` (campaign lifecycle colours + hints), `AwardBadge`, `STATUS_META` |
-| `src/components/ui/card.tsx` | `Card`, `CardHeader` (title, description, actions, icon), `CardBody`, `CardFooter`, `IconTile` |
-| `src/components/ui/field.tsx` | `Field` (label/hint/error), `Input` (leading/trailing), `Textarea`, `Select`, `Checkbox`, `Switch`, `Segmented`, `Kbd` |
-| `src/components/ui/dialog.tsx` | `Dialog` (with `onSubmit` → form), `Drawer`, `useConfirm()` → `await confirm({title, message, confirmLabel, tone:'danger', requireReason:{label}})` returns `{confirmed, reason}` |
-| `src/components/ui/feedback.tsx` | `Notice` (tones), `EmptyState`, `Spinner`, `Skeleton`, `ProgressLines` |
-| `src/components/ui/data.tsx` | `Stat`, `StatRow`, `Meter`, `CapMeter`, `KeyValue`, `TableWrap/Table/Th/Td/Tr` (numeric alignment) |
-| `src/components/ui/identity.tsx` | `Avatar`, `TeamMark` (identity colour tile; shows code when anonymised) |
-| `src/components/ui/page.tsx` | `PageHeader` (eyebrow badges, h1, description, actions), `SectionHeader`, `Split` (main + aside) |
-| `src/components/ui/quote.tsx` | `QuoteBlock` (tone rubric/proposal/brief/draft), `HighlightedText` (text + [start,end) highlights + window) |
-| `src/components/ui/menu.tsx` | `Menu*` (dropdown), `Tabs` + `TabPanel`, `Tooltip` |
-| `src/components/shell/*` | App shell (sidebar per role, top bar, breadcrumbs, account menu, demo switch/reset, guided tour). Pages set breadcrumbs with `<Crumbs items={[{label, href}]}/>` from `@/components/shell/crumbs`. |
-| `src/lib/api.ts` | `api.get/post/put/patch/delete/upload`, `ApiError` (`code`, `field`, `message`), `errorMessage(err)` |
-| `src/lib/api-types.ts` | Generated OpenAPI types: `components["schemas"]["XyzOut"]`. Import with `import type { components } from "@/lib/api-types"; type Foo = components["schemas"]["Foo"]`. Regenerate: `npm run gen:api` (backend must run on :8000). |
-| `src/lib/auth.tsx` | `useMe()`, `homeFor(me)`, `useSignOut()`, `ROLE_LABEL` |
-| `src/lib/format.ts` | `money` (V$), `num`, `pct`, `date`, `dateTime`, `dateShort`, `relative`, `daysLeft`, `score` |
-| `src/lib/events.ts` | `useCampaignEvents(campaignId, onEvent?)` live SSE → invalidates query keys `["pitches",cid]`, `["pitch"]`, `["wallet",cid]`, `["campaign",cid]`, `["room"]`, `["submission"]`, `["judging",cid]`, `["judge-run"]`, `["results",cid]`, `["me"]`. Use these query keys. |
-| `src/app/(app)/layout.tsx` | Auth guard + shell for every signed-in page. `src/app/(auth)/login/page.tsx` is the sign-in page. |
+| `src/styles.css` | Design tokens (light + dark). Utilities: `bg-surface`, `bg-surface-2/3`, `bg-sunken`, `border-line`, `text-fg`, `text-fg-muted`, `text-fg-subtle`, `bg-primary`, `text-link`, `bg-primary-soft`, and families `funding`, `award`, `ai`, `danger`, `warning`, `info`, `success` each with `-soft` and `-line`. Classes `.num` (tabular numbers), `.quote` (serif italic citation), `mark.evidence`, `.flash` (live update highlight), `.live-dot`, `.no-print`. |
+| `src/app/ui/button.ts` | `button[pfButton]` / `a[pfButton]` (primary, secondary, ghost, danger, subtle, link; sm/md/lg; `loading`, `block`), `button[pfIconButton]` |
+| `src/app/ui/badge.ts` | `pf-badge` (tones), `pf-status-badge` (campaign lifecycle colours + hints), `pf-award-badge`, `STATUS_META` |
+| `src/app/ui/card.ts` | `pf-card`, `pf-card-header` (title, description; slots `[icon]`, `[actions]`), `pf-card-body`, `pf-card-footer`, `pf-icon-tile` |
+| `src/app/ui/field.ts` | `pf-field` (label/hint/error), `pf-input-group`, `[pfInput]` on input/textarea/select, `pf-checkbox`, `pf-switch`, `pf-segmented`, `pf-kbd` |
+| `src/app/ui/dialog.ts` | `pf-dialog` (`[(open)]`, `form` + `(submitted)`, `[footer]` slot), `pf-drawer`, `ConfirmService.ask({title, message, confirmLabel, tone:'danger', requireReason:{label}})` returns `{confirmed, reason}` |
+| `src/app/ui/feedback.ts` | `pf-notice` (tones), `pf-empty-state`, `pf-spinner`, `pf-skeleton`, `pf-progress-lines` |
+| `src/app/ui/data.ts` | `pf-stat`, `pf-stat-row`, `pf-meter`, `pf-cap-meter`, `dl[pfKv]`, table directives `[pfTableWrap]`, `table[pfTable]`, `th[pfTh]`, `td[pfTd]`, `tr[pfTr]` (numeric alignment) |
+| `src/app/ui/identity.ts` | `pf-avatar`, `pf-team-mark` (identity colour tile; shows code when anonymised) |
+| `src/app/ui/page.ts` | `pf-page-header` (slots `[eyebrow]`, `[description]`, `[actions]`; one `<h1>`), `pf-section-header`, `pf-split` (slots `[main]` + `[aside]`) |
+| `src/app/ui/quote.ts` | `pf-quote` (tone rubric/proposal/brief/draft), `pf-highlighted-text` (text + [start,end) highlights + window) |
+| `src/app/ui/menu.ts` | `pf-menu` + `button[pfMenuItem]` (CDK menu), `pf-tabs` |
+| `src/app/shell/*` | App shell (sidebar per role, top bar, breadcrumbs, account menu, demo switch/reset, guided tour). Pages set breadcrumbs with `injectCrumbs(() => [{label, href}])` from `shell/shell-state.ts`. |
+| `src/app/core/api.ts` | `Api` service: `get/post/put/patch/delete/upload`, `ApiError` (`code`, `field`, `message`), `errorMessage(err)` |
+| `src/app/core/api-types.ts` | Generated OpenAPI types: `components["schemas"]["XyzOut"]`. Regenerate: `npm run gen:api` (backend must run on :8000). |
+| `src/app/core/auth.ts` | `AuthService` (`me` query, `signOut`), `homeFor(me)`, `ROLE_LABEL` |
+| `src/app/core/format.ts` | `money` (V$), `num`, `pct`, `date`, `dateTime`, `dateShort`, `relative`, `daysLeft`, `score` |
+| `src/app/core/events.ts` | `injectCampaignEvents(campaignId, onEvent?)` live SSE → invalidates query keys `["pitches",cid]`, `["pitch"]`, `["wallet",cid]`, `["campaign",cid]`, `["room"]`, `["submission"]`, `["judging",cid]`, `["judge-run"]`, `["results",cid]`, `["me"]`. Use these query keys. |
+| `src/app/core/queries/*` | Query and mutation helpers per area (`injectCampaign`, `injectJudging`, `injectWallet`, …). |
+| `src/app/shell/app-shell.ts` | Auth guard + shell for every signed-in page. `src/app/pages/auth/login.page.ts` is the sign-in page. Routes live in `src/app/app.routes.ts`. |
 
 ## 2. Design rules (the UI must look professional, not AI-generated)
 
 * Calm, dense, information-first (think Stripe / Linear / GOV.UK). No gradients, no glow, no
-  emoji, no "sparkles" icons. Icons: lucide-react, 16px. The Coach uses `ListChecks`, the Judge
+  emoji, no "sparkles" icons. Icons: `@lucide/angular`, 16px. The Coach uses `ListChecks`, the Judge
   `Scale`, verified evidence `ShieldCheck`, funding `Coins`/`TrendingUp`, awards `Trophy`/`Award`.
 * Colour has meaning: navy = action/brand, green = funding/money, gold = awards and proposal
   evidence, plum = AI, red = danger. Never use colour alone — pair with text or an icon.
 * Numbers: `.num` / tabular figures, right-aligned in tables, money via `money()`.
-* Every page: `<Crumbs>` + `PageHeader` (one `<h1>`), loading skeletons, empty states with a next
-  action, error `Notice` with retry. Forms show field errors from `ApiError.field`.
-* Every mutation: disable while pending, toast success (`sonner`), toast or inline error with the
-  server's message. Destructive actions use `useConfirm`. Audited actions use `requireReason`.
-* Mobile: layouts collapse to one column at < 1024px; tables in `TableWrap` scroll horizontally.
+* Every page: breadcrumbs + `pf-page-header` (one `<h1>`), loading skeletons, empty states with a
+  next action, error `pf-notice` with retry. Forms show field errors from `ApiError.field`.
+* Every mutation: disable while pending, toast success (`ToastService`), toast or inline error with
+  the server's message. Destructive actions use `ConfirmService`. Audited actions use `requireReason`.
+* Mobile: layouts collapse to one column at < 1024px; tables in `[pfTableWrap]` scroll horizontally.
 * Accessibility: labels on every control, `aria-live` for AI progress, focus returns after
-  dialogs (Radix does this), visible focus rings, keyboard operable cards (use buttons/links).
-* Use `.quote` + `QuoteBlock` for rubric and proposal quotations, and `HighlightedText` to show a
+  dialogs (the CDK does this), visible focus rings, keyboard operable cards (use buttons/links).
+* Use `.quote` + `pf-quote` for rubric and proposal quotations, and `pf-highlighted-text` to show a
   quote inside the proposal using its character offsets.
-* Use `useConfirm`, `Dialog`, `Drawer` — never `window.confirm/alert`.
-* Charts (evaluation lab): Recharts, colours from CSS variables, labelled axes, a text summary
-  next to every chart.
+* Use `ConfirmService`, `pf-dialog`, `pf-drawer` — never `window.confirm/alert`.
+* Charts (evaluation lab): small SVG chart components (`features/evaluation/charts.ts`), colours
+  from CSS variables, labelled axes, a text summary next to every chart.
 
 ## 3. Routes and the API behind them
 
-All API paths are under `/api`. Check exact request/response shapes in `src/lib/api-types.ts`.
+All API paths are under `/api`. Check exact request/response shapes in `src/app/core/api-types.ts`.
 
-### Public (src/app/(auth)/…)
+### Public (src/app/pages/auth/…)
 | Route | Purpose | API |
 |---|---|---|
 | `/login` | done | `POST /auth/login`, `GET /demo/accounts`, `POST /demo/login` |

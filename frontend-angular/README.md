@@ -1,59 +1,44 @@
-# FrontendAngular
+# PitchFund web app (Angular)
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 22.3.0.
+The pages people see and click. Angular 22 with standalone components and signals,
+TypeScript, Tailwind CSS 4, TanStack Query for server data and the Angular CDK for dialogs
+and menus. The browser only talks to this app's own address: every `/api/*` request is
+forwarded to the FastAPI backend, so the session cookie is first-party and the live funding
+stream (Server-Sent Events) works through the same origin.
 
-## Development server
+## Run it on your computer
 
-To start a local development server, run:
-
-```bash
-ng serve
-```
-
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
-
-## Code scaffolding
-
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
+The backend must be running on http://localhost:8000 first (see `scripts/dev-backend.ps1`).
 
 ```bash
-ng generate component component-name
+npm install
+npm run dev          # http://localhost:3000, /api is forwarded to :8000 (proxy.conf.json)
 ```
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
+## Checks
 
 ```bash
-ng generate --help
+npm run typecheck    # TypeScript, strict
+npm run build        # production build into dist/pitchfund-web/browser
+npm run gen:api      # refresh src/app/core/api-types.ts from the running backend
 ```
 
-## Building
+## Where things are
 
-To build the project run:
-
-```bash
-ng build
+```
+src/app/core/       API client, auth, theme, toasts, live events, query hooks (core/queries)
+src/app/ui/         design system: button, card, badge, field, dialog, menu, data, feedback ...
+src/app/shell/      signed-in layout: sidebar, top bar, breadcrumbs, account menu, guided tour
+src/app/pages/      one file per route (auth, profile, admin, lecturer, participant)
+src/app/features/   bigger parts used by the pages (campaign tabs, judging, evaluation, room)
+src/styles.css      design tokens for light and dark mode
 ```
 
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
+## Deploying
 
-## Running unit tests
-
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
-
-```bash
-ng test
-```
-
-## Running end-to-end tests
-
-For end-to-end (e2e) testing, run:
-
-```bash
-ng e2e
-```
-
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+* **Docker:** `Dockerfile` builds the app and serves it with Caddy on port 3000 (`Caddyfile`).
+  Set `BACKEND_INTERNAL_URL` on the container (default `http://backend:8000`).
+* **Vercel:** set the Root Directory to `frontend` and add `BACKEND_INTERNAL_URL` (your Render
+  address). `vercel.json` runs `npm run vercel-build`, which writes the routing rules with
+  `tools/vercel-output.mjs`. Vercel reads the variable only while it builds, so redeploy after
+  changing it.

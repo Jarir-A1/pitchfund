@@ -1,5 +1,6 @@
 // Builds docs/PitchFund_Setup_and_Deployment_Guide.docx
 // Usage:  node docs/guide-source.js docs/PitchFund_Setup_and_Deployment_Guide.docx
+// Needs the docx package on NODE_PATH (see the install lines in docs/guide-screenshots.js).
 // Screenshots come from docs/guide-images (made by docs/guide-screenshots.js).
 const fs = require("fs");
 const path = require("path");
@@ -213,7 +214,7 @@ content.push(
   table(["Part", "What it does", "Built with"], [
     ["Database", "Stores users, campaigns, the money ledger, documents and scores. It also enforces the security rules.", "PostgreSQL with pgvector"],
     ["Backend (API)", "All the logic: the RAG pipeline, the Pitch Coach and the AI Judge.", "Python, FastAPI"],
-    ["Frontend (website)", "The pages people see and click. It passes every request to the backend.", "Next.js, React"],
+    ["Frontend (website)", "The pages people see and click. It passes every request to the backend.", "Angular, TypeScript"],
   ], [2100, 4826, 2100]),
 );
 
@@ -330,7 +331,7 @@ content.push(
 content.push(...steps(["Open one more terminal in the pitchfund folder and type:"]));
 content.push(...code(".\\scripts\\dev-frontend.ps1"));
 content.push(
-  see([M("Ready"), " and ", M("Local: http://localhost:3000"), ". Open that address in your browser. Leave this window open too."]),
+  see([M("Application bundle generation complete"), " and ", M("Local: http://localhost:3000/"), ". The first start takes about half a minute. Open that address in your browser. Leave this window open too."]),
   tip(["If PowerShell says that running scripts is disabled, type ", M("Set-ExecutionPolicy -Scope Process Bypass"), " in that window, press Enter, and run the script again. It only changes that one window."]),
   P("Next time, run the three scripts again in the same order. Nothing is installed again, so it takes about a minute. To stop the database, run ", M(".\\scripts\\dev-db-windows.ps1 -Stop"), " in the Anaconda PowerShell Prompt."),
 );
@@ -368,7 +369,7 @@ content.push(
 content.push(
   H2("2.6 Run the automated tests (optional)"),
   P("The backend has more than 600 tests. They run against a real PostgreSQL database, because the security rules live in the database. They need the database from Option B (section 2.4, step 2)."),
-  ...code("cd backend", "uv run pytest", "cd ..\\frontend", "npm run typecheck", "npm run lint"),
+  ...code("cd backend", "uv run pytest", "cd ..\\frontend", "npm run typecheck", "npm run build"),
   see(["dots and a final line with ", M("passed"), " for the backend, and no errors for the frontend checks."]),
 );
 
@@ -533,7 +534,7 @@ content.push(...steps([
   ["Go to ", M("vercel.com"), " and press ", B("Sign Up"), ". Choose ", B("Hobby"), " (free, for personal projects), type your name and press ", B("Continue with GitHub"), "."],
   ["In the dashboard, press ", B("Add New..."), " at the top-right, then ", B("Project"), "."],
   ["Under ", B("Import Git Repository"), ", find ", M("pitchfund"), " and press ", B("Import"), ". If it is not listed, press ", B("Adjust GitHub App Permissions"), " and allow the pitchfund repository."],
-  ["On the ", B("Configure Project"), " page, find ", B("Root Directory"), " and press ", B("Edit"), ". Choose the ", M("frontend"), " folder and press ", B("Continue"), ". The ", B("Framework Preset"), " should now say ", B("Next.js"), "."],
+  ["On the ", B("Configure Project"), " page, find ", B("Root Directory"), " and press ", B("Edit"), ". Choose the ", M("frontend"), " folder and press ", B("Continue"), ". The ", B("Framework Preset"), " should now say ", B("Other"), ". Leave the build settings as they are: the project's own vercel.json fills them in."],
   ["Open the ", B("Environment Variables"), " section. In ", B("Key"), ", type ", M("BACKEND_INTERNAL_URL"), ". In ", B("Value"), ", paste your Render address with no slash at the end. Press ", B("Add"), "."],
   ["Press ", B("Deploy"), " and wait 2 to 4 minutes."],
   ["On the success screen, press ", B("Continue to Dashboard"), ". Under ", B("Domains"), ", copy the short address, such as ", M("https://pitchfund-abc.vercel.app"), ". Paste it into Notepad."],
@@ -622,7 +623,7 @@ content.push(
     ["error: remote origin already exists", ["Type ", M("git remote set-url origin <the .git address from GitHub>"), " and push again."]],
     ["The .env file appears on GitHub", ["Treat every key in it as stolen. Delete those keys on the provider websites and make new ones. Then run ", M("git rm --cached .env"), ", commit and push."]],
     ["Render's build or deploy fails", "Open the Logs tab. If it mentions the database, copy the Neon string again with Connection pooling turned off, and check that there are no spaces around it."],
-    ["Vercel says no Next.js version was detected", "The Root Directory is wrong. In the Vercel project, open Settings, set Root Directory to frontend, save and redeploy."],
+    ["The Vercel build fails at once, or the site shows a 404 page", "The Root Directory is wrong. In the Vercel project, open Settings, set Root Directory to frontend, save and redeploy."],
     ["The live site opens, but sign-in fails", "PUBLIC_BASE_URL or ALLOWED_ORIGINS on Render does not match your Vercel address exactly. It must start with https:// and have no slash at the end."],
     ["The live site takes about a minute to open", "Render's free backend was asleep. This is normal on the free plan. Open /api/health a few minutes before a demo."],
   ], [3300, 5726]),

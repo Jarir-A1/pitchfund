@@ -96,12 +96,12 @@ export class AuthService {
 
   /**
    * Call after the signed-in identity changes (sign in, demo switch, accepted invite,
-   * password reset). Drops everything cached for the previous visitor, then loads the new
-   * user with a direct request: `fetchQuery` would hand back the cached "nobody signed in".
+   * password reset). Loads the new user with a direct request (`fetchQuery` would hand back
+   * the cached "nobody signed in"), then forgets what was cached for the previous visitor.
    */
   async loadSignedInUser(): Promise<Me | null> {
-    this.qc.clear();
     const fresh = await this.fetchMe();
+    this.forgetPreviousVisitor();
     this.qc.setQueryData(ME_KEY, fresh);
     return fresh;
   }
@@ -110,10 +110,22 @@ export class AuthService {
     try {
       await this.api.post('/auth/logout');
     } finally {
-      this.qc.clear();
       this.qc.setQueryData(ME_KEY, null);
       await this.router.navigateByUrl('/login', { replaceUrl: true });
+      this.forgetPreviousVisitor();
     }
+  }
+
+  /**
+   * Drops every cached answer except "who is signed in". `queryClient.clear()` cannot be used:
+   * queries that are on screen keep their observers attached to the removed entry, so they
+   * would go on showing the previous visitor's data (and the sign-in would look like it
+   * failed). Those are reset and fetched again instead; the rest are removed.
+   */
+  private forgetPreviousVisitor(): void {
+    const isMe = (key: readonly unknown[]) => key[0] === ME_KEY[0];
+    this.qc.removeQueries({ predicate: (q) => !isMe(q.queryKey) && q.getObserversCount() === 0 });
+    void this.qc.resetQueries({ predicate: (q) => !isMe(q.queryKey) }).catch(() => undefined);
   }
 
   private async fetchMe(): Promise<Me | null> {

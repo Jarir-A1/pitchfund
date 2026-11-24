@@ -10,7 +10,7 @@ itself (migrations/security_sql.py), so it holds even if application code is wro
 | ID | Requirement (short) | Implementation | Verified by |
 |---|---|---|---|
 | FR1 | Only admins create/deactivate lecturer accounts | `services/admin.py`, `routes/admin.py`; accounts created by invite only (`services/accounts.py`) | `tests/test_admin.py` |
-| FR2 | Lecturer creates a campaign, uploads brief + rubric, sets open/close times | `services/campaigns.py`, `services/rubric.py`, `rag/ingest.py`; wizard `frontend/src/app/(app)/lecturer/campaigns/new` | `test_campaigns.py`, `test_rubric_api.py` |
+| FR2 | Lecturer creates a campaign, uploads brief + rubric, sets open/close times | `services/campaigns.py`, `services/rubric.py`, `rag/ingest.py`; wizard `frontend/src/app/features/campaign/wizard.ts` | `test_campaigns.py`, `test_rubric_api.py` |
 | FR3 | Per-investor cap; rubric and funding weights | `campaigns.investment_cap`, `rubric_weight`, `funding_weight` (DB CHECK: weights sum to 1) | `test_campaigns.py` |
 | FR4 | Rubric parsed into addressable criteria | `rag/rubric_parser.py` (heuristic + LLM with verbatim anchors), lecturer review, `confirm_rubric` | `test_rag_rubric.py`, `test_rubric_api.py` |
 | FR5 | Teams formed with verified university emails; one team per campaign | `services/teams.py`, `accounts.require_student_email`, join codes (`lookup_join_code`); DB partial unique index | `test_teams.py`, `test_auth.py` |

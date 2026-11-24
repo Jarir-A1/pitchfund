@@ -1,6 +1,8 @@
 // Takes the guide's screenshots of the running app (http://localhost:3000) with red markers
-// around the thing to click. Run it while the app is running, from the pitchfund folder:
-//   set NODE_PATH=frontend\node_modules
+// around the thing to click. Run it while the app is running, from the pitchfund folder.
+// The two helper packages live outside the project (install them once):
+//   npm install --prefix %TEMP%\pf-guide playwright docx
+//   set NODE_PATH=%TEMP%\pf-guide\node_modules
 //   node docs/guide-screenshots.js docs/guide-images
 // Then rebuild the guide with docs/guide-source.js.
 const path = require("path");
@@ -84,8 +86,7 @@ async function shot(page, name) {
 }
 
 async function settle(page) {
-  // Hide the Next.js development badge, which a real deployment does not show.
-  await page.addStyleTag({ content: "nextjs-portal{display:none!important}" });
+  // Let fonts, data and entrance animations finish before the picture is taken.
   await page.waitForTimeout(1800);
 }
 

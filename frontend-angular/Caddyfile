@@ -1,0 +1,51 @@
+# PitchFund web app inside its container.
+#
+# Caddy serves the built Angular files and forwards every /api request to the FastAPI
+# backend. The browser only ever talks to this one origin, so the session cookie stays
+# first-party and the live funding stream (Server-Sent Events) uses the same address.
+#
+# BACKEND_INTERNAL_URL is read when the container starts:
+#   docker compose  http://backend:8000          (default)
+#   anywhere else   https://<your-backend>.onrender.com
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers {
+		# Keep the visitor's address when the optional HTTPS proxy (deploy/Caddyfile) sits in front.
+		trusted_proxies static private_ranges
+	}
+}
+
+:3000 {
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	handle /api/* {
+		# No compression here, and flush at once, so live updates are never held back.
+		reverse_proxy {$BACKEND_INTERNAL_URL:http://backend:8000} {
+			header_up Host {upstream_hostport}
+			flush_interval -1
+		}
+	}
+
+	handle {
+		root * /srv
+		encode gzip zstd
+
+		# File names that contain a content hash never change, so browsers may keep them.
+		@hashed path_regexp -[A-Za-z0-9_-]{8}\.(js|css|woff2?)$
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		@other not path_regexp -[A-Za-z0-9_-]{8}\.(js|css|woff2?)$
+		header @other Cache-Control "no-cache"
+
+		# Every page is drawn by the Angular router, so unknown paths get index.html.
+		try_files {path} /index.html
+		file_server
+	}
+}
