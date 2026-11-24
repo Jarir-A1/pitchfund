@@ -1,36 +1,44 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# PitchFund web app (Angular)
 
-## Getting Started
+The pages people see and click. Angular 22 with standalone components and signals,
+TypeScript, Tailwind CSS 4, TanStack Query for server data and the Angular CDK for dialogs
+and menus. The browser only talks to this app's own address: every `/api/*` request is
+forwarded to the FastAPI backend, so the session cookie is first-party and the live funding
+stream (Server-Sent Events) works through the same origin.
 
-First, run the development server:
+## Run it on your computer
+
+The backend must be running on http://localhost:8000 first (see `scripts/dev-backend.ps1`).
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev          # http://localhost:3000, /api is forwarded to :8000 (proxy.conf.json)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Checks
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm run typecheck    # TypeScript, strict
+npm run build        # production build into dist/pitchfund-web/browser
+npm run gen:api      # refresh src/app/core/api-types.ts from the running backend
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Where things are
 
-## Learn More
+```
+src/app/core/       API client, auth, theme, toasts, live events, query hooks (core/queries)
+src/app/ui/         design system: button, card, badge, field, dialog, menu, data, feedback ...
+src/app/shell/      signed-in layout: sidebar, top bar, breadcrumbs, account menu, guided tour
+src/app/pages/      one file per route (auth, profile, admin, lecturer, participant)
+src/app/features/   bigger parts used by the pages (campaign tabs, judging, evaluation, room)
+src/styles.css      design tokens for light and dark mode
+```
 
-To learn more about Next.js, take a look at the following resources:
+## Deploying
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+* **Docker:** `Dockerfile` builds the app and serves it with Caddy on port 3000 (`Caddyfile`).
+  Set `BACKEND_INTERNAL_URL` on the container (default `http://backend:8000`).
+* **Vercel:** set the Root Directory to `frontend` and add `BACKEND_INTERNAL_URL` (your Render
+  address). `vercel.json` runs `npm run vercel-build`, which writes the routing rules with
+  `tools/vercel-output.mjs`. Vercel reads the variable only while it builds, so redeploy after
+  changing it.
