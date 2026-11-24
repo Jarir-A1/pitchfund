@@ -550,9 +550,8 @@ export class SessionCard {
   protected readonly switchTo = injectMutation(() => ({
     mutationFn: (key: string) => this.api.post('/demo/switch', { demo_key: key }),
     onSuccess: async () => {
-      const fresh = await this.auth.loadSignedInUser();
+      const fresh = await this.auth.switchTo(homeFor);
       this.toast.success(`Now signed in as ${fresh?.user.full_name ?? 'another account'}.`);
-      await this.router.navigateByUrl(homeFor(fresh), { replaceUrl: true });
     },
     onError: (e: Error) => this.toast.error(errorMessage(e)),
   }));

@@ -139,7 +139,9 @@ export class AuditTab {
   );
 
   protected reasonOf(payload: unknown): string | null {
-    const reason = (payload as Record<string, unknown> | null | undefined)?.['reason'];
-    return typeof reason === 'string' ? reason : null;
+    // Most actions store `reason`; score overrides store `reason_text`.
+    const p = payload as Record<string, unknown> | null | undefined;
+    const reason = p?.['reason'] ?? p?.['reason_text'];
+    return typeof reason === 'string' && reason.trim() ? reason : null;
   }
 }

@@ -16,7 +16,7 @@ import { Meter, Stat, TABLE } from '../../ui/data';
 import { Notice, Skeleton } from '../../ui/feedback';
 import { Input, Segmented } from '../../ui/field';
 import { HighlightedText, QuoteBlock } from '../../ui/quote';
-import { NoteLine, StudySection, pText, statText } from './parts';
+import { NoteLine, StudySection, pText, statText, type StatValue } from './parts';
 
 /* ----------------------------------------------------------------------------- citations */
 
@@ -268,7 +268,7 @@ const markKey = (s: string, c: string) => `${s}:${c}`;
                 size="sm"
                 label="Ranking (Spearman)"
                 [value]="statText(a.ranking)"
-                [hint]="a.ranking.p_value !== null && a.ranking.p_value !== undefined ? 'p ' + pText(a.ranking.p_value) : 'Same order of proposals'"
+                [hint]="rankingHint(a.ranking)"
               />
               <pf-stat size="sm" label="Items compared" [value]="a.paired_items + ' of ' + a.marked_items" hint="Marked by you and judged by AI" />
             </div>
@@ -316,6 +316,15 @@ export class AgreementSection {
   protected readonly pText = pText;
   protected readonly errorMessage = errorMessage;
   protected readonly blind = injectBlindMarking(this.cid);
+
+  /** The p-value when there is one; otherwise (too few proposals) what rho itself says. */
+  protected rankingHint(r: StatValue): string {
+    if (r.p_value !== null && r.p_value !== undefined) return 'p ' + pText(r.p_value);
+    if (r.value === null || r.value === undefined) return 'Needs two or more proposals';
+    if (r.value >= 0.7) return 'Much the same order as the Judge';
+    if (r.value <= -0.7) return 'Opposite order to the Judge';
+    return 'A different order from the Judge';
+  }
   protected readonly edits = signal<Record<string, string>>({});
   protected readonly error = signal<string | null>(null);
   protected readonly dirty = computed(() => Object.keys(this.edits()).length > 0);

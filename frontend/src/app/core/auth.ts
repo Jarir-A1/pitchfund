@@ -1,4 +1,4 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, Injector, afterNextRender, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { QueryClient, injectQuery } from '@tanstack/angular-query';
 import { Api, ApiError } from './api';
@@ -80,6 +80,7 @@ export class AuthService {
   private readonly api = inject(Api);
   private readonly qc = inject(QueryClient);
   private readonly router = inject(Router);
+  private readonly injector = inject(Injector);
 
   readonly me = injectQuery(() => ({
     queryKey: ME_KEY,
@@ -95,37 +96,71 @@ export class AuthService {
   }
 
   /**
+   * True while the signed-in person changes and the app moves to their page. The shell does
+   * not redirect during that moment, so it cannot race the navigation chosen by the caller.
+   */
+  readonly switching = signal(false);
+
+  /**
    * Call after the signed-in identity changes (sign in, demo switch, accepted invite,
    * password reset). Loads the new user with a direct request (`fetchQuery` would hand back
-   * the cached "nobody signed in"), then forgets what was cached for the previous visitor.
+   * the cached "nobody signed in"), forgets what was cached for the previous visitor, then
+   * goes to `target(newUser)`.
    */
-  async loadSignedInUser(): Promise<Me | null> {
-    const fresh = await this.fetchMe();
-    this.forgetPreviousVisitor();
-    this.qc.setQueryData(ME_KEY, fresh);
-    return fresh;
+  async switchTo(target: (me: Me | null) => string): Promise<Me | null> {
+    this.switching.set(true);
+    try {
+      const fresh = await this.fetchMe();
+      await this.forgetPreviousVisitor();
+      this.qc.setQueryData(ME_KEY, fresh);
+      await this.router.navigateByUrl(target(fresh), { replaceUrl: true });
+      return fresh;
+    } finally {
+      this.afterSwitch();
+    }
   }
 
   async signOut(): Promise<void> {
+    this.switching.set(true);
     try {
       await this.api.post('/auth/logout');
     } finally {
+      await this.forgetPreviousVisitor();
       this.qc.setQueryData(ME_KEY, null);
       await this.router.navigateByUrl('/login', { replaceUrl: true });
-      this.forgetPreviousVisitor();
+      this.afterSwitch();
     }
   }
 
   /**
-   * Drops every cached answer except "who is signed in". `queryClient.clear()` cannot be used:
-   * queries that are on screen keep their observers attached to the removed entry, so they
-   * would go on showing the previous visitor's data (and the sign-in would look like it
-   * failed). Those are reset and fetched again instead; the rest are removed.
+   * Empties every cached answer except "who is signed in", without asking the server again:
+   * a request made now would still go out for the page of the previous visitor (and fail, or
+   * show their data). `queryClient.clear()` cannot be used either: queries on screen keep their
+   * observers attached to a removed entry and would never update again. So unwatched queries
+   * are removed and watched ones are reset in place.
    */
-  private forgetPreviousVisitor(): void {
-    const isMe = (key: readonly unknown[]) => key[0] === ME_KEY[0];
-    this.qc.removeQueries({ predicate: (q) => !isMe(q.queryKey) && q.getObserversCount() === 0 });
-    void this.qc.resetQueries({ predicate: (q) => !isMe(q.queryKey) }).catch(() => undefined);
+  private async forgetPreviousVisitor(): Promise<void> {
+    const notMe = (q: { queryKey: readonly unknown[] }) => q.queryKey[0] !== ME_KEY[0];
+    await this.qc.cancelQueries({ predicate: notMe });
+    this.qc.removeQueries({ predicate: (q) => notMe(q) && q.getObserversCount() === 0 });
+    for (const q of this.qc.getQueryCache().findAll({ predicate: notMe })) q.reset();
+  }
+
+  /**
+   * The new page is on screen: load what it (and the shell) shows, for the new visitor. Waits
+   * for the next render, because only then do the shell's queries know who is signed in (a
+   * student's wallet query, for example, is switched off for a lecturer).
+   */
+  private afterSwitch(): void {
+    this.switching.set(false);
+    afterNextRender(
+      () => {
+        void this.qc
+          .refetchQueries({ type: 'active', predicate: (q) => q.queryKey[0] !== ME_KEY[0] }, { cancelRefetch: false })
+          .catch(() => undefined);
+      },
+      { injector: this.injector },
+    );
   }
 
   private async fetchMe(): Promise<Me | null> {

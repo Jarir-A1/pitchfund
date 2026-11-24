@@ -3,7 +3,7 @@ import { Router } from '@angular/router';
 import { injectMutation, injectQuery } from '@tanstack/angular-query';
 import { LucideCheck, LucideCompass } from '@lucide/angular';
 import { Api, errorMessage } from '../core/api';
-import { AuthService, type Me } from '../core/auth';
+import { AuthService, homeFor, type Me } from '../core/auth';
 import { ToastService } from '../core/toast';
 import { cn } from '../core/utils';
 import { Button } from '../ui/button';
@@ -101,10 +101,12 @@ export class GuidedTour {
     onSuccess: async ({ step, switched }: { step: TourStep; switched: boolean }) => {
       this.open.set(false);
       if (switched) {
-        await this.auth.loadSignedInUser();
+        // One step: the new person and the step's page, so the shell cannot send them home first.
+        await this.auth.switchTo((me) => step.href ?? homeFor(me));
         this.toast.info('Switched demo account', { description: `Now signed in as the ${step.role}.` });
+      } else if (step.href) {
+        await this.router.navigateByUrl(step.href);
       }
-      if (step.href) await this.router.navigateByUrl(step.href);
     },
     onError: (err: Error) => this.toast.error(errorMessage(err)),
   }));

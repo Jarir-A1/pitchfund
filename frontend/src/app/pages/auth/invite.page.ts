@@ -131,8 +131,7 @@ export class InvitePage {
       this.api.post(`/auth/invite/${this.token()}/accept`, { full_name: this.fullName().trim() || null, password: this.password() }),
     onSuccess: async () => {
       this.toast.success('Your account is ready.');
-      const fresh = await this.auth.loadSignedInUser();
-      await this.router.navigateByUrl(homeFor(fresh), { replaceUrl: true });
+      await this.auth.switchTo(homeFor);
     },
     onError: (err: Error) => {
       if (err instanceof ApiError && (err.field === 'full_name' || err.field === 'password')) this.errors.set({ [err.field]: err.message });
