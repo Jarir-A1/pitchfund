@@ -51,6 +51,21 @@ export const routes: Routes = [
         loadComponent: () => import('./features/campaign/wizard').then((m) => m.CampaignWizard),
       },
       {
+        path: 'lecturer/campaigns/:id/judging',
+        title: 'Judging',
+        loadComponent: () => import('./pages/lecturer/judging.page').then((m) => m.JudgingPage),
+      },
+      {
+        path: 'lecturer/campaigns/:id/evaluation',
+        title: 'Evaluation lab',
+        loadComponent: () => import('./pages/lecturer/evaluation.page').then((m) => m.EvaluationPage),
+      },
+      {
+        path: 'lecturer/campaigns/:id/judging/:teamId',
+        title: 'Team scorecard',
+        loadComponent: () => import('./pages/lecturer/scorecard.page').then((m) => m.ScorecardPage),
+      },
+      {
         path: 'lecturer/campaigns/:id',
         title: 'Campaign',
         loadComponent: () => import('./pages/lecturer/campaign.page').then((m) => m.CampaignPage),
