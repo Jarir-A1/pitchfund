@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, booleanAttribute, computed, input } from '@angular/core';
 import { LucideCircleAlert, LucideCircleCheck, LucideDynamicIcon, LucideInfo, LucideTriangleAlert, type LucideIcon } from '@lucide/angular';
 import { cn } from '../core/utils';
 
@@ -95,7 +95,7 @@ export class Notice {
 export class EmptyState {
   readonly icon = input<LucideIcon | null>(null);
   readonly title = input.required<string>();
-  readonly compact = input(false);
+  readonly compact = input(false, { transform: booleanAttribute });
 }
 
 export type ProgressLine = { text: string; state: 'done' | 'active' | 'pending' | 'error' };
@@ -134,5 +134,5 @@ export type ProgressLine = { text: string; state: 'done' | 'active' | 'pending' 
 })
 export class ProgressLines {
   readonly lines = input.required<ProgressLine[]>();
-  readonly active = input(false);
+  readonly active = input(false, { transform: booleanAttribute });
 }
