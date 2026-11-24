@@ -45,11 +45,11 @@ services:
         condition: service_healthy
 
   frontend:
-    build:
-      context: ./frontend
-      args:
-        BACKEND_INTERNAL_URL: http://backend:8000
+    # Angular app served by Caddy; it forwards /api to the backend below.
+    build: ./frontend
     restart: unless-stopped
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:8000
     ports:
       - "${WEB_PORT:-3000}:3000"
     depends_on:

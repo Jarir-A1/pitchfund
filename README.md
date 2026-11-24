@@ -14,7 +14,7 @@ published.
 ```mermaid
 flowchart LR
   subgraph Browser
-    UI[Next.js 16 app<br/>React 19 · TypeScript · Tailwind]
+    UI[Angular 22 app<br/>TypeScript · Signals · Tailwind]
   end
   UI -- "/api/* (same origin, httpOnly cookie)" --> API
   subgraph Server
@@ -82,14 +82,14 @@ active models and has a *Test connection* button.
 
 ```bash
 cd backend && uv run pytest        # 600+ tests against a real PostgreSQL (see tests/conftest.py)
-cd frontend && npm run typecheck && npm run lint && npm run build
+cd frontend && npm run typecheck && npm run build
 ```
 
 ## Repository layout
 
 ```
 backend/    FastAPI app (app/), Alembic migrations (security rules in migrations/security_sql.py), tests/
-frontend/   Next.js app (src/app routes, src/components/ui design system, src/lib API client)
+frontend/   Angular app (src/app/pages routes, src/app/ui design system, src/app/core API client)
 docs/       SPEC.md, FRONTEND_SPEC.md, TRACEABILITY.md, evaluation/, setup guide (.docx)
 deploy/     Caddyfile (HTTPS)        scripts/  local development helpers
 docker-compose.yml · render.yaml · .github/workflows/ci.yml

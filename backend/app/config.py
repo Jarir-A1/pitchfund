@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     log_json: bool = False
     # Public URL of the web app. Used to build links inside emails (invites, resets).
     public_base_url: str = "http://localhost:3000"
-    # Browser origins allowed to call the API directly (the Next.js proxy is same-origin).
+    # Browser origins allowed to call the API directly (the web app proxy is same-origin).
     allowed_origins: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["http://localhost:3000"])
     # Secret used as a pepper when hashing session / email tokens. MUST be changed in production.
     secret_key: str = "dev-only-change-me-0f6c3e9a1b7d4c2e8a5f"
