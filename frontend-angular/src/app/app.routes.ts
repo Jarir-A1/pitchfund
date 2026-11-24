@@ -70,6 +70,37 @@ export const routes: Routes = [
         title: 'Campaign',
         loadComponent: () => import('./pages/lecturer/campaign.page').then((m) => m.CampaignPage),
       },
+
+      // Students
+      { path: 'student', title: 'My campaigns', loadComponent: () => import('./pages/participant/participant.pages').then((m) => m.StudentHomePage) },
+      {
+        path: 'student/c/:cid',
+        data: { role: 'student' },
+        loadComponent: () => import('./features/participant/campaign-layout').then((m) => m.CampaignLayout),
+        children: [
+          { path: '', pathMatch: 'full', redirectTo: 'room' },
+          { path: 'room', title: 'Project room', loadComponent: () => import('./features/participant/room/room-page').then((m) => m.StudentRoomPage) },
+          { path: 'browse', title: 'Browse teams', loadComponent: () => import('./pages/participant/participant.pages').then((m) => m.BrowsePage) },
+          { path: 'teams/:tid', title: 'Pitch', loadComponent: () => import('./features/participant/pitch-page').then((m) => m.PitchPage) },
+          { path: 'wallet', title: 'My wallet', loadComponent: () => import('./features/participant/wallet-view').then((m) => m.WalletView) },
+          { path: 'results', title: 'Results', loadComponent: () => import('./features/participant/results-view').then((m) => m.ResultsView) },
+        ],
+      },
+
+      // Investors
+      { path: 'investor', title: 'My campaigns', loadComponent: () => import('./pages/participant/participant.pages').then((m) => m.InvestorHomePage) },
+      {
+        path: 'investor/c/:cid',
+        data: { role: 'investor' },
+        loadComponent: () => import('./features/participant/campaign-layout').then((m) => m.CampaignLayout),
+        children: [
+          { path: '', pathMatch: 'full', redirectTo: 'browse' },
+          { path: 'browse', title: 'Browse teams', loadComponent: () => import('./pages/participant/participant.pages').then((m) => m.BrowsePage) },
+          { path: 'teams/:tid', title: 'Pitch', loadComponent: () => import('./features/participant/pitch-page').then((m) => m.PitchPage) },
+          { path: 'portfolio', title: 'My portfolio', loadComponent: () => import('./features/participant/wallet-view').then((m) => m.WalletView) },
+          { path: 'results', title: 'Results', loadComponent: () => import('./features/participant/results-view').then((m) => m.ResultsView) },
+        ],
+      },
     ],
   },
 

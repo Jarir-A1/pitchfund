@@ -9,6 +9,7 @@ import {
   inject,
   input,
   model,
+  output,
 } from '@angular/core';
 import { LucideCheck } from '@lucide/angular';
 import { cn } from '../core/utils';
@@ -160,7 +161,7 @@ export class Checkbox {
       [id]="switchId"
       [attr.aria-checked]="checked()"
       [disabled]="disabled()"
-      (click)="checked.set(!checked())"
+      (click)="toggle()"
       [class]="checked() ? 'relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors duration-150 disabled:opacity-50 bg-primary' : 'relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors duration-150 disabled:opacity-50 bg-line-strong'"
     >
       <span [class]="checked() ? 'block size-4 rounded-full bg-white shadow-1 transition-transform duration-150 translate-x-[18px]' : 'block size-4 rounded-full bg-white shadow-1 transition-transform duration-150 translate-x-0.5'"></span>
@@ -172,7 +173,16 @@ export class Switch {
   readonly label = input.required<string>();
   readonly description = input<string | null | undefined>();
   readonly disabled = input(false, { transform: booleanAttribute });
+  /** When true, a click only asks for the change (the requested output); the parent decides and updates checked. */
+  readonly controlled = input(false, { transform: booleanAttribute });
+  readonly requested = output<boolean>();
   protected readonly switchId = uid('sw');
+
+  protected toggle(): void {
+    const next = !this.checked();
+    if (this.controlled()) this.requested.emit(next);
+    else this.checked.set(next);
+  }
 }
 
 /** Segmented control for 2-4 exclusive options (filters, modes). */
