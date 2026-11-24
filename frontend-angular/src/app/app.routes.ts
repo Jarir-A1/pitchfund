@@ -44,6 +44,17 @@ export const routes: Routes = [
       { path: 'profile', title: 'Profile', loadComponent: () => import('./pages/profile.page').then((m) => m.ProfilePage) },
       { path: 'admin', title: 'Lecturer accounts', loadComponent: () => import('./pages/admin/admin.page').then((m) => m.AdminPage) },
       { path: 'admin/system', title: 'System health', loadComponent: () => import('./pages/admin/system.page').then((m) => m.SystemPage) },
+      { path: 'lecturer', title: 'Campaigns', loadComponent: () => import('./pages/lecturer/dashboard.page').then((m) => m.LecturerDashboardPage) },
+      {
+        path: 'lecturer/campaigns/new',
+        title: 'New campaign',
+        loadComponent: () => import('./features/campaign/wizard').then((m) => m.CampaignWizard),
+      },
+      {
+        path: 'lecturer/campaigns/:id',
+        title: 'Campaign',
+        loadComponent: () => import('./pages/lecturer/campaign.page').then((m) => m.CampaignPage),
+      },
     ],
   },
 
