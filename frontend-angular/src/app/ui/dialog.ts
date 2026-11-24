@@ -51,14 +51,16 @@ const WIDTHS = { sm: '420px', md: '540px', lg: '720px', xl: '960px' };
             }
             <div class="mt-1 text-[13px] text-fg-muted empty:hidden"><ng-content select="[description]" /></div>
           </div>
-          <button
-            type="button"
-            (click)="open.set(false)"
-            class="-mr-1.5 -mt-1 inline-flex size-8 items-center justify-center rounded-[var(--r)] text-fg-subtle hover:bg-surface-3 hover:text-fg"
-            aria-label="Close"
-          >
-            <svg lucideX class="size-4"></svg>
-          </button>
+          @if (closable()) {
+            <button
+              type="button"
+              (click)="open.set(false)"
+              class="-mr-1.5 -mt-1 inline-flex size-8 items-center justify-center rounded-[var(--r)] text-fg-subtle hover:bg-surface-3 hover:text-fg"
+              aria-label="Close"
+            >
+              <svg lucideX class="size-4"></svg>
+            </button>
+          }
         </div>
         @if (form()) {
           <form novalidate (submit)="$event.preventDefault(); submitted.emit()">
@@ -86,6 +88,8 @@ export class Dialog implements OnDestroy {
   readonly description = input<string | null | undefined>();
   readonly size = input<keyof typeof WIDTHS>('md');
   readonly form = input(false, { transform: booleanAttribute });
+  /** False for a required step: Escape and the backdrop do not close it, and there is no close button. */
+  readonly closable = input(true, { transform: booleanAttribute });
   readonly submitted = output<void>();
   protected readonly titleId = uid('dlg-title');
   protected readonly descId = uid('dlg-desc');
@@ -107,6 +111,7 @@ export class Dialog implements OnDestroy {
       panelClass: 'pf-dialog-panel',
       ariaLabelledBy: this.titleId,
       ariaDescribedBy: this.description() ? this.descId : null,
+      disableClose: !this.closable(),
       autoFocus: 'first-tabbable',
       restoreFocus: true,
     });
