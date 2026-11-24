@@ -8,8 +8,8 @@
 //   any page    index.html, so the Angular router draws it
 //
 // BACKEND_INTERNAL_URL is read while Vercel builds. After changing it, redeploy.
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 
 const backend = (process.env.BACKEND_INTERNAL_URL || '').trim().replace(/\/+$/, '');
 if (!/^https?:\/\/[^/\s]+$/.test(backend)) {
@@ -32,7 +32,28 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 cpSync(built, join(out, 'static'), { recursive: true });
 
-const hashed = '/(.*)-[A-Za-z0-9_-]{8}\\.(js|css|woff2?)';
+// Built files whose name contains a content hash never change, so browsers may keep them.
+// The rule names the real files one by one: a missing file must not be cached for a year.
+const HASHED = /-[A-Za-z0-9_-]{8}\.(js|css|woff2?)$/;
+const files = readdirSync(built, { recursive: true, withFileTypes: true })
+  .filter((d) => d.isFile())
+  .map((d) => relative(built, join(d.parentPath ?? d.path, d.name)).split(sep).join('/'))
+  .filter((f) => HASHED.test(f));
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+const LONG_CACHE = { 'Cache-Control': 'public, max-age=31536000, immutable' };
+// Several short rules instead of one very long pattern.
+const cacheRoutes = [];
+let group = [];
+const flush = () => {
+  if (group.length) cacheRoutes.push({ src: `^/(?:${group.join('|')})$`, headers: LONG_CACHE, continue: true });
+  group = [];
+};
+for (const name of files.map(escape)) {
+  if (group.length && group.join('|').length + name.length > 1500) flush();
+  group.push(name);
+}
+flush();
+
 const config = {
   version: 3,
   routes: [
@@ -46,11 +67,11 @@ const config = {
       },
       continue: true,
     },
-    { src: hashed, headers: { 'Cache-Control': 'public, max-age=31536000, immutable' }, continue: true },
+    ...cacheRoutes,
     { src: '/api/(.*)', dest: `${backend}/api/$1` },
     { handle: 'filesystem' },
     { src: '/(.*)', dest: '/index.html' },
   ],
 };
 writeFileSync(join(out, 'config.json'), JSON.stringify(config, null, 2) + '\n');
-console.log(`Vercel output written. /api is forwarded to ${backend}`);
+console.log(`Vercel output written: ${files.length} long-cached files, /api is forwarded to ${backend}`);
