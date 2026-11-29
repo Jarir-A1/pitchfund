@@ -3,7 +3,7 @@
 EMAIL_BACKEND=console  nothing is sent; the message (with its link) is logged and kept in
                        an in-memory outbox. API responses that create a link also return it
                        as `dev_link` while this backend is active, so a lecturer can copy an
-                       invite link during a demo without any email account.
+                       invite link before any email service is set up.
 EMAIL_BACKEND=smtp     any SMTP server (e.g. Gmail with an app password, Outlook, Brevo)
 EMAIL_BACKEND=resend   Resend HTTP API (RESEND_API_KEY)
 """
@@ -33,6 +33,8 @@ class OutgoingEmail:
     text: str
     link: str | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    # Set when a real backend (smtp/resend) failed, so the outbox can show why.
+    error: str | None = None
 
 
 @dataclass
@@ -42,7 +44,8 @@ class SendResult:
     error: str | None = None
 
 
-# Most recent console-backend messages (newest last). Useful for demos and tests.
+# Most recent console-backend messages (newest last). Shown to administrators on the
+# System page and used by the tests.
 OUTBOX: deque[OutgoingEmail] = deque(maxlen=100)
 
 
@@ -101,5 +104,6 @@ async def send_email(message: OutgoingEmail) -> SendResult:
         return SendResult(delivered=backend != "console", backend=backend)
     except Exception as exc:  # pragma: no cover - depends on external services
         log.warning("email to %s failed via %s: %s", message.to, backend, exc)
+        message.error = str(exc)[:300]
         OUTBOX.append(message)
         return SendResult(delivered=False, backend=backend, error=str(exc))

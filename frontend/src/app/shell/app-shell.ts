@@ -1,15 +1,6 @@
 import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { Router, RouterLink, RouterOutlet } from '@angular/router';
-import {
-  LucideChevronRight,
-  LucideCompass,
-  LucideDynamicIcon,
-  LucideLock,
-  LucideMenu,
-  LucideMoon,
-  LucideSun,
-  LucideX,
-} from '@lucide/angular';
+import { LucideChevronRight, LucideDynamicIcon, LucideLock, LucideMenu, LucideMoon, LucideSun, LucideX } from '@lucide/angular';
 import { errorMessage } from '../core/api';
 import { AuthService, ROLE_LABEL, homeFor } from '../core/auth';
 import { money } from '../core/format';
@@ -20,7 +11,6 @@ import { StatusBadge } from '../ui/badge';
 import { Button, IconButton } from '../ui/button';
 import { Notice, Skeleton } from '../ui/feedback';
 import { AccountMenu } from './account-menu';
-import { GuidedTour } from './guided-tour';
 import { isActive, linkParts, navFor, type NavItem } from './nav';
 import { ShellState } from './shell-state';
 
@@ -39,7 +29,6 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
     RouterLink,
     LucideDynamicIcon,
     LucideChevronRight,
-    LucideCompass,
     LucideLock,
     LucideMenu,
     LucideMoon,
@@ -51,7 +40,6 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
     Notice,
     Skeleton,
     AccountMenu,
-    GuidedTour,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown.escape)': 'closeNavFromKeyboard()' },
@@ -186,29 +174,12 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
                 <svg lucideMoon></svg>
               }
             </button>
-            @if (user.demo_mode) {
-              <button pfIconButton label="Open the guided tour" (click)="tourOpen.set(true)"><svg lucideCompass></svg></button>
-            }
             <pf-account-menu [me]="user" compact />
           </header>
           <main id="main" tabindex="-1" class="mx-auto w-full max-w-[var(--content-wide)] flex-1 px-4 pb-16 pt-6 focus:outline-none sm:px-6 lg:px-8">
             <router-outlet />
           </main>
         </div>
-
-        @if (user.demo_mode) {
-          <pf-guided-tour [(open)]="tourOpen" [me]="user" />
-          <!-- Stays in the page while the tour is open (under its backdrop), so closing the
-               tour can give the focus back to it. -->
-          <button
-            type="button"
-            (click)="tourOpen.set(true)"
-            class="no-print fixed bottom-5 right-5 z-30 hidden items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-2 text-[13px] font-medium text-fg shadow-pop hover:bg-surface-3 sm:inline-flex"
-          >
-            <svg lucideCompass class="size-4 text-link" aria-hidden="true"></svg>
-            Guided tour
-          </button>
-        }
       </div>
     }
   `,
@@ -232,7 +203,6 @@ export class AppShell {
     this.navOpen.set(false);
     this.navButton()?.nativeElement.focus();
   }
-  protected readonly tourOpen = signal(false);
 
   protected readonly area = computed(() => this.shell.pathname().split('/')[1] ?? '');
   protected readonly wrongArea = computed(() => {

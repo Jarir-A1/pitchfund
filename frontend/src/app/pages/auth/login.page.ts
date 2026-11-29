@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, ElementRef, afterNextRender, effect, inject, input, signal, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { injectMutation, injectQuery } from '@tanstack/angular-query';
+import { injectMutation } from '@tanstack/angular-query';
 import {
   LucideArrowRight,
   LucideDynamicIcon,
@@ -14,18 +14,10 @@ import {
 } from '@lucide/angular';
 import { Api, ApiError } from '../../core/api';
 import { AuthService, homeFor, safeNext } from '../../core/auth';
-import { money } from '../../core/format';
-import { Badge, StatusBadge } from '../../ui/badge';
 import { Button } from '../../ui/button';
 import { Notice } from '../../ui/feedback';
-import { Autofocus, Checkbox, Field, Input, InputGroup, Kbd } from '../../ui/field';
-import { Avatar } from '../../ui/identity';
+import { Autofocus, Checkbox, Field, Input, InputGroup } from '../../ui/field';
 
-type DemoAccounts = {
-  accounts: { demo_key: string; full_name: string; email: string; role: string; role_label: string; blurb: string }[];
-  demo_password: string;
-  showcase: { campaign_title: string; status: string; teams: number; invested: number | null } | null;
-};
 type Errors = { email?: string; password?: string; form?: string };
 
 const REMEMBER_KEY = 'pitchfund.lastEmail';
@@ -59,8 +51,6 @@ const PRINCIPLES = [
     LucideKeyRound,
     LucideEye,
     LucideEyeOff,
-    Badge,
-    StatusBadge,
     Button,
     Notice,
     Autofocus,
@@ -68,8 +58,6 @@ const PRINCIPLES = [
     Field,
     Input,
     InputGroup,
-    Kbd,
-    Avatar,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'grid min-h-dvh lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]' },
@@ -104,26 +92,7 @@ const PRINCIPLES = [
       </div>
 
       <div class="flex items-end justify-between gap-6 border-t border-white/10 pt-5 text-[12.5px] text-white/60">
-        @if (demo.data()?.showcase; as showcase) {
-          <div class="flex gap-8">
-            <div>
-              <div class="text-white/45">Open campaign</div>
-              <div class="mt-0.5 font-semibold text-white">{{ showcase.campaign_title }}</div>
-            </div>
-            <div>
-              <div class="text-white/45">Teams</div>
-              <div class="num mt-0.5 font-semibold text-white">{{ showcase.teams }}</div>
-            </div>
-            @if (showcase.invested !== null) {
-              <div>
-                <div class="text-white/45">Invested</div>
-                <div class="num mt-0.5 font-semibold text-white">{{ money(showcase.invested) }}</div>
-              </div>
-            }
-          </div>
-        } @else {
-          <span>Asia Pacific University · Final Year Project</span>
-        }
+        <span>Asia Pacific University · School of Business and Accounting</span>
         <span class="hidden xl:block">Virtual dollars only. No real money.</span>
       </div>
     </section>
@@ -136,13 +105,13 @@ const PRINCIPLES = [
           <span class="text-[16px] font-semibold">PitchFund</span>
         </div>
         <h2 class="text-[24px] font-semibold tracking-tight">Sign in</h2>
-        <p class="mt-1 text-[14px] text-fg-muted">Use your university account.</p>
+        <p class="mt-1 text-[14px] text-fg-muted">Students and lecturers use their university email. Invited investors use the email the invitation was sent to.</p>
 
         <form (submit)="submit($event)" novalidate class="mt-7 space-y-4">
           @if (errors().form) {
             <pf-notice tone="danger">{{ errors().form }}</pf-notice>
           }
-          <pf-field label="University email" htmlFor="email" [error]="errors().email">
+          <pf-field label="Email" htmlFor="email" [error]="errors().email">
             <pf-input-group>
               <svg leading lucideMail></svg>
               <input
@@ -202,46 +171,6 @@ const PRINCIPLES = [
           Student without an account? <a routerLink="/signup">Create one with your university email</a>
         </p>
 
-        @if (demo.data(); as d) {
-          @if (d.accounts.length > 0) {
-            <div class="mt-8">
-              <div class="mb-3 flex items-center gap-3 text-[12px] font-medium uppercase tracking-[0.08em] text-fg-subtle">
-                <span class="h-px flex-1 bg-line"></span>
-                Demo accounts
-                <span class="h-px flex-1 bg-line"></span>
-              </div>
-              <ul class="space-y-2">
-                @for (a of d.accounts; track a.demo_key) {
-                  <li>
-                    <button
-                      type="button"
-                      [disabled]="demoLogin.isPending()"
-                      (click)="demoLogin.mutate(a.demo_key)"
-                      class="group flex w-full items-center gap-3 rounded-[var(--r-lg)] border border-line bg-surface px-3 py-2.5 text-left shadow-1 transition-colors hover:border-line-strong hover:bg-surface-2 disabled:opacity-60"
-                    >
-                      <pf-avatar [name]="a.full_name" size="sm" />
-                      <span class="min-w-0 flex-1">
-                        <span class="flex items-center gap-2">
-                          <span class="truncate text-[13.5px] font-semibold">{{ a.full_name }}</span>
-                          <pf-badge tone="outline">{{ a.role_label }}</pf-badge>
-                        </span>
-                        <span class="block truncate text-[12.5px] text-fg-muted">{{ a.blurb }}</span>
-                      </span>
-                      <svg lucideArrowRight class="size-4 text-fg-subtle transition-transform group-hover:translate-x-0.5" aria-hidden="true"></svg>
-                    </button>
-                  </li>
-                }
-              </ul>
-              <p class="mt-3 text-[12.5px] text-fg-subtle">
-                Demo mode. Each account also signs in on the form with the password <pf-kbd>{{ d.demo_password }}</pf-kbd>.
-                @if (d.showcase) {
-                  <span class="ml-1 inline-flex align-middle"><pf-status-badge [status]="d.showcase.status" /></span>
-                }
-              </p>
-            </div>
-          }
-        }
-
         <p class="mt-10 text-center text-[12px] text-fg-subtle">PitchFund · Asia Pacific University · Final Year Project</p>
       </main>
     </section>
@@ -257,18 +186,11 @@ export class LoginPage {
   readonly next = input<string | undefined>();
 
   protected readonly principles = PRINCIPLES;
-  protected readonly money = money;
   protected readonly email = signal('');
   protected readonly password = signal('');
   protected readonly remember = signal(true);
   protected readonly showPassword = signal(false);
   protected readonly errors = signal<Errors>({});
-
-  protected readonly demo = injectQuery(() => ({
-    queryKey: ['demo-accounts'],
-    queryFn: () => this.api.get<DemoAccounts>('/demo/accounts').catch(() => null),
-    staleTime: 300_000,
-  }));
 
   protected readonly login = injectMutation(() => ({
     mutationFn: () => this.api.post('/auth/login', { email: this.email().trim(), password: this.password(), remember: this.remember() }),
@@ -285,12 +207,6 @@ export class LoginPage {
       if (err instanceof ApiError && (err.field === 'email' || err.field === 'password')) this.errors.set({ [err.field]: err.message });
       else this.errors.set({ form: err.message || 'Sign in failed.' });
     },
-  }));
-
-  protected readonly demoLogin = injectMutation(() => ({
-    mutationFn: (demo_key: string) => this.api.post('/demo/login', { demo_key }),
-    onSuccess: () => this.afterSignIn(),
-    onError: (err: Error) => this.errors.set({ form: err.message || 'Sign in failed.' }),
   }));
 
   constructor() {

@@ -1,11 +1,14 @@
 # PitchFund - the whole platform in containers (IR 2.4.10: reproducible deployment).
 #
+# On your laptop:
 #   1. copy .env.example to .env and fill in what you need (API keys are optional)
-#   2. docker compose up --build
-#   3. open http://localhost:3000
+#   2. docker compose up -d --build
+#   3. open http://localhost:3000 and sign in with BOOTSTRAP_ADMIN_EMAIL / _PASSWORD
 #
-# On a server with a domain name, add HTTPS with:  docker compose --profile https up -d --build
-# (set DOMAIN in .env and point the domain's DNS A record at the server first).
+# On a server (AWS EC2, Azure VM, Hostinger VPS, ...) with a domain name, add automatic HTTPS:
+#   set DOMAIN, PUBLIC_BASE_URL=https://<domain>, COOKIE_SECURE=true and WEB_BIND=127.0.0.1 in .env,
+#   point the domain's DNS A record at the server, then:
+#   docker compose --profile https up -d --build
 
 services:
   db:
@@ -26,17 +29,17 @@ services:
   backend:
     build: ./backend
     restart: unless-stopped
+    # Every value in .env reaches the API (AI keys, email, storage, BOOTSTRAP_ADMIN_*, ...).
     env_file:
       - path: .env
         required: false
+    # These few are set here because the containers need them in a fixed form.
     environment:
       DATABASE_URL: postgresql+asyncpg://pitchfund:${POSTGRES_PASSWORD:-pitchfund-local-password}@db:5432/pitchfund
       ENVIRONMENT: ${ENVIRONMENT:-production}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
       ALLOWED_ORIGINS: ${PUBLIC_BASE_URL:-http://localhost:3000}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
-      SEED_ON_STARTUP: ${SEED_ON_STARTUP:-true}
-      DEMO_MODE: ${DEMO_MODE:-true}
       LOG_JSON: "true"
     volumes:
       - uploads:/app/data/uploads
@@ -51,7 +54,8 @@ services:
     environment:
       BACKEND_INTERNAL_URL: http://backend:8000
     ports:
-      - "${WEB_PORT:-3000}:3000"
+      # WEB_BIND=127.0.0.1 keeps port 3000 private when the HTTPS proxy below is in front.
+      - "${WEB_BIND:-0.0.0.0}:${WEB_PORT:-3000}:3000"
     depends_on:
       - backend
 
@@ -65,9 +69,11 @@ services:
     ports:
       - "80:80"
       - "443:443"
+      - "443:443/udp"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
+      - caddy_config:/config
     depends_on:
       - frontend
 
@@ -75,3 +81,4 @@ volumes:
   pgdata:
   uploads:
   caddy_data:
+  caddy_config:

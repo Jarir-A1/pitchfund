@@ -3,6 +3,7 @@ import { injectMutation, injectQuery } from '@tanstack/angular-query';
 import {
   LucideDatabase,
   LucideHardDrive,
+  LucideInbox,
   LucideListChecks,
   LucideMail,
   LucidePlug,
@@ -12,6 +13,7 @@ import {
 } from '@lucide/angular';
 import { Api, errorMessage } from '../../core/api';
 import type { components } from '../../core/api-types';
+import { ClipboardService } from '../../core/clipboard';
 import { dateTime, num } from '../../core/format';
 import { accountKeys, type SystemStatus } from '../../core/queries/account';
 import { injectCrumbs } from '../../shell/shell-state';
@@ -24,6 +26,7 @@ import { PageHeader } from '../../ui/page';
 
 type AIRole = components['schemas']['AIRoleOut'];
 type TestOut = components['schemas']['AIConnectionTestOut'];
+type Outbox = components['schemas']['OutboxOut'];
 
 const ERROR_KIND: Record<string, string> = {
   unavailable: 'The provider could not be reached.',
@@ -131,6 +134,80 @@ export class AIRoleCard {
   protected readonly testError = computed(() => errorMessage(this.test.error()));
 }
 
+/**
+ * Messages the server did not email: everything while EMAIL_BACKEND=console, and failed
+ * sends otherwise. On a server without email, the administrator passes verification and
+ * password-reset links on from here. Loaded only on request, because each read is audited.
+ */
+@Component({
+  selector: 'pf-email-outbox-card',
+  imports: [Card, CardHeader, CardBody, IconTile, Badge, Button, Notice, LucideInbox, LucideRefreshCw],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <pf-card>
+      <pf-card-header
+        title="Email outbox"
+        description="Recent invitation, verification and password-reset messages that were not sent by email."
+      >
+        <pf-icon-tile icon><svg lucideInbox></svg></pf-icon-tile>
+        <button actions pfButton variant="secondary" size="sm" [loading]="outbox.isFetching()" (click)="load()">
+          <svg lucideRefreshCw></svg>{{ requested() ? 'Refresh' : 'Show messages' }}
+        </button>
+      </pf-card-header>
+      <pf-card-body class="space-y-3">
+        @if (!requested()) {
+          <p class="text-[13px] text-fg-muted">
+            Use this while email is not set up: open a message and copy its link for the person. Each time you open the list it is written to
+            the audit log.
+          </p>
+        } @else if (outbox.isError()) {
+          <pf-notice tone="danger">{{ outboxError() }}</pf-notice>
+        } @else if (outbox.data(); as o) {
+          @if (o.messages.length === 0) {
+            <p class="text-[13px] text-fg-muted">No messages yet. The list is kept in memory and empties when the server restarts.</p>
+          } @else {
+            <ul class="divide-y divide-line rounded-[var(--r)] border border-line">
+              @for (m of o.messages; track $index) {
+                <li class="flex flex-wrap items-start justify-between gap-2 px-3 py-2.5">
+                  <div class="min-w-0 flex-1">
+                    <div class="truncate text-[13.5px] font-medium">{{ m.subject }}</div>
+                    <div class="truncate text-[12.5px] text-fg-muted">To {{ m.to }} · {{ dateTime(m.created_at) }}</div>
+                    @if (m.error) {
+                      <div class="mt-1"><pf-badge tone="danger">Send failed</pf-badge> <span class="text-[12px] text-fg-muted">{{ m.error }}</span></div>
+                    }
+                  </div>
+                  @if (m.link) {
+                    <button pfButton size="sm" variant="secondary" (click)="clipboard.copy(m.link, 'Link')">Copy link</button>
+                  }
+                </li>
+              }
+            </ul>
+          }
+        }
+      </pf-card-body>
+    </pf-card>
+  `,
+})
+export class EmailOutboxCard {
+  private readonly api = inject(Api);
+  protected readonly clipboard = inject(ClipboardService);
+  protected readonly dateTime = dateTime;
+  protected readonly requested = signal(false);
+  protected readonly outbox = injectQuery(() => ({
+    queryKey: ['admin', 'email-outbox'],
+    queryFn: () => this.api.get<Outbox>('/admin/email-outbox'),
+    enabled: this.requested(),
+    staleTime: Infinity,
+    retry: false,
+  }));
+  protected readonly outboxError = computed(() => errorMessage(this.outbox.error()));
+
+  protected load(): void {
+    if (this.requested()) void this.outbox.refetch();
+    else this.requested.set(true);
+  }
+}
+
 @Component({
   selector: 'pf-system-page',
   imports: [
@@ -145,6 +222,7 @@ export class AIRoleCard {
     Skeleton,
     PageHeader,
     AIRoleCard,
+    EmailOutboxCard,
     Ok,
     LucideDatabase,
     LucideHardDrive,
@@ -198,7 +276,7 @@ export class AIRoleCard {
                     ? 'No AI keys are configured, so the built-in Coach and Judge are in use. They follow the same rules (quoted evidence, hints only) with simple heuristics. '
                     : 'One role uses the built-in offline model. '
                 }}
-                Add API keys in the backend .env file to use the paid or free models. The setup guide explains each preset.
+                Add API keys to the server's .env file (or the hosting dashboard) and restart to use the paid or free models. The setup guide explains each preset.
               </pf-notice>
             } @else if (!d.ai.same_family) {
               <pf-notice tone="success" title="Coach and Judge use different model families.">This meets the independence rule (NFR3).</pf-notice>
@@ -258,7 +336,10 @@ export class AIRoleCard {
               </pf-card-header>
               <pf-card-body class="space-y-3">
                 @if (d.email.backend === 'console') {
-                  <pf-notice tone="info">Email is not configured. Invitation and reset links are shown on screen instead of being sent.</pf-notice>
+                  <pf-notice tone="info"
+                    >Email is not configured. Staff see invitation links on screen. Verification and password-reset links are listed in the Email
+                    outbox below.</pf-notice
+                  >
                 }
                 <dl pfKv dense>
                   <div pfKvItem label="Backend">{{ d.email.backend }}</div>
@@ -294,6 +375,8 @@ export class AIRoleCard {
           </div>
         </section>
 
+        <pf-email-outbox-card />
+
         <section aria-labelledby="run-h" class="grid gap-5 lg:grid-cols-2">
           <pf-card>
             <pf-card-header title="Background jobs" description="Work the server does outside a page request." />
@@ -314,13 +397,6 @@ export class AIRoleCard {
             <pf-card-body>
               <dl pfKv dense>
                 <div pfKvItem label="Environment"><pf-badge [tone]="d.environment === 'production' ? 'primary' : 'neutral'">{{ d.environment }}</pf-badge></div>
-                <div pfKvItem label="Demo mode">
-                  @if (d.demo_mode) {
-                    <pf-badge tone="warning">On</pf-badge>
-                  } @else {
-                    <pf-badge>Off</pf-badge>
-                  }
-                </div>
                 <div pfKvItem label="Python"><span class="num">{{ d.python_version }}</span></div>
                 @for (s of sdks(); track s.label) {
                   <div pfKvItem [label]="s.label">

@@ -45,7 +45,7 @@ async def test_profile_shows_and_renames_the_signed_in_user(client, factory, own
     profile = (await client.get("/api/me/profile")).json()
     assert profile["email"] == lecturer["email"] and profile["role"] == "lecturer"
     assert profile["department"] == "School of Business" and profile["email_verified"] is True
-    assert profile["last_login_at"] is not None and profile["is_demo_account"] is False
+    assert profile["last_login_at"] is not None and "is_demo_account" not in profile
 
     renamed = await client.patch("/api/me/profile", json={"full_name": "  Dr.  Aisha   Rahman "})
     assert renamed.status_code == 200 and renamed.json()["full_name"] == "Dr. Aisha Rahman"
@@ -111,13 +111,6 @@ async def test_password_change_errors(client, factory, owner_db, body, status, c
     assert response.status_code == status
     assert response.json()["error"]["code"] == code and response.json()["error"]["field"] == field
     assert await owner_db.fetchval("SELECT password_hash FROM users WHERE id = $1", student["id"]) == before
-
-
-async def test_demo_accounts_keep_their_published_password(client, factory):
-    demo = await factory.user("student", demo_key="student")
-    await login(client, demo["email"])
-    response = await client.post("/api/me/password", json={"current_password": "Passw0rd!", "new_password": "Kopi4Life2026"})
-    assert response.status_code == 403 and response.json()["error"]["code"] == "DEMO_ACCOUNT_LOCKED"
 
 
 async def test_password_change_is_rate_limited(client, factory, monkeypatch):

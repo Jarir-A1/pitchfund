@@ -51,6 +51,8 @@ from app.schemas.admin import (
     LecturerListOut,
     LecturerOut,
     LecturerTotals,
+    OutboxMessageOut,
+    OutboxOut,
     SystemStatusOut,
 )
 from app.services.accounts import InviteResult, ensure_user, invite_user, is_student_email
@@ -288,17 +290,33 @@ _SDK_PACKAGES = (
 )
 
 
+MIN_SECRET_KEY_LENGTH = 32
+
+
+def weak_secret_key(value: str) -> bool:
+    """The built-in default, a placeholder copied from an example file ("change-me ..."), or
+    simply too short to be a real random secret."""
+    lowered = value.lower()
+    return (
+        value == Settings.model_fields["secret_key"].default
+        or "change-me" in lowered
+        or "change_me" in lowered
+        or len(value) < MIN_SECRET_KEY_LENGTH
+    )
+
+
 def deployment_warnings() -> list[str]:
     """Settings that are fine on a laptop but unsafe for a real cohort on the internet."""
     if not settings.is_production:
         return []
     warnings: list[str] = []
-    if settings.secret_key == Settings.model_fields["secret_key"].default:
-        warnings.append("SECRET_KEY still has the development default. Set a long random value.")
+    if weak_secret_key(settings.secret_key):
+        warnings.append(
+            f"SECRET_KEY is a placeholder or shorter than {MIN_SECRET_KEY_LENGTH} characters. "
+            "Set a long random value (deploy/configure.sh makes one)."
+        )
     if not settings.cookie_secure:
         warnings.append("COOKIE_SECURE is off: the session cookie could travel over plain HTTP.")
-    if settings.demo_mode:
-        warnings.append("DEMO_MODE is on: anyone can sign in as a demo account with one click.")
     if settings.email_backend == "console":
         warnings.append(
             "EMAIL_BACKEND is console: no email is sent, so students cannot verify their address or "
@@ -343,8 +361,29 @@ def _email_info() -> ComponentOut:
     return ComponentOut(
         backend=backend,
         ok=True,
-        detail="Emails are not sent: links are written to the server log and shown to staff as copyable links.",
+        detail="Emails are not sent. Staff see invitation links on screen; every link is also written to the "
+        "server log and listed in the Email outbox below.",
     )
+
+
+async def email_outbox(s: Scope, *, limit: int = 50) -> OutboxOut:
+    """Recent messages that did not go out by email (console mode, or a failed send).
+
+    Without an email service, students cannot open their own verification or reset links on
+    a production server (they are never shown to anonymous visitors). The administrator can
+    read them here and pass them on, which makes a test deployment usable before SMTP is
+    set up. Reading the outbox is audited (NFR12), because it shows other people's links."""
+    from app.core.email import OUTBOX
+
+    messages = [
+        OutboxMessageOut(to=m.to, subject=m.subject, link=m.link, created_at=m.created_at, error=m.error)
+        for m in reversed(list(OUTBOX))
+    ][: max(1, min(limit, 100))]
+    await audit.record(
+        s.session, s.ctx, "admin.outbox_viewed", owner_lecturer_id=None, entity_type="user", entity_id=s.user.id,
+        payload={"messages": len(messages), "backend": settings.email_backend}, ip=s.ip,
+    )
+    return OutboxOut(backend=settings.email_backend, messages=messages)
 
 
 def _embedding_info() -> EmbeddingsOut:
@@ -375,7 +414,6 @@ async def system_status(s: Scope) -> SystemStatusOut:
     counts = await _campaign_counts(s)
     return SystemStatusOut(
         environment=settings.environment,
-        demo_mode=settings.demo_mode,
         python_version=platform.python_version(),
         ai=AIConfigOut.model_validate(get_ai_config().as_dict()),
         database=await _database_info(s),

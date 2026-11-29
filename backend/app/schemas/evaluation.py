@@ -266,7 +266,7 @@ class EvaluationSummary(BaseModel):
     agreement: Agreement
     fairness: Fairness
     retrieval_benchmark: dict[str, Any] | None = Field(
-        description="docs/evaluation/retrieval_benchmark.json when the benchmark has been run."
+        description="Saved results of the retrieval benchmark (app/evaluation/results/retrieval_benchmark.json)."
     )
 
 

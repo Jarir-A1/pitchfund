@@ -26,8 +26,6 @@ export type Me = {
     created_at?: string;
   };
   memberships: Membership[];
-  demo_mode: boolean;
-  impersonating?: boolean;
 };
 
 export const ME_KEY = ['me'] as const;
@@ -102,8 +100,7 @@ export class AuthService {
   readonly switching = signal(false);
 
   /**
-   * Call after the signed-in identity changes (sign in, demo switch, accepted invite,
-   * password reset). Loads the new user with a direct request (`fetchQuery` would hand back
+   * Call after the signed-in identity changes (sign in, accepted invite, password reset). Loads the new user with a direct request (`fetchQuery` would hand back
    * the cached "nobody signed in"), forgets what was cached for the previous visitor, then
    * goes to `target(newUser)`.
    */

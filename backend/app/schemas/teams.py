@@ -116,7 +116,7 @@ class LowVisibilityRequest(BaseModel):
 # --------------------------------------------------------------------------- responses
 class InviteOut(BaseModel):
     """An invitation (new account) or notification (existing account) that was queued.
-    `dev_link` is filled only with the console email backend, so demos work offline."""
+    `dev_link` is filled only with the console email backend (no email service yet)."""
 
     user_id: UUID
     email: str

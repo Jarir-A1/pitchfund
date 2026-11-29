@@ -92,7 +92,7 @@ class AnthropicClient:
         user: str,
         schema: dict[str, Any],
         schema_name: str,
-        max_tokens: int = 8000,
+        max_tokens: int = 16000,
         temperature: float | None = None,
         effort: str | None = None,
     ) -> LLMResponse:
@@ -194,7 +194,7 @@ class OpenAIClient:
         user: str,
         schema: dict[str, Any],
         schema_name: str,
-        max_tokens: int = 8000,
+        max_tokens: int = 16000,
         temperature: float | None = None,
         effort: str | None = None,
     ) -> LLMResponse:
@@ -289,7 +289,7 @@ class GeminiClient:
         user: str,
         schema: dict[str, Any],
         schema_name: str,
-        max_tokens: int = 8000,
+        max_tokens: int = 16000,
         temperature: float | None = None,
         effort: str | None = None,
     ) -> LLMResponse:
@@ -347,7 +347,7 @@ class GeminiClient:
 class FallbackClient:
     """Wraps a primary and a fallback client. If the primary model is unknown or retired
     (ProviderConfigError mentioning the model), every later call goes to the fallback.
-    This keeps the Coach alive after gpt-5-nano's shutdown on 11 Dec 2026."""
+    This keeps a role alive when a provider retires a model (set AI_*_FALLBACK_MODEL)."""
 
     def __init__(self, primary: LLMClient, fallback: LLMClient) -> None:
         self.primary = primary

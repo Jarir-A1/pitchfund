@@ -113,7 +113,6 @@ async def list_sessions(s: UserRead) -> SessionsOut:
                 ip=row.ip,
                 user_agent=row.user_agent,
                 current=row.id == s.user.session_id,
-                switched_account=row.impersonated_by is not None,
             )
             for row in rows
         ]

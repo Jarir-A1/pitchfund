@@ -94,7 +94,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The signed-in user, their campaigns and demo state
+         * The signed-in user and their campaigns
          * @description Memberships are read under the caller's own row-level security: a lecturer gets the
          *     campaigns they own, a participant the campaigns they take part in, an admin none.
          */
@@ -503,6 +503,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/email-outbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Recent emails that were not sent (no email service yet)
+         * @description While EMAIL_BACKEND=console nothing is emailed. This lists the recent messages (newest
+         *     first) with their links, so an administrator can pass on a verification or password
+         *     reset link during testing. Each read is written to the audit log.
+         */
+        get: operations["email_outbox_api_admin_email_outbox_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/system/test-ai": {
         parameters: {
             query?: never;
@@ -518,112 +540,6 @@ export interface paths {
          *     Returns ok, provider, model, latency and the provider's error message if it failed.
          */
         post: operations["run_ai_test_api_admin_system_test_ai_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/demo/accounts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Demo accounts for one-click sign-in
-         * @description Seeded accounts with a one-line description each (e.g. the student's team), and the
-         *     demo campaign shown beside the sign-in form. Only accounts that carry a demo_key.
-         */
-        get: operations["demo_accounts_api_demo_accounts_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/demo/login": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Sign in as a seeded demo account */
-        post: operations["demo_login_api_demo_login_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/demo/switch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Switch to another demo account without a password
-         * @description Opens a session for the chosen account that remembers who switched
-         *     (`impersonated_by`) and revokes the current one.
-         */
-        post: operations["demo_switch_api_demo_switch_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/demo/reset": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Wipe and re-seed the demo data (demo accounts only)
-         * @description Restores the seeded demo story, then signs the caller back in as the same demo
-         *     persona (account ids change when the data is re-seeded).
-         *
-         *     Holds NO database transaction while the seed runs: the reset truncates tables and
-         *     would otherwise wait for this very request's locks.
-         */
-        post: operations["demo_reset_api_demo_reset_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/demo/tour": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Guided tour steps with progress computed from real data
-         * @description Twelve steps through the whole product, one real interaction each. A step is done
-         *     only when the database shows that it happened AFTER the demo was seeded (the
-         *     `demo.seeded` audit entry), so the seeded story never ticks a step by itself and a
-         *     demo reset starts the tour again.
-         */
-        get: operations["demo_tour_api_demo_tour_get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3303,69 +3219,6 @@ export interface components {
             /** Error */
             error?: string | null;
         };
-        /** DemoAccountOut */
-        DemoAccountOut: {
-            /** Demo Key */
-            demo_key: string;
-            /** Full Name */
-            full_name: string;
-            /** Email */
-            email: string;
-            /**
-             * Role
-             * @enum {string}
-             */
-            role: "admin" | "lecturer" | "student" | "investor";
-            /** Role Label */
-            role_label: string;
-            /** Blurb */
-            blurb: string;
-        };
-        /** DemoAccountsOut */
-        DemoAccountsOut: {
-            /** Accounts */
-            accounts: components["schemas"]["DemoAccountOut"][];
-            /**
-             * Demo Password
-             * @description Every demo account also accepts this password on the normal form.
-             */
-            demo_password: string;
-            showcase?: components["schemas"]["DemoShowcaseOut"] | null;
-        };
-        /** DemoKeyIn */
-        DemoKeyIn: {
-            /** Demo Key */
-            demo_key: string;
-        };
-        /** DemoResetOut */
-        DemoResetOut: {
-            /** Message */
-            message: string;
-            user?: components["schemas"]["UserOut"] | null;
-        };
-        /**
-         * DemoShowcaseOut
-         * @description The seeded demo campaign the sign-in page shows beside the form (demo mode only).
-         */
-        DemoShowcaseOut: {
-            /** Campaign Title */
-            campaign_title: string;
-            /** Status */
-            status: string;
-            /** Teams */
-            teams: number;
-            /**
-             * Invested
-             * @description Total virtual dollars invested; null while the campaign hides funding totals (FR17).
-             */
-            invested?: number | null;
-        };
-        /** DemoSwitchOut */
-        DemoSwitchOut: {
-            user: components["schemas"]["UserOut"];
-            /** Impersonating */
-            impersonating: boolean;
-        };
         /**
          * DemographicsIn
          * @description Optional self-declaration used ONLY in aggregate by the fairness audit (NFR6).
@@ -3437,7 +3290,7 @@ export interface components {
             fairness: components["schemas"]["Fairness"];
             /**
              * Retrieval Benchmark
-             * @description docs/evaluation/retrieval_benchmark.json when the benchmark has been run.
+             * @description Saved results of the retrieval benchmark (app/evaluation/results/retrieval_benchmark.json).
              */
             retrieval_benchmark: {
                 [key: string]: unknown;
@@ -3828,7 +3681,7 @@ export interface components {
         /**
          * InviteOut
          * @description An invitation (new account) or notification (existing account) that was queued.
-         *     `dev_link` is filled only with the console email backend, so demos work offline.
+         *     `dev_link` is filled only with the console email backend (no email service yet).
          */
         InviteOut: {
             /**
@@ -4441,15 +4294,6 @@ export interface components {
             user: components["schemas"]["UserOut"];
             /** Memberships */
             memberships: components["schemas"]["MembershipOut"][];
-            /** Demo Mode */
-            demo_mode: boolean;
-            /**
-             * Impersonating
-             * @description True when this session was opened with 'switch account' (demo mode).
-             */
-            impersonating: boolean;
-            /** Impersonated By Name */
-            impersonated_by_name?: string | null;
         };
         /** MemberAddRequest */
         MemberAddRequest: {
@@ -4517,8 +4361,8 @@ export interface components {
         };
         /**
          * MessageOut
-         * @description A plain confirmation. `dev_link` is only filled while EMAIL_BACKEND=console, so a
-         *     demo can continue without a mailbox.
+         * @description A plain confirmation. `dev_link` is only filled while EMAIL_BACKEND=console (and, for
+         *     links an anonymous visitor asks for, only outside production).
          */
         MessageOut: {
             /** Message */
@@ -4661,6 +4505,40 @@ export interface components {
             position_vs_deviation: components["schemas"]["StatOut"];
             /** Note */
             note: string | null;
+        };
+        /** OutboxMessageOut */
+        OutboxMessageOut: {
+            /** To */
+            to: string;
+            /** Subject */
+            subject: string;
+            /**
+             * Link
+             * @description The invitation, verification or reset link in the message.
+             */
+            link?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Error
+             * @description Why a real email backend could not send it (null in console mode).
+             */
+            error?: string | null;
+        };
+        /**
+         * OutboxOut
+         * @description Messages this server process did not deliver by email: everything while
+         *     EMAIL_BACKEND=console, and failed sends otherwise. Newest first, at most 100, kept in
+         *     memory only (a restart empties it).
+         */
+        OutboxOut: {
+            /** Backend */
+            backend: string;
+            /** Messages */
+            messages: components["schemas"]["OutboxMessageOut"][];
         };
         /** OverrideOut */
         OverrideOut: {
@@ -5185,8 +5063,6 @@ export interface components {
             created_at: string;
             /** Last Login At */
             last_login_at?: string | null;
-            /** Is Demo Account */
-            is_demo_account: boolean;
         };
         /** ProfileUpdateIn */
         ProfileUpdateIn: {
@@ -5823,11 +5699,6 @@ export interface components {
             user_agent?: string | null;
             /** Current */
             current: boolean;
-            /**
-             * Switched Account
-             * @description Opened with demo 'switch account'.
-             */
-            switched_account: boolean;
         };
         /** SessionsOut */
         SessionsOut: {
@@ -6068,8 +5939,6 @@ export interface components {
         SystemStatusOut: {
             /** Environment */
             environment: string;
-            /** Demo Mode */
-            demo_mode: boolean;
             /** Python Version */
             python_version: string;
             ai: components["schemas"]["AIConfigOut"];
@@ -6320,51 +6189,6 @@ export interface components {
         TokenIn: {
             /** Token */
             token: string;
-        };
-        /** TourOut */
-        TourOut: {
-            /** Steps */
-            steps: components["schemas"]["TourStep"][];
-            /** Completed */
-            completed: number;
-            /** Total */
-            total: number;
-            /**
-             * Campaign Id
-             * @description The demo campaign the tour walks through (ENT301).
-             */
-            campaign_id?: string | null;
-            /** Campaign Title */
-            campaign_title?: string | null;
-        };
-        /** TourStep */
-        TourStep: {
-            /** Id */
-            id: string;
-            /** Title */
-            title: string;
-            /** Hint */
-            hint: string;
-            /**
-             * Done
-             * @description Computed from real data: the action has actually happened since the demo was seeded.
-             */
-            done: boolean;
-            /**
-             * Role
-             * @description The role that performs this step ('any' = whoever is signed in).
-             */
-            role: string;
-            /**
-             * Demo Key
-             * @description Demo account to switch to before the step (POST /demo/switch).
-             */
-            demo_key?: string | null;
-            /**
-             * Href
-             * @description Frontend page where the step happens.
-             */
-            href?: string | null;
         };
         /**
          * TransitionOption
@@ -7536,6 +7360,37 @@ export interface operations {
             };
         };
     };
+    email_outbox_api_admin_email_outbox_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutboxOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     run_ai_test_api_admin_system_test_ai_post: {
         parameters: {
             query?: never;
@@ -7565,132 +7420,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    demo_accounts_api_demo_accounts_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DemoAccountsOut"];
-                };
-            };
-        };
-    };
-    demo_login_api_demo_login_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DemoKeyIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LoginOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    demo_switch_api_demo_switch_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DemoKeyIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DemoSwitchOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    demo_reset_api_demo_reset_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DemoResetOut"];
-                };
-            };
-        };
-    };
-    demo_tour_api_demo_tour_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TourOut"];
                 };
             };
         };

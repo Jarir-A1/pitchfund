@@ -22,6 +22,7 @@ from app.schemas.admin import (
     LecturerInviteOut,
     LecturerListOut,
     LecturerStatus,
+    OutboxOut,
     SystemStatusOut,
 )
 from app.services import admin as admin_service
@@ -95,6 +96,16 @@ async def resend_invite(lecturer_id: uuid.UUID, background: BackgroundTasks, s: 
 async def system_status(s: AdminRead) -> SystemStatusOut:
     """Configuration and health only - no campaign content."""
     return await admin_service.system_status(s)
+
+
+@router.get(
+    "/admin/email-outbox", response_model=OutboxOut, summary="Recent emails that were not sent (no email service yet)"
+)
+async def email_outbox(s: AdminWrite, limit: Annotated[int, Query(ge=1, le=100)] = 50) -> OutboxOut:
+    """While EMAIL_BACKEND=console nothing is emailed. This lists the recent messages (newest
+    first) with their links, so an administrator can pass on a verification or password
+    reset link during testing. Each read is written to the audit log."""
+    return await admin_service.email_outbox(s, limit=limit)
 
 
 @router.post(

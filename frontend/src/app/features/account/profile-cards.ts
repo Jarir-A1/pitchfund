@@ -1,8 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { QueryClient, injectMutation, injectQuery } from '@tanstack/angular-query';
 import {
-  LucideArrowLeftRight,
   LucideCheck,
   LucideFileText,
   LucideKeyRound,
@@ -13,7 +12,7 @@ import {
   LucideWallet,
 } from '@lucide/angular';
 import { Api, ApiError, errorMessage } from '../../core/api';
-import { AuthService, ME_KEY, homeFor, type Me, type Membership } from '../../core/auth';
+import { AuthService, ME_KEY, type Me, type Membership } from '../../core/auth';
 import { date, money, num } from '../../core/format';
 import { accountKeys, type DataNotice, type Demographics, type MyWallet, type Profile } from '../../core/queries/account';
 import { ToastService } from '../../core/toast';
@@ -24,7 +23,6 @@ import { Meter } from '../../ui/data';
 import { ConfirmService, Dialog } from '../../ui/dialog';
 import { Notice, Skeleton } from '../../ui/feedback';
 import { Autofocus, Checkbox, Field, Input } from '../../ui/field';
-import { Avatar } from '../../ui/identity';
 import { PASSWORD_HINT, PasswordInput, passwordProblem } from './password-input';
 
 /* ------------------------------------------------------------------ rename */
@@ -453,11 +451,9 @@ export class NoticesCard {
 }
 
 /* ------------------------------------------------------------------ session */
-type DemoAccounts = { accounts: { demo_key: string; full_name: string; email: string; role: string; role_label: string }[] };
-
 @Component({
   selector: 'pf-session-card',
-  imports: [Card, CardHeader, CardBody, IconTile, Notice, Button, Skeleton, Avatar, Badge, LucideKeyRound, LucideArrowLeftRight, LucideLogOut],
+  imports: [Card, CardHeader, CardBody, IconTile, Notice, Button, LucideKeyRound, LucideLogOut],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'contents' },
   template: `
@@ -479,44 +475,6 @@ type DemoAccounts = { accounts: { demo_key: string; full_name: string; email: st
       </pf-card-body>
     </pf-card>
 
-    @if (me().demo_mode) {
-      <pf-card>
-        <pf-card-header title="Switch demo account" description="Try the app as another role. No password needed.">
-          <pf-icon-tile icon><svg lucideArrowLeftRight></svg></pf-icon-tile>
-        </pf-card-header>
-        <pf-card-body class="space-y-2">
-          @if (demo.isPending()) {
-            <pf-skeleton class="h-24" />
-          } @else if (demo.data(); as d) {
-            <ul class="space-y-1.5">
-              @for (a of d.accounts; track a.demo_key) {
-                @let current = a.email === me().user.email;
-                <li>
-                  <button
-                    type="button"
-                    [disabled]="current || switchTo.isPending()"
-                    (click)="switchTo.mutate(a.demo_key)"
-                    class="flex w-full items-center gap-3 rounded-[var(--r)] border border-line bg-surface px-3 py-2 text-left hover:bg-surface-2 disabled:cursor-default disabled:opacity-70 disabled:hover:bg-surface"
-                  >
-                    <pf-avatar [name]="a.full_name" size="sm" />
-                    <span class="min-w-0 flex-1">
-                      <span class="block truncate text-[13.5px] font-medium">{{ a.full_name }}</span>
-                      <span class="block text-[12px] text-fg-muted">{{ a.role_label }}</span>
-                    </span>
-                    @if (current) {
-                      <pf-badge tone="primary">You</pf-badge>
-                    }
-                  </button>
-                </li>
-              }
-            </ul>
-          } @else {
-            <p class="text-[13px] text-fg-muted">Demo accounts are not available.</p>
-          }
-        </pf-card-body>
-      </pf-card>
-    }
-
     <pf-card>
       <pf-card-header title="Session" />
       <pf-card-body>
@@ -529,7 +487,6 @@ type DemoAccounts = { accounts: { demo_key: string; full_name: string; email: st
 export class SessionCard {
   private readonly api = inject(Api);
   private readonly auth = inject(AuthService);
-  private readonly router = inject(Router);
   private readonly toast = inject(ToastService);
   private readonly confirm = inject(ConfirmService);
 
@@ -538,23 +495,6 @@ export class SessionCard {
   readonly changePassword = output<void>();
   protected readonly date = date;
   protected readonly leaving = signal(false);
-
-  protected readonly demo = injectQuery(() => ({
-    queryKey: ['demo-accounts'],
-    queryFn: () => this.api.get<DemoAccounts>('/demo/accounts'),
-    enabled: this.me().demo_mode,
-    staleTime: 300_000,
-    retry: false,
-  }));
-
-  protected readonly switchTo = injectMutation(() => ({
-    mutationFn: (key: string) => this.api.post('/demo/switch', { demo_key: key }),
-    onSuccess: async () => {
-      const fresh = await this.auth.switchTo(homeFor);
-      this.toast.success(`Now signed in as ${fresh?.user.full_name ?? 'another account'}.`);
-    },
-    onError: (e: Error) => this.toast.error(errorMessage(e)),
-  }));
 
   protected readonly revoke = injectMutation(() => ({
     mutationFn: () => this.api.post<{ message: string }>('/me/sessions/revoke-others'),

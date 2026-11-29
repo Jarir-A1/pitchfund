@@ -1,10 +1,17 @@
-# HTTPS in front of the web app. Caddy obtains and renews certificates automatically.
+# HTTPS in front of PitchFund (used by: docker compose --profile https up -d).
+# Caddy gets and renews a free Let's Encrypt certificate for {$DOMAIN} automatically.
+# Requirements: DOMAIN in .env, the domain's DNS A record pointing at this server, and
+# ports 80 and 443 open in the server's firewall / security group.
 {$DOMAIN} {
-	encode gzip zstd
-	# Live funding updates (Server-Sent Events) must not be buffered.
-	@events path /api/campaigns/*/events
-	reverse_proxy @events frontend:3000 {
+	header {
+		# Browsers remember to use HTTPS for this site for a year.
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	# The web container already compresses its files and forwards /api to the backend.
+	reverse_proxy frontend:3000 {
+		# Pass every response on at once: live funding updates (Server-Sent Events)
+		# must never wait in a buffer.
 		flush_interval -1
 	}
-	reverse_proxy frontend:3000
 }

@@ -1,7 +1,7 @@
 """Built-in offline Coach and Judge: transparent, deterministic heuristics.
 
 Used whenever no language-model key is configured (AI_PRESET=offline, or a missing key;
-see app/ai/base.py). The platform must still work end to end in a classroom demo, in CI
+see app/ai/base.py). The platform must still work end to end before any API key is added, in CI
 and on a laptop without internet (NFR14), so these functions produce the SAME output
 shapes as the models - CoachReviewOutput, CoachAskOutput, JudgeOutput - and every output
 passes the same guardrails as a model's would (coach_filter, judge_gate). They are not

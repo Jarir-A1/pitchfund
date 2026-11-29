@@ -59,6 +59,7 @@ ADMIN_CALLS = [
     ("POST", f"/api/admin/lecturers/{uuid.uuid4()}/reactivate", None),
     ("POST", f"/api/admin/lecturers/{uuid.uuid4()}/resend-invite", None),
     ("GET", "/api/admin/system", None),
+    ("GET", "/api/admin/email-outbox", None),
     ("POST", "/api/admin/system/test-ai", {"role": "coach"}),
 ]
 
@@ -308,7 +309,7 @@ async def test_system_status_reports_configuration(client, owner_db, admin):
     response = await client.get("/api/admin/system")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["environment"] == "test" and body["demo_mode"] is True
+    assert body["environment"] == "test" and "demo_mode" not in body
     assert body["ai"]["preset"] == "offline" and body["ai"]["coach"]["provider"] == "offline"
     assert body["ai"]["judge"]["provider"] == "offline" and body["ai"]["errors"] == []
     assert body["database"]["ok"] is True and body["database"]["pgvector_version"]
@@ -321,12 +322,42 @@ async def test_system_status_reports_configuration(client, owner_db, admin):
     assert body["warnings"] == []  # nothing to warn about outside production
 
 
-async def test_system_status_warns_about_unsafe_production_settings(client, admin, monkeypatch):
+async def test_system_status_warns_about_unsafe_production_settings(client, factory, monkeypatch):
+    # Session tokens are hashed with SECRET_KEY, so set it BEFORE signing in.
+    monkeypatch.setattr(settings, "secret_key", "change-me-to-a-long-random-string")  # copied from .env.example
+    user = await factory.user("admin")
+    await login(client, user["email"])
     monkeypatch.setattr(settings, "environment", "production")
     warnings = (await client.get("/api/admin/system")).json()["warnings"]
     joined = " ".join(warnings)
-    for setting in ("SECRET_KEY", "COOKIE_SECURE", "DEMO_MODE", "EMAIL_BACKEND", "PUBLIC_BASE_URL"):
+    for setting in ("SECRET_KEY", "COOKIE_SECURE", "EMAIL_BACKEND", "PUBLIC_BASE_URL"):
         assert setting in joined
+
+
+@pytest.mark.parametrize(
+    ("secret", "weak"),
+    [
+        (admin_service.Settings.model_fields["secret_key"].default, True),  # the built-in default
+        ("change-me-to-a-long-random-string", True),  # the .env.example placeholder
+        ("dev-only-change-me", True),
+        ("short-but-random-7Hq", True),  # under 32 characters
+        ("4f1c9e2b7a6d3c8e0f5a1b2c3d4e5f60718293a4b5c6d7e8", False),  # what configure.sh generates
+    ],
+)
+def test_weak_secret_keys_are_recognised(secret, weak):
+    assert admin_service.weak_secret_key(secret) is weak
+
+
+async def test_a_strong_production_setup_has_no_warnings(client, factory, monkeypatch):
+    monkeypatch.setattr(settings, "secret_key", "4f1c9e2b7a6d3c8e0f5a1b2c3d4e5f60718293a4b5c6d7e8")
+    user = await factory.user("admin")
+    await login(client, user["email"])  # over the test client's plain HTTP, before cookies become Secure
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "cookie_secure", True)
+    monkeypatch.setattr(settings, "email_backend", "smtp")
+    monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
+    monkeypatch.setattr(settings, "public_base_url", "https://pitchfund.example.com")
+    assert (await client.get("/api/admin/system")).json()["warnings"] == []
 
 
 # =============================================================================
@@ -430,3 +461,32 @@ async def test_ai_connection_test_is_rate_limited(client, admin, monkeypatch):
     assert (await client.post("/api/admin/system/test-ai", json={"role": "coach"})).status_code == 200
     blocked = await client.post("/api/admin/system/test-ai", json={"role": "coach"})
     assert blocked.status_code == 429 and blocked.json()["error"]["details"]["retry_after_seconds"] > 0
+
+
+# =============================================================================
+# Email outbox (console mode): lets an admin pass on links during testing
+# =============================================================================
+async def test_email_outbox_lists_unsent_links_newest_first_and_is_audited(client, factory, owner_db, admin):
+    student = await factory.user("student")
+    other = await factory.user("student")
+    for email in (student["email"], other["email"]):
+        sent = await client.post("/api/auth/forgot-password", json={"email": email})
+        assert sent.status_code == 200, sent.text
+
+    response = await client.get("/api/admin/email-outbox")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["backend"] == "console"
+    assert [m["to"] for m in body["messages"][:2]] == [other["email"], student["email"]]  # newest first
+    assert all("/reset-password/" in (m["link"] or "") for m in body["messages"][:2])
+    assert body["messages"][0]["error"] is None
+    assert await owner_db.fetchval("SELECT count(*) FROM audit_log WHERE action = 'admin.outbox_viewed'") == 1
+
+    assert len((await client.get("/api/admin/email-outbox", params={"limit": 1})).json()["messages"]) == 1
+
+
+@pytest.mark.parametrize("role", ["lecturer", "student", "investor"])
+async def test_email_outbox_is_for_admins_only(client, factory, role):
+    user = await factory.user(role)
+    await login(client, user["email"])
+    assert (await client.get("/api/admin/email-outbox")).status_code == 403

@@ -16,7 +16,8 @@ Account enumeration
 
 Email links in console mode
     Links that a STAFF member creates for someone else (invitations) are returned as
-    `dev_link` while EMAIL_BACKEND=console (SPEC 3), so a demo works without a mailbox.
+    `dev_link` while EMAIL_BACKEND=console (SPEC 3), so the platform works before an email
+    service is set up: the lecturer copies the link and sends it on.
     Links that an anonymous visitor requests for an address (verification, password
     reset) are only returned outside production: otherwise anyone could verify or reset
     any account on a server that forgot to configure real email.
@@ -35,15 +36,14 @@ import logging
 import secrets
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Any
 
-import sqlalchemy as sa
 from fastapi import BackgroundTasks, Response
 from sqlalchemy import func, select, text, update
-from sqlalchemy.exc import IntegrityError, InvalidRequestError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import Scope
@@ -60,7 +60,7 @@ from app.core.security import (
     password_problem,
     verify_password,
 )
-from app.db.enums import FundingVisibility, Role, TeamRole, TokenPurpose, WalletKind
+from app.db.enums import Role, TeamRole, TokenPurpose, WalletKind
 from app.db.models import (
     AuthSession,
     Campaign,
@@ -73,9 +73,6 @@ from app.db.models import (
 )
 from app.db.session import SecurityContext, tenant_session
 from app.schemas.auth import (
-    DemoAccountOut,
-    DemoAccountsOut,
-    DemoShowcaseOut,
     InviteDetailsOut,
     JoinTeamOut,
     MembershipOut,
@@ -93,34 +90,10 @@ from app.services.accounts import (
     queue_plain_email,
     require_student_email,
 )
-from app.services.funding import campaign_totals
 from app.services.ledger import net_stake
 
 log = logging.getLogger("pitchfund.auth")
 
-
-def _disambiguate_team_member_user() -> None:
-    """TEMPORARY workaround for a bug in the shared app/db/models.py (reported to the integrator).
-
-    team_members has TWO foreign keys to users (user_id and owner_lecturer_id), but the
-    relationship `TeamMember.user` does not say which one it follows. SQLAlchemy then refuses
-    to configure ANY mapper, so every ORM query in the API fails (AmbiguousForeignKeysError).
-    Until models.py declares `relationship(foreign_keys=[user_id])`, we supply that missing
-    argument here, BEFORE the mappers are configured (a failed configuration is sticky).
-    Once models.py is fixed this function finds the argument already set and does nothing."""
-    mapper = sa.inspect(TeamMember)  # inspecting does not configure the mappers
-    if mapper.configured:
-        return
-    try:
-        foreign_keys = mapper.get_property("user")._init_args.foreign_keys  # type: ignore[attr-defined]
-    except (AttributeError, InvalidRequestError):  # SQLAlchemy internals changed / relationship gone
-        log.warning("could not check TeamMember.user; make sure models.py sets foreign_keys=[user_id]")
-        return
-    if foreign_keys.argument is None:
-        foreign_keys.argument = [TeamMember.__table__.c.user_id]
-
-
-_disambiguate_team_member_user()
 
 # Sign-ins of these roles are written to the platform audit chain (NFR12: actions that can
 # change grades or accounts must be attributable). Student and investor sign-ins are not,
@@ -175,12 +148,6 @@ PASSWORD_CHANGE_LIMITER = SlidingWindowLimiter(
     limit=5,
     window_s=15 * 60,
     message="Too many attempts to change the password. Please wait {wait} and try again.",
-)
-DEMO_LOGIN_LIMITER = SlidingWindowLimiter(
-    "demo-login", limit=30, window_s=60, message="Too many demo sign-ins. Please wait {wait}."
-)
-DEMO_RESET_LIMITER = SlidingWindowLimiter(
-    "demo-reset", limit=3, window_s=10 * 60, message="The demo was reset recently. Please wait {wait}."
 )
 
 
@@ -266,7 +233,6 @@ async def open_session(
     remember: bool,
     ip: str | None,
     user_agent: str | None,
-    impersonated_by: uuid.UUID | None = None,
 ) -> IssuedSession:
     lifetime = timedelta(days=settings.remember_me_days) if remember else timedelta(hours=settings.session_hours)
     now = utcnow()
@@ -278,7 +244,6 @@ async def open_session(
         last_seen_at=now,
         ip=ip,
         user_agent=(user_agent or "")[:400] or None,
-        impersonated_by=impersonated_by,
     )
     session.add(row)
     await session.flush()
@@ -356,12 +321,6 @@ async def sign_in(
     return issued
 
 
-def _was_persistent(row: AuthSession | None) -> bool:
-    if row is None or row.created_at is None:
-        return False
-    return row.expires_at - row.created_at > timedelta(hours=settings.session_hours, minutes=5)
-
-
 # ----------------------------------------------------------------------------- password sign-in
 async def authenticate(s: Scope, email: str, password: str) -> User:
     """Check an email + password pair and return the account, or raise a friendly error.
@@ -397,10 +356,6 @@ async def change_password(s: Scope, current_password: str, new_password: str) ->
     key = str(s.user.id)
     PASSWORD_CHANGE_LIMITER.hit(key)
     user = await load_self(s)
-    if settings.demo_mode and user.demo_key:
-        raise Forbidden(
-            "Demo accounts share a published password, so it cannot be changed.", code="DEMO_ACCOUNT_LOCKED"
-        )
     if not await verify_password_async(current_password, user.password_hash):
         raise AppError(
             "Your current password is incorrect.", code="WRONG_PASSWORD", field="current_password", status_code=400
@@ -836,10 +791,6 @@ async def _my_acknowledgements(s: Scope) -> set[tuple[uuid.UUID, int]]:
     return {(row.campaign_id, row.settings_version) for row in rows}
 
 
-async def impersonator_name(s: Scope) -> str | None:
-    return await _user_name(s.session, s.user.impersonated_by)
-
-
 # ----------------------------------------------------------------------------- joining a team by code (FR5)
 async def join_team(s: Scope, raw_code: str) -> JoinTeamOut:
     """A verified student joins a team with its join code: at most one team per campaign."""
@@ -1007,165 +958,6 @@ DEFAULT_NOTICE_TEMPLATE = (
 def default_data_notice(title: str, lecturer: str, retention_days: int) -> str:
     """The SPEC 4.2 default notice, used when a campaign has no custom text."""
     return DEFAULT_NOTICE_TEMPLATE.format(title=title, lecturer=lecturer, retention_days=retention_days)
-
-
-# ----------------------------------------------------------------------------- demo mode
-ROLE_LABELS = {"admin": "Admin", "lecturer": "Lecturer", "student": "Student team", "investor": "Investor"}
-_ROLE_ORDER = {"admin": 0, "lecturer": 1, "student": 2, "investor": 3}
-
-
-async def find_demo_user(session: AsyncSession, demo_key: str) -> User:
-    user = (await session.execute(select(User).where(User.demo_key == demo_key.strip()))).scalars().first()
-    if user is None or not user.is_active:
-        raise NotFound(
-            "There is no demo account with that name. Reset the demo data if it was removed.",
-            code="DEMO_ACCOUNT_NOT_FOUND",
-            field="demo_key",
-        )
-    return user
-
-
-@dataclass
-class _DemoContext:
-    """What the sign-in page says about the seeded demo story."""
-
-    campaigns_by_owner: dict[uuid.UUID, list[str]] = field(default_factory=dict)  # newest first
-    team_by_student: dict[uuid.UUID, str] = field(default_factory=dict)
-    showcase: DemoShowcaseOut | None = None
-
-
-async def demo_accounts() -> DemoAccountsOut:
-    """Seeded demo accounts for the sign-in page, each with a one-line description, plus
-    the demo campaign the page shows beside the form."""
-    async with tenant_session(SecurityContext.anonymous()) as session:
-        users = list(
-            (await session.execute(select(User).where(User.demo_key.is_not(None), User.is_active.is_(True))))
-            .scalars()
-            .all()
-        )
-    context = await _demo_context(users)
-    accounts = [
-        DemoAccountOut(
-            demo_key=user.demo_key or "",
-            full_name=user.full_name,
-            email=user.email,
-            role=user.role,  # type: ignore[arg-type]
-            role_label=ROLE_LABELS.get(user.role, user.role.title()),
-            blurb=_demo_blurb(user, context),
-        )
-        for user in users
-    ]
-    accounts.sort(key=lambda a: (_ROLE_ORDER.get(a.role, 9), a.full_name.lower()))
-    return DemoAccountsOut(accounts=accounts, demo_password=settings.demo_password, showcase=context.showcase)
-
-
-async def _demo_context(users: list[User]) -> _DemoContext:
-    """Campaign titles of demo lecturers, team names of demo students and the showcase.
-
-    Read with a system context limited to the DEMO lecturers' tenants, so this public page
-    can never show anything from a real lecturer's cohort (NFR1)."""
-    lecturer_ids = [u.id for u in users if u.role == Role.LECTURER]
-    student_ids = [u.id for u in users if u.role == Role.STUDENT]
-    context = _DemoContext()
-    if not lecturer_ids:
-        return context
-    async with tenant_session(SecurityContext.system(lecturer_ids)) as session:
-        campaigns = list((await session.execute(select(Campaign).order_by(Campaign.created_at.desc()))).scalars())
-        for campaign in campaigns:
-            context.campaigns_by_owner.setdefault(campaign.owner_lecturer_id, []).append(campaign.title)
-        context.showcase = await _showcase(session, campaigns)
-        if student_ids:
-            rows = (
-                await session.execute(
-                    select(TeamMember.user_id, Team.name, Campaign.title)
-                    .join(Team, Team.id == TeamMember.team_id)
-                    .join(Campaign, Campaign.id == TeamMember.campaign_id)
-                    .where(
-                        TeamMember.user_id.in_(student_ids),
-                        TeamMember.removed_at.is_(None),
-                        Team.removed_at.is_(None),
-                    )
-                    .order_by(Campaign.created_at.desc())
-                )
-            ).all()
-            for user_id, team_name, campaign_title in rows:
-                context.team_by_student.setdefault(user_id, f"{team_name} · {campaign_title}")
-    return context
-
-
-# The campaign the sign-in page shows: one that is running beats one that has finished.
-_SHOWCASE_PRIORITY = {"funding": 0, "open": 1, "locked": 2, "review": 3, "published": 4}
-_CLOSED_STATES = ("locked", "review", "published", "archived")
-
-
-def showcase_totals_visible(campaign: Campaign) -> bool:
-    """FR17 for an anonymous visitor: never show MORE than a participant of the campaign
-    would see (see campaign_team_totals() in migrations/security_sql.py). The threshold
-    mode is treated as hidden until the campaign closes, because the page has no count."""
-    if campaign.funding_visibility == FundingVisibility.LIVE:
-        return True
-    if campaign.funding_visibility == FundingVisibility.LECTURER_ONLY:
-        return False
-    return campaign.status in _CLOSED_STATES
-
-
-async def _showcase(session: AsyncSession, campaigns: list[Campaign]) -> DemoShowcaseOut | None:
-    candidates = [c for c in campaigns if c.status in _SHOWCASE_PRIORITY]
-    if not candidates:
-        return None
-    campaign = min(candidates, key=lambda c: _SHOWCASE_PRIORITY[c.status])  # newest wins a tie
-    teams = (
-        await session.execute(
-            select(func.count()).select_from(Team).where(Team.campaign_id == campaign.id, Team.removed_at.is_(None))
-        )
-    ).scalar_one()
-    invested = None
-    if showcase_totals_visible(campaign):
-        invested = (await campaign_totals(session, campaign.id)).campaign_total
-    return DemoShowcaseOut(campaign_title=campaign.title, status=campaign.status, teams=int(teams), invested=invested)
-
-
-def _demo_blurb(user: User, context: _DemoContext) -> str:
-    """One line under the account's name, e.g. 'Bubble Tea Bros · ENT301 Startup Challenge'."""
-    if user.role == Role.ADMIN:
-        return "Manages lecturer accounts"
-    if user.role == Role.LECTURER:
-        titles = context.campaigns_by_owner.get(user.id, [])
-        if not titles:
-            return "No campaigns yet"
-        more = f" and {len(titles) - 1} more" if len(titles) > 1 else ""
-        return f"Owns {titles[0]}{more}"
-    if user.role == Role.STUDENT:
-        return context.team_by_student.get(user.id, "Not in a team yet")
-    kind = (user.investor_type or "external").replace("_", " ").title()
-    return f"{kind} investor · {user.organisation}" if user.organisation else f"{kind} investor"
-
-
-async def switch_account(s: Scope, demo_key: str, *, user_agent: str | None) -> tuple[User, IssuedSession | None]:
-    """Demo 'switch account': open a session for another demo account and revoke the
-    current one. The new session remembers the ORIGINAL account (impersonated_by), even
-    across several switches; switching back to it ends the impersonation."""
-    target = await find_demo_user(s.session, demo_key)
-    if target.id == s.user.id:
-        return target, None
-    current = await s.session.get(AuthSession, s.user.session_id)
-    original = s.user.impersonated_by or s.user.id
-    if current is not None and current.revoked_at is None:
-        current.revoked_at = utcnow()
-    target.last_login_at = utcnow()
-    issued = await open_session(
-        s.session,
-        target,
-        remember=_was_persistent(current),
-        ip=s.ip,
-        user_agent=user_agent,
-        impersonated_by=None if target.id == original else original,
-    )
-    await audit.record(
-        s.session, s.ctx, "demo.switch", owner_lecturer_id=None, entity_type="user", entity_id=target.id,
-        payload={"from_user_id": s.user.id, "to_user_id": target.id, "original_user_id": original}, ip=s.ip,
-    )
-    return target, issued
 
 
 # ----------------------------------------------------------------------------- emails after the response

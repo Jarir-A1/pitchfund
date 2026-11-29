@@ -126,7 +126,6 @@ class EventsOut(BaseModel):
 
 class SystemStatusOut(BaseModel):
     environment: str
-    demo_mode: bool
     python_version: str
     ai: AIConfigOut
     database: DatabaseOut
@@ -159,3 +158,20 @@ class AIConnectionTestOut(BaseModel):
     error: str | None = None
     error_kind: Literal["unavailable", "config", "output", "timeout", "unexpected"] | None = None
     note: str | None = None
+
+
+class OutboxMessageOut(BaseModel):
+    to: str
+    subject: str
+    link: str | None = Field(None, description="The invitation, verification or reset link in the message.")
+    created_at: datetime
+    error: str | None = Field(None, description="Why a real email backend could not send it (null in console mode).")
+
+
+class OutboxOut(BaseModel):
+    """Messages this server process did not deliver by email: everything while
+    EMAIL_BACKEND=console, and failed sends otherwise. Newest first, at most 100, kept in
+    memory only (a restart empties it)."""
+
+    backend: str
+    messages: list[OutboxMessageOut]

@@ -20,7 +20,7 @@ npm run dev          # http://localhost:3000, /api is forwarded to :8000 (proxy.
 ```bash
 npm run typecheck    # TypeScript, strict
 npm run build        # production build into dist/pitchfund-web/browser
-npm run gen:api      # refresh src/app/core/api-types.ts from the running backend
+npm run gen:api      # refresh src/app/core/api-types.ts from the running backend (after API changes)
 ```
 
 ## Where things are
@@ -28,7 +28,7 @@ npm run gen:api      # refresh src/app/core/api-types.ts from the running backen
 ```
 src/app/core/       API client, auth, theme, toasts, live events, query hooks (core/queries)
 src/app/ui/         design system: button, card, badge, field, dialog, menu, data, feedback ...
-src/app/shell/      signed-in layout: sidebar, top bar, breadcrumbs, account menu, guided tour
+src/app/shell/      signed-in layout: sidebar, top bar, breadcrumbs, account menu
 src/app/pages/      one file per route (auth, profile, admin, lecturer, participant)
 src/app/features/   bigger parts used by the pages (campaign tabs, judging, evaluation, room)
 src/styles.css      design tokens for light and dark mode
