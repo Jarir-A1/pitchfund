@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, model, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, model, output, signal, untracked } from '@angular/core';
 import { QueryClient, injectMutation, injectQuery, keepPreviousData } from '@tanstack/angular-query';
 import { LucideLock, LucideMailPlus, LucideSearch, LucideSend, LucideUserCheck, LucideUserPlus, LucideUserX } from '@lucide/angular';
 import { Api, ApiError, errorMessage } from '../../core/api';
@@ -100,11 +100,31 @@ export class AddLecturerDialog {
     },
   }));
 
+  /** The clean-up planned for after the closing animation, if it has not run yet. */
+  private resetTimer: ReturnType<typeof setTimeout> | undefined;
+
   constructor() {
     // However it closes (Done, Cancel, Escape, the X), the next opening starts with an empty form.
+    // The form is cleared shortly AFTER closing, so the old content does not flash while the dialog
+    // fades out. If it opens again before that clean-up ran, the clean-up happens at once instead:
+    // a late one would wipe what the admin is already typing.
     effect(() => {
-      if (!this.open()) setTimeout(() => this.reset(), 200);
+      const isOpen = this.open();
+      untracked(() => {
+        if (this.resetTimer !== undefined) {
+          clearTimeout(this.resetTimer);
+          this.resetTimer = undefined;
+          if (isOpen) this.reset();
+        }
+        if (!isOpen) {
+          this.resetTimer = setTimeout(() => {
+            this.resetTimer = undefined;
+            this.reset();
+          }, 200);
+        }
+      });
     });
+    inject(DestroyRef).onDestroy(() => clearTimeout(this.resetTimer));
   }
 
   protected onOpenChange(o: boolean): void {

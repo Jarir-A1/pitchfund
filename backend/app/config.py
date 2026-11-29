@@ -7,6 +7,7 @@ environment-variable settings. See .env.example for a commented list.
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
@@ -29,9 +30,14 @@ def _split_csv(value: object) -> object:
     return value
 
 
+# The test suite sets PITCHFUND_IGNORE_ENV_FILE=1 so a developer's own .env (API keys, other
+# secrets, local URLs) can never change what the tests see.
+_ENV_FILES = None if os.environ.get("PITCHFUND_IGNORE_ENV_FILE") == "1" else (BACKEND_DIR / ".env", ".env")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=(BACKEND_DIR / ".env", ".env"),
+        env_file=_ENV_FILES,
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
@@ -70,12 +76,14 @@ class Settings(BaseSettings):
     # Student accounts must use one of these email domains (FR5: verified university email).
     student_email_domains: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["mail.apu.edu.my"])
 
-    # ------------------------------------------------------------------- demo
-    # Demo mode enables one-click demo sign-in, account switching, the guided tour helpers
-    # and "reset demo data". Turn it OFF for a real cohort.
-    demo_mode: bool = True
-    demo_password: str = "demo1234"
-    seed_on_startup: bool = False  # seed demo data automatically when the database is empty
+    # ------------------------------------------------------- first administrator
+    # FR1: no API route can create an administrator. On start-up, if both values are set and
+    # that account does not exist yet, it is created (app/services/bootstrap.py). An existing
+    # account is never changed, so remove the password from the server settings after the
+    # first start. Alternative: python -m app.cli create-admin --email ... --name ...
+    bootstrap_admin_email: str | None = None
+    bootstrap_admin_password: str | None = None
+    bootstrap_admin_name: str = "PitchFund Administrator"
 
     # ---------------------------------------------------------------- storage
     storage_backend: Literal["local", "s3"] = "local"
@@ -100,9 +108,10 @@ class Settings(BaseSettings):
     resend_api_key: str | None = None
 
     # ------------------------------------------------------------------- AI
-    # auto: paid if OPENAI+ANTHROPIC keys exist, else free if GEMINI+GROQ keys exist, else offline.
-    # paid: Coach = OpenAI GPT-5 Nano, Judge = Claude Haiku 5.5
-    # free: Coach = Gemini Flash (free tier), Judge = gpt-oss-120b on Groq (free tier)
+    # auto: per role, the first provider whose key is set (Coach: OpenAI -> Gemini -> offline,
+    #       Judge: Anthropic -> Groq -> offline).
+    # paid: Coach = OpenAI gpt-6-luna, Judge = Claude Haiku 5.5
+    # free: Coach = Gemini 3.8 Flash (free tier), Judge = gpt-oss-120b on Groq (free tier)
     # offline: deterministic built-in Coach and Judge, no API key needed
     # custom: use the AI_COACH_* / AI_JUDGE_* values below exactly
     ai_preset: Literal["auto", "paid", "free", "offline", "custom"] = "auto"
@@ -132,7 +141,8 @@ class Settings(BaseSettings):
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = 384
     embedding_cache_dir: str = str(BACKEND_DIR / "data" / "models")
-    # Type-aware chunking (IR 3.7.2). Values chosen by the retrieval benchmark (docs/EVALUATION.md).
+    # Type-aware chunking (IR 3.7.2). Window values chosen with the retrieval benchmark
+    # (app/evaluation/retrieval_benchmark.py; saved results in app/evaluation/results/).
     proposal_chunk_tokens: int = 350
     proposal_chunk_overlap: int = 60
     brief_overlap_tokens: int = 40
@@ -155,6 +165,23 @@ class Settings(BaseSettings):
     @classmethod
     def _csv_lists(cls, value: object) -> object:
         return _split_csv(value)
+
+    @field_validator(
+        "bootstrap_admin_email", "bootstrap_admin_password",
+        "s3_endpoint_url", "s3_bucket", "s3_region", "s3_access_key_id", "s3_secret_access_key",
+        "smtp_host", "smtp_username", "smtp_password", "resend_api_key",
+        "ai_coach_provider", "ai_coach_model", "ai_coach_fallback_model", "ai_coach_effort",
+        "ai_judge_provider", "ai_judge_model", "ai_judge_fallback_model", "ai_judge_effort", "ai_judge_concurrency",
+        "openai_api_key", "openai_base_url", "anthropic_api_key", "gemini_api_key", "groq_api_key",
+        mode="before",
+    )
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        """`KEY=` (an empty line in .env or a blank box in a hosting dashboard) means "not set",
+        not "set to an empty string" - e.g. an empty S3_ENDPOINT_URL must fall back to AWS S3."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator("database_url", mode="before")
     @classmethod

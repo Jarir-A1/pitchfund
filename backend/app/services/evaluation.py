@@ -130,10 +130,9 @@ FAIRNESS_PAIRS = (
     ("language", "language_group", ("english_first", "english_additional")),
     ("residency", "residency_group", ("domestic", "international")),
 )
-# <repo>/docs/evaluation/retrieval_benchmark.json, written by app.evaluation.retrieval_benchmark.
-# A deployment without the docs folder (e.g. the Docker image) simply has no benchmark section.
-_PARENTS = Path(__file__).resolve().parents
-BENCHMARK_PATH = (_PARENTS[3] if len(_PARENTS) > 3 else _PARENTS[-1]) / "docs" / "evaluation" / "retrieval_benchmark.json"
+# Saved results of app.evaluation.retrieval_benchmark. They live inside the app package, so
+# every deployment (including the Docker image) shows the benchmark in the evaluation lab.
+BENCHMARK_PATH = Path(__file__).resolve().parent.parent / "evaluation" / "results" / "retrieval_benchmark.json"
 
 # Neutral sentences for the padded variant: no rubric vocabulary and no claims, so a
 # length-neutral Judge has no reason to score the padded copy higher.

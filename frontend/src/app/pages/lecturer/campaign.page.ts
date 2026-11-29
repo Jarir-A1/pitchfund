@@ -88,8 +88,8 @@ const TAB_LABELS: Record<CampaignTab, string> = {
         @if (c.module_code) {
           <pf-badge eyebrow>{{ c.module_code }}</pf-badge>
         }
-        @if (events.live()) {
-          <pf-badge eyebrow tone="success" live title="This page updates as things happen.">Live</pf-badge>
+        @if (events.live() && c.status !== 'archived') {
+          <pf-badge eyebrow tone="success" live title="This page updates as things happen.">Live updates</pf-badge>
         }
         <span description class="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span class="inline-flex items-center gap-1.5">

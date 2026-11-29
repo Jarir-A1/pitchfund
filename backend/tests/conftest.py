@@ -33,6 +33,7 @@ PG_USER = os.environ.get("PF_TEST_PG_USER", "postgres")
 PG_PASSWORD = os.environ.get("PF_TEST_PG_PASSWORD", "postgres")
 
 # Configure the app BEFORE any app module is imported (settings are read at import).
+os.environ["PITCHFUND_IGNORE_ENV_FILE"] = "1"  # a developer's backend/.env must not leak into the tests
 os.environ["DATABASE_URL"] = f"postgresql+asyncpg://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{TEST_DB}"
 os.environ["ENVIRONMENT"] = "test"
 os.environ["AI_PRESET"] = "offline"
@@ -40,9 +41,7 @@ for _key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_
              "AI_COACH_PROVIDER", "AI_JUDGE_PROVIDER", "AI_COACH_MODEL", "AI_JUDGE_MODEL"):
     os.environ.pop(_key, None)
 os.environ["EMAIL_BACKEND"] = "console"
-os.environ["DEMO_MODE"] = "true"
 os.environ["RUN_WORKER_IN_PROCESS"] = "false"
-os.environ["SEED_ON_STARTUP"] = "false"
 os.environ["LOG_LEVEL"] = "WARNING"
 os.environ["COOKIE_SECURE"] = "false"
 os.environ.setdefault("STORAGE_LOCAL_DIR", str(Path(tempfile.gettempdir()) / f"pf-test-uploads-{TEST_DB}"))
@@ -143,7 +142,6 @@ class Factory:
         password: str | None = "Passw0rd!",
         verified: bool = True,
         active: bool = True,
-        demo_key: str | None = None,
     ) -> dict[str, Any]:
         from app.core.security import hash_password
 
@@ -151,15 +149,14 @@ class Factory:
         if email is None:
             email = f"tp{80000 + n}@mail.apu.edu.my" if role == "student" else f"{role}{n}@apu.edu.my"
         row = await self.db.fetchrow(
-            """INSERT INTO users (email, password_hash, full_name, role, is_active, email_verified_at, demo_key)
-               VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 THEN now() END, $7) RETURNING id""",
+            """INSERT INTO users (email, password_hash, full_name, role, is_active, email_verified_at)
+               VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 THEN now() END) RETURNING id""",
             email,
             hash_password(password) if password else None,
             name or f"{role.title()} {n}",
             role,
             active,
             verified,
-            demo_key,
         )
         return {"id": row["id"], "email": email, "password": password, "role": role}
 

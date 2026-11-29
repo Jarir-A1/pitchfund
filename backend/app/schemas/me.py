@@ -24,7 +24,6 @@ class ProfileOut(BaseModel):
     email_verified: bool
     created_at: datetime
     last_login_at: datetime | None = None
-    is_demo_account: bool
 
     @classmethod
     def from_user(cls, user: User) -> ProfileOut:
@@ -39,7 +38,6 @@ class ProfileOut(BaseModel):
             email_verified=user.email_verified_at is not None,
             created_at=user.created_at,
             last_login_at=user.last_login_at,
-            is_demo_account=user.demo_key is not None,
         )
 
 
@@ -67,7 +65,6 @@ class SessionOut(BaseModel):
     ip: str | None = None
     user_agent: str | None = None
     current: bool
-    switched_account: bool = Field(description="Opened with demo 'switch account'.")
 
 
 class SessionsOut(BaseModel):

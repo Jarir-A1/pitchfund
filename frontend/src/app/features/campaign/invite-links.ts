@@ -7,7 +7,7 @@ import { Notice } from '../../ui/feedback';
 
 export type Invite = components['schemas']['InviteOut'];
 
-/** Shown after people are invited. In demo and console-email mode the API returns the sign-up link. */
+/** Shown after people are invited. While email is in console mode the API returns each sign-up link. */
 @Component({
   selector: 'pf-invite-links-dialog',
   imports: [Dialog, Button, Notice],
@@ -21,7 +21,7 @@ export type Invite = components['schemas']['InviteOut'];
     >
       <div class="space-y-4">
         @if (withLinks().length > 0) {
-          <pf-notice tone="info" title="Email is in demo mode">No emails are sent. Copy each link and open it to finish the account.</pf-notice>
+          <pf-notice tone="info" title="Email is not set up on this server">No emails are sent. Copy each link and send it to the person, who opens it to finish the account.</pf-notice>
         } @else if (pending().length > 0) {
           <pf-notice tone="success">Invitation emails are on their way.</pf-notice>
         }

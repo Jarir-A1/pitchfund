@@ -89,8 +89,6 @@ class User(Base):
     department: Mapped[str | None] = mapped_column(sa.String(200))
     last_login_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     deactivated_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
-    # Seeded demo accounts carry a stable key so "continue as" and the tour can find them.
-    demo_key: Mapped[str | None] = mapped_column(sa.String(40), unique=True)
     created_at: Mapped[datetime] = created_at_col()
     updated_at: Mapped[datetime] = updated_at_col()
 
@@ -110,8 +108,6 @@ class AuthSession(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     ip: Mapped[str | None] = mapped_column(sa.String(64))
     user_agent: Mapped[str | None] = mapped_column(sa.String(400))
-    # Demo mode: a session opened by "switch account" remembers who switched.
-    impersonated_by: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid)
 
 
 class EmailToken(Base):

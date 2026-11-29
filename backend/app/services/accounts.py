@@ -136,7 +136,7 @@ class InviteResult:
     email: str
     created: bool
     needs_activation: bool
-    dev_link: str | None  # only when EMAIL_BACKEND=console, so demos work without email
+    dev_link: str | None  # only when EMAIL_BACKEND=console (no email service yet)
 
 
 def _queue(s: Scope, message: OutgoingEmail) -> None:

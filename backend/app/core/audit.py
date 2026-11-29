@@ -14,7 +14,7 @@ Action names are dotted verbs, e.g.:
     judge.run_started  judge.run_completed  judge.score_escalated
     score.overridden  award.changed  award.published  award.revised
     lecturer.invited  lecturer.deactivated  lecturer.reactivated
-    auth.login  auth.password_reset  demo.reset
+    auth.login  auth.password_reset  admin.created  admin.outbox_viewed
 """
 
 from __future__ import annotations

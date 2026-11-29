@@ -42,7 +42,6 @@ class CurrentUser:
     email: str
     full_name: str
     session_id: uuid.UUID
-    impersonated_by: uuid.UUID | None = None
 
 
 @dataclass
@@ -97,7 +96,6 @@ async def _user_from_token(token: str) -> CurrentUser | None:
             email=user.email,
             full_name=user.full_name,
             session_id=auth.id,
-            impersonated_by=auth.impersonated_by,
         )
 
 

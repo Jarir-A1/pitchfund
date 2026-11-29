@@ -4,14 +4,17 @@ import { ClipboardService } from '../../core/clipboard';
 import { Button } from '../../ui/button';
 import { Notice } from '../../ui/feedback';
 
-/** Shown when the server has no email service and returns the link directly (demo mode). */
+/**
+ * Shown when the server has no email service yet (EMAIL_BACKEND=console, outside production)
+ * and returns the link directly instead of emailing it.
+ */
 @Component({
   selector: 'pf-dev-link',
   imports: [Notice, Button, LucideCheck, LucideCopy],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block' },
   template: `
-    <pf-notice tone="info" title="Email is not configured in this demo, so here is the link:">
+    <pf-notice tone="info" title="Email is not set up on this server yet, so here is the link:">
       <div class="mt-2 flex items-center gap-2">
         <input
           readonly

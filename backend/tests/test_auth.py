@@ -266,7 +266,7 @@ async def test_me_shows_each_role_only_its_own_campaigns(client, factory):
     assert membership["team_id"] == str(team) and membership["team_name"] == "Bubble Tea Bros"
     assert membership["owner_name"] == "Dr. Aisha" and membership["role"] == "student"
     assert membership["notice_acknowledged"] is False
-    assert me["demo_mode"] is True and me["impersonating"] is False
+    assert set(me) == {"user", "memberships"}  # no demo-mode fields any more
 
     await login(client, lecturer_a["email"])
     titles = {m["title"] for m in (await client.get("/api/auth/me")).json()["memberships"]}

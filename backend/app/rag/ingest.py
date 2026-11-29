@@ -139,7 +139,7 @@ async def ingest_rubric_text(
     uploaded_by: uuid.UUID | None = None,
     filename: str | None = None,
 ) -> Rubric:
-    """Create a parsed rubric version from plain text (seeding, demos, tests)."""
+    """Create a parsed rubric version from plain text (tests and scripts)."""
     return await _create_rubric(
         session, campaign, normalize_text(text), filename=filename, storage_key=None, mime="text/plain",
         uploaded_by=uploaded_by, extra={},

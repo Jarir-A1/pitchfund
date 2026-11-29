@@ -1,5 +1,5 @@
-"""Request and response bodies for sign-in, sign-up, email links, joining a team and the
-demo helpers (SPEC section 5, "Auth & accounts").
+"""Request and response bodies for sign-in, sign-up, email links and joining a team
+(SPEC section 5, "Auth & accounts").
 
 Validation that a student can fix in the form (empty name, malformed email) lives here and
 becomes a 422 with `field` set. Rules that need the database or the settings (password
@@ -78,8 +78,8 @@ class UserOut(BaseModel):
 
 
 class MessageOut(BaseModel):
-    """A plain confirmation. `dev_link` is only filled while EMAIL_BACKEND=console, so a
-    demo can continue without a mailbox."""
+    """A plain confirmation. `dev_link` is only filled while EMAIL_BACKEND=console (and, for
+    links an anonymous visitor asks for, only outside production)."""
 
     message: str
     dev_link: str | None = None
@@ -115,9 +115,6 @@ class MembershipOut(BaseModel):
 class MeOut(BaseModel):
     user: UserOut
     memberships: list[MembershipOut]
-    demo_mode: bool
-    impersonating: bool = Field(description="True when this session was opened with 'switch account' (demo mode).")
-    impersonated_by_name: str | None = None
 
 
 # ----------------------------------------------------------------------------- sign-up and email links
@@ -187,44 +184,3 @@ class JoinTeamOut(BaseModel):
     team_name: str
     wallet_created: bool
     notice_required: bool = Field(description="True until the student acknowledges the data notice (FR33).")
-
-
-# ----------------------------------------------------------------------------- demo mode
-class DemoAccountOut(BaseModel):
-    demo_key: str
-    full_name: str
-    email: str
-    role: Role
-    role_label: str
-    blurb: str
-
-
-class DemoShowcaseOut(BaseModel):
-    """The seeded demo campaign the sign-in page shows beside the form (demo mode only)."""
-
-    campaign_title: str
-    status: str
-    teams: int
-    invested: int | None = Field(
-        None, description="Total virtual dollars invested; null while the campaign hides funding totals (FR17)."
-    )
-
-
-class DemoAccountsOut(BaseModel):
-    accounts: list[DemoAccountOut]
-    demo_password: str = Field(description="Every demo account also accepts this password on the normal form.")
-    showcase: DemoShowcaseOut | None = None
-
-
-class DemoKeyIn(BaseModel):
-    demo_key: Annotated[str, Field(min_length=1, max_length=40)]
-
-
-class DemoSwitchOut(BaseModel):
-    user: UserOut
-    impersonating: bool
-
-
-class DemoResetOut(BaseModel):
-    message: str
-    user: UserOut | None = None

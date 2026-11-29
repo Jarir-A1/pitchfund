@@ -1,12 +1,13 @@
-"""Operator commands:  uv run python -m app.cli <command>
+"""Operator commands:  uv run python -m app.cli <command>   (in Docker: python -m app.cli <command>)
 
     create-admin --email E --name N [--password P]
-        Create the first administrator (FR1: the API cannot create admins). Without
-        --password the command asks for it twice, so it never lands in shell history.
-    seed
-        Seed the demo story if the database has no users yet (safe to run twice).
-    reset-demo --yes
-        Wipe EVERY table and seed the demo story again. Refused unless DEMO_MODE is on.
+        Create an administrator (FR1: the API cannot create admins). Without --password the
+        command asks for it twice, so it never lands in the shell history. Running it again
+        for the same email does nothing.
+    reset-data --yes
+        Delete EVERY row in the database and every uploaded file, keeping the schema. Use it
+        to start a test round again from a clean state. If BOOTSTRAP_ADMIN_EMAIL and
+        BOOTSTRAP_ADMIN_PASSWORD are set, that administrator is created again afterwards.
     migrate-check
         Exit with status 1 when the database is not at the latest Alembic migration, so a
         deploy script can stop before starting the API on an old schema.
@@ -35,8 +36,8 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 # --------------------------------------------------------------------------- commands
 async def create_admin_command(email: str, name: str, password: str) -> int:
-    from app.seed.seed import create_admin
     from app.services.auth import check_new_password
+    from app.services.bootstrap import create_admin
 
     if not name.strip():
         print("Give the administrator a name with --name.", file=sys.stderr)
@@ -47,7 +48,7 @@ async def create_admin_command(email: str, name: str, password: str) -> int:
         print(f"Password refused: {exc.message}", file=sys.stderr)
         return 1
     try:
-        user_id, created = await create_admin(email, name, password)
+        user_id, created = await create_admin(email, name, password, via="cli")
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -55,27 +56,25 @@ async def create_admin_command(email: str, name: str, password: str) -> int:
     return 0
 
 
-async def seed_command() -> int:
-    from app.seed.seed import seed_if_empty
+async def reset_data_command(confirmed: bool) -> int:
+    from app.services.bootstrap import ensure_bootstrap_admin, wipe_all_data
 
-    if await seed_if_empty():
-        print(f"Demo data seeded. Every demo account uses the password '{settings.demo_password}'.")
-    else:
-        print("The database already has users (or another process is seeding), so nothing was seeded.")
-    return 0
-
-
-async def reset_demo_command(confirmed: bool) -> int:
-    from app.seed.seed import reset_demo
-
-    if not settings.demo_mode:
-        print("DEMO_MODE is off: refusing to wipe the database.", file=sys.stderr)
-        return 1
     if not confirmed:
-        print("This deletes ALL data in the database. Run again with --yes to confirm.", file=sys.stderr)
+        print(
+            "This deletes ALL accounts, campaigns, submissions, scores and uploaded files.\n"
+            "Run again with --yes to confirm.",
+            file=sys.stderr,
+        )
         return 2
-    await reset_demo()
-    print("All data was wiped and the demo story seeded again.")
+    if settings.is_production:
+        print(f"Warning: ENVIRONMENT=production. Wiping the database at {_database_host()}.", file=sys.stderr)
+    tables = await wipe_all_data()
+    print(f"All data was deleted ({tables} tables emptied).")
+    status = await ensure_bootstrap_admin()
+    if status == "created":
+        print(f"The administrator {settings.bootstrap_admin_email} was created again from BOOTSTRAP_ADMIN_*.")
+    else:
+        print("No administrator exists now. Create one with: python -m app.cli create-admin --email ... --name ...")
     return 0
 
 
@@ -107,16 +106,21 @@ async def migration_state() -> tuple[str | None, list[str]]:
     return current, heads
 
 
+def _database_host() -> str:
+    """Host/database part of DATABASE_URL, without the user name or password."""
+    url = settings.database_url
+    return url.rsplit("@", 1)[-1].split("?", 1)[0]
+
+
 # --------------------------------------------------------------------------- entry point
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app.cli", description="PitchFund operator commands.")
     sub = parser.add_subparsers(dest="command", required=True)
-    admin = sub.add_parser("create-admin", help="create the first administrator")
+    admin = sub.add_parser("create-admin", help="create an administrator account")
     admin.add_argument("--email", required=True)
     admin.add_argument("--name", required=True)
     admin.add_argument("--password", help="omit to be asked for it (recommended)")
-    sub.add_parser("seed", help="seed the demo story if the database has no users")
-    reset = sub.add_parser("reset-demo", help="wipe all data and seed the demo story again (DEMO_MODE only)")
+    reset = sub.add_parser("reset-data", help="delete ALL data and uploaded files (keeps the schema)")
     reset.add_argument("--yes", action="store_true", help="confirm that ALL data will be deleted")
     sub.add_parser("migrate-check", help="exit 1 unless the database is at the latest migration")
     return parser
@@ -131,18 +135,14 @@ def _ask_password() -> str | None:
 
 
 async def run(args: argparse.Namespace) -> int:
-    import app.services.auth  # noqa: F401 - applies the TeamMember.user mapper fix before any ORM query
-
     try:
         if args.command == "create-admin":
             password = args.password if args.password is not None else _ask_password()
             if password is None:
                 return 1
             return await create_admin_command(args.email, args.name, password)
-        if args.command == "seed":
-            return await seed_command()
-        if args.command == "reset-demo":
-            return await reset_demo_command(args.yes)
+        if args.command == "reset-data":
+            return await reset_data_command(args.yes)
         return await migrate_check_command()
     finally:
         await dispose_engine()

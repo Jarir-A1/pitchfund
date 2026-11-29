@@ -2,7 +2,8 @@
 evidence a marker would cite? (IR 3.7.2, SPEC 4.6)
 
 Run:
-    uv run python -m app.evaluation.retrieval_benchmark --out ../docs/evaluation/retrieval_benchmark.md
+    uv run python -m app.evaluation.retrieval_benchmark
+(writes app/evaluation/results/retrieval_benchmark.md and .json; the evaluation lab shows the .json)
 
 Data (tests/fixtures/rag/): a 4-criterion rubric with level bands, two realistic student
 proposals (~1,300-1,500 words; one with textbook headings, one with informal headings and
@@ -48,6 +49,8 @@ from app.rag.rubric_parser import build_canonical, parse_rubric
 from app.rag.text import normalize_text
 
 FIXTURES = BACKEND_DIR / "tests" / "fixtures" / "rag"
+# Saved results ship with the app (and the Docker image), so the evaluation lab can show them.
+RESULTS_DIR = Path(__file__).resolve().parent / "results"
 MODELS = ("BAAI/bge-small-en-v1.5", "sentence-transformers/all-MiniLM-L6-v2")
 WINDOWS = ((700, 120), (350, 60), (250, 50))
 MODES = ("vector", "lexical", "hybrid")
@@ -300,7 +303,7 @@ def to_markdown(result: dict[str, Any]) -> str:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="PitchFund retrieval benchmark")
-    parser.add_argument("--out", default=str(BACKEND_DIR.parent / "docs" / "evaluation" / "retrieval_benchmark.md"))
+    parser.add_argument("--out", default=str(RESULTS_DIR / "retrieval_benchmark.md"))
     parser.add_argument("--models", nargs="*", default=list(MODELS))
     args = parser.parse_args(argv)
     result = evaluate(tuple(args.models))

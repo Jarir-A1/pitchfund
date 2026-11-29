@@ -1,0 +1,17 @@
+{
+  "name": "pitchfund-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "End-to-end browser test of the whole PitchFund journey (the TST101 test campaign).",
+  "scripts": {
+    "test": "playwright test",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "^22.10.0"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

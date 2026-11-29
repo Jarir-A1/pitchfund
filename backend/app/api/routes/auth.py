@@ -78,18 +78,12 @@ async def logout(request: Request, response: Response, s: AnonymousWrite) -> Mes
     return MessageOut(message="You have been signed out.")
 
 
-@router.get("/auth/me", response_model=MeOut, summary="The signed-in user, their campaigns and demo state")
+@router.get("/auth/me", response_model=MeOut, summary="The signed-in user and their campaigns")
 async def me(s: UserRead) -> MeOut:
     """Memberships are read under the caller's own row-level security: a lecturer gets the
     campaigns they own, a participant the campaigns they take part in, an admin none."""
     user = await auth_service.load_self(s)
-    return MeOut(
-        user=UserOut.from_user(user),
-        memberships=await auth_service.memberships(s),
-        demo_mode=settings.demo_mode,
-        impersonating=s.user.impersonated_by is not None,
-        impersonated_by_name=await auth_service.impersonator_name(s),
-    )
+    return MeOut(user=UserOut.from_user(user), memberships=await auth_service.memberships(s))
 
 
 # ----------------------------------------------------------------------------- sign-up and verification

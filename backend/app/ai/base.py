@@ -5,8 +5,8 @@ with different prompts and no shared conversation state (NFR3, IR 2.4.7 and Figu
 This module decides which model plays each role and checks that rule.
 
 Presets (AI_PRESET):
-    paid     Coach = OpenAI GPT-5 Nano (falls back to gpt-6-luna)  | Judge = Claude Haiku 5.5
-    free     Coach = Gemini Flash (free tier)                       | Judge = gpt-oss-120b on Groq (free tier)
+    paid     Coach = OpenAI gpt-6-luna                              | Judge = Claude Haiku 5.5
+    free     Coach = Gemini 3.8 Flash (free tier)                   | Judge = gpt-oss-120b on Groq (free tier)
     offline  built-in deterministic Coach and Judge, no network, no key
     auto     (default) picks per role from the API keys that are present:
                Coach: OPENAI_API_KEY -> GEMINI_API_KEY -> offline
@@ -78,7 +78,7 @@ class LLMClient(Protocol):
         user: str,
         schema: dict[str, Any],
         schema_name: str,
-        max_tokens: int = 8000,
+        max_tokens: int = 16000,
         temperature: float | None = None,
         effort: str | None = None,
     ) -> LLMResponse:
@@ -144,7 +144,8 @@ class ModelSpec:
 OFFLINE_COACH = ModelSpec("coach", "offline", "pitchfund-offline-coach-v1", concurrency=4)
 OFFLINE_JUDGE = ModelSpec("judge", "offline", "pitchfund-offline-judge-v1", concurrency=4)
 
-PAID_COACH = ModelSpec("coach", "openai", "gpt-5-nano", fallback_model="gpt-6-luna", effort="low", concurrency=4)
+# gpt-6-luna is OpenAI's named replacement for gpt-5-nano (retired on 11 Dec 2026).
+PAID_COACH = ModelSpec("coach", "openai", "gpt-6-luna", effort="low", concurrency=4)
 PAID_JUDGE = ModelSpec("judge", "anthropic", "claude-haiku-5-5", effort="medium", concurrency=4)
 FREE_COACH = ModelSpec("coach", "gemini", "gemini-3.8-flash", fallback_model="gemini-3.5-flash-lite", effort="low", concurrency=2)
 FREE_JUDGE = ModelSpec("judge", "groq", "openai/gpt-oss-120b", effort="medium", concurrency=2)
@@ -281,11 +282,6 @@ def resolve_ai_config(cfg: Settings | None = None) -> AIConfig:
         warnings.append(
             "Gemini free tier: Google may use prompts to improve its products. Use synthetic or "
             "consented data, or a paid Gemini key, for real student work (NFR11, PDPA)."
-        )
-    if coach.model == "gpt-5-nano":
-        warnings.append(
-            "OpenAI lists gpt-5-nano as deprecated (shutdown 11 Dec 2026). The Coach will switch "
-            "to its fallback model gpt-6-luna automatically if the model is no longer available."
         )
     return AIConfig(preset=preset, coach=coach, judge=judge, warnings=tuple(warnings), errors=tuple(errors))
 

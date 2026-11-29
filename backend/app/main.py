@@ -6,6 +6,7 @@ API docs:      http://localhost:8000/api/docs
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -19,7 +20,6 @@ from app.api.routes import (
     auth,
     campaigns,
     coach,
-    demo,
     evaluation,
     events,
     files,
@@ -45,9 +45,18 @@ from app.logging_setup import setup_logging
 log = logging.getLogger("pitchfund")
 
 ROUTERS = (
-    system, auth, me, admin, demo, campaigns, rubric, teams, submissions, wallets, pitches,
+    system, auth, me, admin, campaigns, rubric, teams, submissions, wallets, pitches,
     investors, coach, judging, results, evaluation, integrity, audit, events, files,
 )
+
+
+_background_tasks: set[asyncio.Task[None]] = set()
+
+
+def _finish_background_task(task: asyncio.Task[None]) -> None:
+    _background_tasks.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        log.error("embedding model warm-up failed: %s", task.exception())
 
 
 @asynccontextmanager
@@ -63,22 +72,24 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         log.error(error)
 
     await broker.start()
-    if settings.seed_on_startup:
-        from app.seed.seed import seed_if_empty
+    if settings.environment != "test":
+        # FR1: the first administrator comes from BOOTSTRAP_ADMIN_* (never from the API).
+        from app.services.bootstrap import ensure_bootstrap_admin
 
-        if await seed_if_empty():
-            log.info("seeded demo data")
+        await ensure_bootstrap_admin()
     if settings.run_worker_in_process and settings.environment != "test":
         from app.worker.runner import start_worker
 
         await start_worker()
     if settings.environment != "test":
-        # Load the embedding model in the background so the first upload is not slow.
-        import asyncio
-
+        # Load the embedding model in the background so the first upload is not slow. Keep a
+        # reference to the task (an unreferenced task may be garbage-collected) and log a
+        # failure instead of leaving an "exception was never retrieved" warning.
         from app.rag import embeddings
 
-        asyncio.get_running_loop().create_task(embeddings.warmup())
+        task = asyncio.get_running_loop().create_task(embeddings.warmup())
+        _background_tasks.add(task)
+        task.add_done_callback(_finish_background_task)
     try:
         yield
     finally:
@@ -93,7 +104,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     app = FastAPI(
         title="PitchFund API",
-        version="1.0.0",
+        version="2.0.0",
         description=(
             "Simulated academic crowdfunding platform with a hint-only AI Pitch Coach and an "
             "evidence-cited AI Judge. Final Year Project, Asia Pacific University."
