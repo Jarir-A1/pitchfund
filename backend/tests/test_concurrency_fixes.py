@@ -17,10 +17,11 @@ import sys
 
 import asyncpg
 import pytest
+from sqlalchemy.pool import NullPool
 
 from app.config import settings
 from app.core import ratelimit
-from app.db.session import engine
+from app.db.session import _make_engine
 from tests.conftest import BACKEND_DIR, TEST_DSN, login
 from tests.test_auth import browser
 from tests.test_campaigns import invest
@@ -183,7 +184,10 @@ async def test_migrations_wait_for_the_migration_lock(owner_db):
 # SC4: connection pool
 # =============================================================================
 def test_the_pool_timeout_comes_from_the_settings():
-    assert engine.pool.timeout() == settings.db_pool_timeout
+    pooled = _make_engine(pooled=True, application_name="pitchfund-test", pool_size=2)
+    assert pooled.pool.timeout() == settings.db_pool_timeout
+    # Web requests: every async view runs on its own event loop, so nothing is pooled.
+    assert isinstance(_make_engine(pooled=False, application_name="pitchfund-test").pool, NullPool)
 
 
 async def test_twenty_students_join_teams_at_the_same_time(factory, owner_db):

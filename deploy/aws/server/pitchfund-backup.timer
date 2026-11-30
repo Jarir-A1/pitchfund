@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly PitchFund database backup (about 03:00 Malaysia time)
+
+[Timer]
+OnCalendar=*-*-* 19:00:00 UTC
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

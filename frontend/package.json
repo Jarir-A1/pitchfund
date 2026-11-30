@@ -6,7 +6,6 @@
     "dev": "ng serve",
     "start": "ng serve",
     "build": "ng build",
-    "vercel-build": "ng build && node tools/vercel-output.mjs",
     "watch": "ng build --watch --configuration development",
     "typecheck": "tsc -p tsconfig.app.json --noEmit",
     "gen:api": "npx -y openapi-typescript@7.13.0 http://localhost:8000/api/openapi.json -o src/app/core/api-types.ts"

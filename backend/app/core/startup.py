@@ -1,6 +1,6 @@
 """Start-up safety checks for a production server (S7). Framework-agnostic: the web app
-calls `check_production_settings()` once while it starts (app/main.py lifespan), before it
-accepts any request.
+calls `check_production_settings()` once while it is created (app/web/app.py build_app), before
+it accepts any request.
 
 A few settings are fine on a laptop but turn a real deployment into an easy target:
 

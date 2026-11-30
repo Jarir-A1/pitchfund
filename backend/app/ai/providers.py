@@ -1,10 +1,11 @@
 """Concrete language-model clients, each built on the provider's OFFICIAL SDK.
 
-    AnthropicClient   anthropic   (Claude)               structured output via output_config.format
-    OpenAIClient      openai      (OpenAI and Groq)      response_format json_schema (strict)
+    AnthropicClient   anthropic    (Claude)              structured output via output_config.format
+    OpenAIClient      openai       (OpenAI and Groq)     response_format json_schema (strict)
     GeminiClient      google-genai (Gemini)              response_json_schema
+    BedrockClient     boto3        (Amazon Bedrock)      Converse API, the schema as a forced tool
 
-All three return an LLMResponse holding a parsed JSON object and normalise errors into
+All of them return an LLMResponse holding a parsed JSON object and normalise errors into
 ProviderUnavailable (retry later), ProviderConfigError (fix the setup; its subclass
 ProviderModelNotFound means the model is unknown or retired) or ProviderOutputError (try
 again with a stricter instruction).
@@ -12,24 +13,25 @@ again with a stricter instruction).
 Error policy (NFR14)
 --------------------
 * Rate limits, quotas and spend limits (HTTP 402/413/429, "rate_limit_exceeded",
-  "Request too large", "insufficient_quota"), overload, 5xx, timeouts and network errors
-  are ProviderUnavailable: the job queue waits and retries, a campaign never fails. When
-  the provider says how long to wait (Retry-After, retry-after-ms, x-ratelimit-reset-*,
-  Gemini's RetryInfo), that is kept in `retry_after`.
+  "Request too large", "insufficient_quota", Bedrock's ThrottlingException), overload, 5xx,
+  timeouts and network errors are ProviderUnavailable: the job queue waits and retries, a
+  campaign never fails. When the provider says how long to wait (Retry-After,
+  retry-after-ms, x-ratelimit-reset-*, Gemini's RetryInfo), that is kept in `retry_after`.
 * A request the model cannot answer AS ASKED - its JSON failed the schema in this one
   generation (Groq: "json_validate_failed"), or the input exceeded the context window - is
   ProviderOutputError: the caller retries or escalates that one task.
-* Structured outputs are switched off for a client (prompt-only JSON from then on) ONLY
+* Structured outputs are switched off for a model (prompt-only JSON from then on) ONLY
   when the provider says clearly that this model does not support them. A single bad
-  generation never flips that switch.
+  generation never flips that switch. Such answers are remembered per process (_Learned).
 
 Sampling temperature
 --------------------
 The current Anthropic API (version 2026-10-21) rejects `temperature` on every Claude
-model, and OpenAI's GPT-5-family reasoning models only accept the default. Each client
-therefore declares `supports_temperature`; when a caller asks for a temperature the
-client cannot honour, the request is sent WITHOUT it and `applied["temperature"]` is
-None. Judge runs record this (NFR13) so the consistency study reports what really ran.
+model (also through Bedrock), and OpenAI's GPT-5-family reasoning models only accept the
+default. Each client therefore declares `supports_temperature`; when a caller asks for a
+temperature the client cannot honour, the request is sent WITHOUT it and
+`applied["temperature"]` is None. Judge runs record this (NFR13) so the consistency study
+reports what really ran.
 
 Background and interactive clients
 ----------------------------------
@@ -39,6 +41,12 @@ INTERACTIVE client (Coach, rubric re-parse, admin "Test connection"): every call
 wait, SDK retry and all - must finish within settings.ai_interactive_timeout_s, so the
 answer arrives before the CDN's 60-second limit; the SDK retries at most once. Both are
 paced by the role's limiter (app.ai.pacing).
+
+Event loops
+-----------
+Clients are cached PER RUNNING EVENT LOOP (get_client): the async SDKs keep connection
+pools tied to one loop, and the web layer may run every request in its own short-lived
+loop. Pacing, learned model capabilities and the boto3 client are process-wide.
 """
 
 from __future__ import annotations
@@ -48,8 +56,11 @@ import email.utils
 import importlib
 import json
 import logging
+import os
 import re
+import threading
 import time
+import weakref
 from datetime import UTC, datetime
 from typing import Any
 
@@ -113,10 +124,13 @@ def _schema_instruction(schema: dict[str, Any]) -> str:
 # Shared error helpers
 # =============================================================================
 _DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
-_UNSUPPORTED_WORDS = ("not supported", "unsupported", "does not support", "not available for this model")
+_UNSUPPORTED_WORDS = (
+    "not supported", "unsupported", "does not support", "doesn't support", "does not currently support",
+    "not available for this model",
+)
 _CONTEXT_WORDS = (
     "context length", "context_length", "context window", "maximum context", "prompt is too long",
-    "input is too long", "too many tokens", "exceeds the maximum number of tokens",
+    "input is too long", "too many tokens", "too many input tokens", "exceeds the maximum number of tokens",
 )
 _QUOTA_WORDS = ("rate_limit", "rate limit", "request too large", "quota", "spend limit", "spending limit", "billing")
 
@@ -177,6 +191,35 @@ def _mentions(text: str, words: tuple[str, ...]) -> bool:
     return any(word in text for word in words)
 
 
+class _Learned:
+    """What a provider has told us about a MODEL: it has no structured outputs, rejects a
+    parameter, or has been retired (then its fallback answers).
+
+    Kept per PROCESS, not per client object: clients are created per event loop (see
+    get_client) and a web request may run in its own short-lived loop, so a per-client flag
+    would make every request pay the same failed call again. Only clear capability answers
+    are stored here - never the outcome of one bad generation."""
+
+    def __init__(self) -> None:
+        self._values: dict[tuple[str, ...], Any] = {}
+        self._lock = threading.Lock()  # requests in different threads (one loop each) share it
+
+    def get(self, key: tuple[str, ...], default: Any) -> Any:
+        with self._lock:
+            return self._values.get(key, default)
+
+    def set(self, key: tuple[str, ...], value: Any) -> None:
+        with self._lock:
+            self._values[key] = value
+
+    def clear(self) -> None:
+        with self._lock:
+            self._values.clear()
+
+
+_LEARNED = _Learned()
+
+
 def _transport_errors() -> tuple[type[BaseException], ...]:
     """Network and timeout exceptions the SDKs may let through. google-genai 3.5 talks
     HTTP through httpx2 (or httpx), whose TransportError covers timeouts (ReadTimeout,
@@ -206,7 +249,15 @@ class AnthropicClient:
         self.model = model
         self.family = model_family(self.provider, model)
         self._client = anthropic.AsyncAnthropic(api_key=api_key, timeout=timeout, max_retries=max_retries)
-        self._structured_ok = True  # False once the API says this model has no structured outputs
+
+    # False once the API says this model has no structured outputs (remembered per process).
+    @property
+    def _structured_ok(self) -> bool:
+        return bool(_LEARNED.get((self.provider, self.model, "structured_output"), True))
+
+    @_structured_ok.setter
+    def _structured_ok(self, value: bool) -> None:
+        _LEARNED.set((self.provider, self.model, "structured_output"), value)
 
     @staticmethod
     def _rejects_structured_output(exc: Any) -> bool:
@@ -345,9 +396,27 @@ class OpenAIClient:
         self.supports_temperature = provider == "groq" or not self._reasoning
         self._client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=max_retries)
         schema_ok = provider != "groq" or model.lower().startswith(_GROQ_JSON_SCHEMA_PREFIXES)
-        self._schema_mode = "json_schema" if schema_ok else "json_object"
+        self._default_schema_mode = "json_schema" if schema_ok else "json_object"
         hide = provider == "groq" and model.lower().startswith(_GROQ_HIDDEN_REASONING_PREFIXES)
-        self._reasoning_format: str | None = "hidden" if hide else None  # None once the endpoint rejects it
+        self._default_reasoning_format = "hidden" if hide else None
+
+    # What the endpoint has told us about this model, remembered per process (_Learned).
+    @property
+    def _schema_mode(self) -> str:
+        return str(_LEARNED.get((self.provider, self.model, "schema_mode"), self._default_schema_mode))
+
+    @_schema_mode.setter
+    def _schema_mode(self, value: str) -> None:
+        _LEARNED.set((self.provider, self.model, "schema_mode"), value)
+
+    @property
+    def _reasoning_format(self) -> str | None:  # None once the endpoint rejects the parameter
+        value = _LEARNED.get((self.provider, self.model, "reasoning_format"), self._default_reasoning_format)
+        return str(value) if value else None
+
+    @_reasoning_format.setter
+    def _reasoning_format(self, value: str | None) -> None:
+        _LEARNED.set((self.provider, self.model, "reasoning_format"), value)
 
     def _effort(self, effort: str | None) -> str | None:
         if not effort or not self._reasoning:
@@ -580,6 +649,262 @@ class GeminiClient:
 
 
 # =============================================================================
+# Amazon Bedrock - official `boto3` SDK, Converse API
+# =============================================================================
+DEFAULT_BEDROCK_REGION = "ap-southeast-1"
+# Bedrock error codes that waiting can fix (NFR14): throttling, quotas, a model that is
+# loading or overloaded, timeouts and server errors.
+_BEDROCK_UNAVAILABLE = frozenset({
+    "ThrottlingException", "ServiceUnavailableException", "ModelNotReadyException", "InternalServerException",
+    "ModelTimeoutException", "ModelErrorException", "ServiceQuotaExceededException", "TooManyRequestsException",
+})
+# Rejected AWS credentials (an expired `aws login` session, a wrong key): fix the setup.
+_AWS_CREDENTIAL_ERRORS = frozenset({
+    "UnrecognizedClientException", "InvalidSignatureException", "ExpiredTokenException", "ExpiredToken",
+    "InvalidClientTokenId", "MissingAuthenticationTokenException",
+})
+_BEDROCK_RETIRED_WORDS = ("model identifier is invalid", "end of its life", "is not supported in this region", "legacy")
+_TOOL_NAME_UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
+_boto_lock = threading.Lock()
+_boto_clients: dict[tuple[str, float, int], Any] = {}
+
+
+def bedrock_region() -> str:
+    """BEDROCK_REGION, else S3_REGION, else AWS_REGION / AWS_DEFAULT_REGION, else Singapore."""
+    return (
+        getattr(settings, "bedrock_region", None)
+        or getattr(settings, "s3_region", None)
+        or os.environ.get("AWS_REGION")
+        or os.environ.get("AWS_DEFAULT_REGION")
+        or DEFAULT_BEDROCK_REGION
+    )
+
+
+def _bedrock_runtime(region: str, timeout: float, retries: int) -> Any:
+    """One boto3 `bedrock-runtime` client per process (per region and timeout): boto3
+    clients are thread-safe and hold no event-loop state, so every loop and thread shares
+    it. Credentials come from boto3's default chain (environment, the EC2 instance role,
+    an `aws login` session). Creating the client resolves the credentials, which may make a
+    network call (the instance metadata service), so it is only ever called from a worker
+    thread (BedrockClient._converse), never on the event loop."""
+    key = (region, float(timeout), int(retries))
+    with _boto_lock:  # creating sessions/clients is not thread-safe; using them is
+        client = _boto_clients.get(key)
+        if client is None:
+            import boto3
+            from botocore.config import Config
+
+            config = Config(
+                read_timeout=timeout,
+                connect_timeout=min(10.0, timeout),
+                # total_max_attempts counts the first try (botocore's "max_attempts" would count retries only)
+                retries={"total_max_attempts": 1 + retries, "mode": "standard"},
+                user_agent_extra="pitchfund",
+            )
+            client = boto3.session.Session().client("bedrock-runtime", region_name=region, config=config)
+            _boto_clients[key] = client
+    return client
+
+
+def _bedrock_transport_errors() -> tuple[type[BaseException], ...]:
+    """Network-level botocore errors (no answer from AWS at all): waiting can fix them."""
+    from botocore import exceptions as e
+
+    return (e.EndpointConnectionError, e.ConnectionClosedError, e.ReadTimeoutError, e.ConnectTimeoutError,
+            e.ConnectionError, e.HTTPClientError)
+
+
+class BedrockClient:
+    """Amazon Bedrock through the Converse API, which speaks one request format for every
+    model (Amazon Nova, Anthropic Claude, Meta Llama ...).
+
+    JSON output: the schema is offered as ONE tool (toolSpec.inputSchema.json) and
+    toolChoice forces the model to call it, so the answer arrives as the tool's input - a
+    JSON object shaped by our schema. If a model says it does not support forcing a named
+    tool, the client steps down to toolChoice "any" (equivalent with a single tool), and if
+    it does not support tools at all, to prompt-only JSON. Like the other clients, only such
+    a clear capability answer changes the mode (remembered per process, _Learned); a
+    malformed answer is a ProviderOutputError for the caller to retry.
+
+    boto3 is synchronous, so each call runs in a worker thread (asyncio.to_thread) and the
+    event loop keeps serving other requests meanwhile."""
+
+    provider = "bedrock"
+    MODES = ("tool", "any", "prompt")
+
+    def __init__(
+        self, model: str, region: str, timeout: float, max_retries: int = BACKGROUND_SDK_RETRIES, *, client: Any = None
+    ) -> None:
+        self.model = model
+        self.region = region
+        self.family = model_family(self.provider, model)
+        # Claude models reject temperature (like the direct Anthropic API); Nova accepts it.
+        self.supports_temperature = self.family != "anthropic"
+        self._timeout, self._retries = timeout, max_retries
+        self._client = client  # None: the shared process-wide client, created on first use
+
+    def _converse(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Runs in a worker thread: get (or create) the boto3 client, then call Converse."""
+        if self._client is None:
+            self._client = _bedrock_runtime(self.region, self._timeout, self._retries)
+        return self._client.converse(**request)
+
+    @property
+    def _mode(self) -> str:
+        return str(_LEARNED.get((self.provider, self.model, "json_mode"), "tool"))
+
+    @_mode.setter
+    def _mode(self, value: str) -> None:
+        _LEARNED.set((self.provider, self.model, "json_mode"), value)
+
+    def _request(
+        self, mode: str, system: str, user: str, schema: dict[str, Any], schema_name: str,
+        max_tokens: int, temperature: float | None,
+    ) -> dict[str, Any]:
+        inference: dict[str, Any] = {"maxTokens": max_tokens}  # the role's answer budget
+        if temperature is not None:
+            inference["temperature"] = temperature
+        request: dict[str, Any] = {
+            "modelId": self.model,
+            "system": [{"text": system if mode != "prompt" else system + _schema_instruction(schema)}],
+            "messages": [{"role": "user", "content": [{"text": user}]}],
+            "inferenceConfig": inference,
+        }
+        if mode != "prompt":
+            name = _TOOL_NAME_UNSAFE.sub("_", schema_name)[:64] or "answer"
+            tool = {
+                "toolSpec": {
+                    "name": name,
+                    "description": "Give your whole answer as the input of this tool, following its JSON schema exactly.",
+                    "inputSchema": {"json": schema},
+                }
+            }
+            choice = {"tool": {"name": name}} if mode == "tool" else {"any": {}}
+            request["toolConfig"] = {"tools": [tool], "toolChoice": choice}
+        return request
+
+    def _step_down(self, code: str, message: str, mode: str) -> str | None:
+        """The next JSON mode after a clear 'not supported' answer, else None."""
+        if code != "ValidationException" or mode == "prompt" or not _mentions(message, _UNSUPPORTED_WORDS):
+            return None
+        if mode == "tool" and ("toolchoice" in message or "tool choice" in message or "tool_choice" in message):
+            return "any"
+        if "tool" in message:
+            return "prompt"
+        return None
+
+    def _client_error(self, code: str, message: str, status: int, headers: Any) -> ProviderError:
+        lowered = message.lower()
+        if code in _BEDROCK_UNAVAILABLE or status in (408, 429) or status >= 500:
+            return ProviderUnavailable(
+                f"Bedrock is unavailable right now ({code or status}).", retry_after=retry_after_from_headers(headers)
+            )
+        if code == "AccessDeniedException":
+            return ProviderConfigError(
+                f"Bedrock refused access to {self.model}. In the Bedrock console, open Model access / the model "
+                "catalog and enable it (Anthropic models need a one-time use-case form); check the IAM role allows "
+                "bedrock:InvokeModel."
+            )
+        if code == "ResourceNotFoundException" or _mentions(lowered, _BEDROCK_RETIRED_WORDS):
+            return ProviderModelNotFound(f"Bedrock does not know the model '{self.model}' in {self.region} (it may be retired).")
+        if code in _AWS_CREDENTIAL_ERRORS:
+            return ProviderConfigError(
+                "AWS rejected the server's credentials for Bedrock. On a laptop run `aws login` again; on the "
+                "server check the instance role."
+            )
+        if code == "ValidationException" and _mentions(lowered, _CONTEXT_WORDS):
+            return ProviderOutputError("The request was longer than the model's context window.")
+        return ProviderConfigError(f"Bedrock rejected the request ({code or status}): {message}")
+
+    async def generate_json(
+        self,
+        *,
+        system: str,
+        user: str,
+        schema: dict[str, Any],
+        schema_name: str,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
+        temperature: float | None = None,
+        effort: str | None = None,
+    ) -> LLMResponse:
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        mode = self._mode
+        applied_temperature = temperature if (temperature is not None and self.supports_temperature) else None
+        request = self._request(mode, system, user, schema, schema_name, max_tokens, applied_temperature)
+        started = time.perf_counter()
+        try:
+            response = await asyncio.to_thread(self._converse, request)
+        except ClientError as exc:
+            error = exc.response.get("Error", {})
+            meta = exc.response.get("ResponseMetadata", {})
+            code, message = str(error.get("Code") or ""), str(error.get("Message") or "")
+            following = self._step_down(code, message.lower(), mode)
+            if following is not None:
+                log.warning("bedrock/%s: %s; using JSON mode '%s'", self.model, message, following)
+                self._mode = following  # a capability of the model: remembered per process
+                return await self.generate_json(
+                    system=system, user=user, schema=schema, schema_name=schema_name,
+                    max_tokens=max_tokens, temperature=temperature, effort=effort,
+                )
+            raise self._client_error(code, message, int(meta.get("HTTPStatusCode") or 0), meta.get("HTTPHeaders")) from exc
+        except _bedrock_transport_errors() as exc:
+            raise ProviderUnavailable(f"Bedrock could not be reached: {exc.__class__.__name__}") from exc
+        except BotoCoreError as exc:  # no credentials, a broken profile, an unknown region ...
+            hint = (
+                " The `aws login` credential provider needs the optional botocore[crt] package; install it, or "
+                "export the session with `aws configure export-credentials --format env`."
+                if exc.__class__.__name__ == "MissingDependencyException" else ""
+            )
+            raise ProviderConfigError(
+                f"Bedrock could not be called ({exc.__class__.__name__}: {exc}). On the server attach an IAM role "
+                f"with bedrock:InvokeModel; on a laptop run `aws login`.{hint}"
+            ) from exc
+        latency = int((time.perf_counter() - started) * 1000)
+        return self._parse(response, mode, latency, max_tokens, applied_temperature)
+
+    def _parse(
+        self, response: dict[str, Any], mode: str, latency: int, max_tokens: int, temperature: float | None
+    ) -> LLMResponse:
+        stop = response.get("stopReason")
+        if stop == "max_tokens":
+            raise ProviderOutputError("The model's answer was cut off (max_tokens).")
+        if stop in ("content_filtered", "guardrail_intervened"):
+            raise ProviderOutputError(f"The model declined to answer ({stop}).")
+        if stop == "model_context_window_exceeded":
+            raise ProviderOutputError("The request was longer than the model's context window.")
+        if stop in ("malformed_model_output", "malformed_tool_use"):
+            raise ProviderOutputError(f"The model's answer was malformed ({stop}).")
+        content = ((response.get("output") or {}).get("message") or {}).get("content") or []
+        tool_input = next((block["toolUse"].get("input") for block in content if "toolUse" in block), None)
+        text = "".join(str(block.get("text") or "") for block in content if "text" in block)
+        if isinstance(tool_input, dict):
+            data, raw = tool_input, json.dumps(tool_input)
+        elif isinstance(tool_input, str):
+            data, raw = parse_json_object(tool_input), tool_input
+        elif text:
+            data, raw = parse_json_object(text), text  # prompt-only mode, or a model that answered in text
+        else:
+            raise ProviderOutputError("The model returned no answer.")
+        usage = response.get("usage") or {}
+        input_tokens = sum(int(usage.get(k) or 0) for k in ("inputTokens", "cacheReadInputTokens", "cacheWriteInputTokens"))
+        return LLMResponse(
+            data=data,
+            raw_text=raw,
+            provider=self.provider,
+            model=self.model,  # Converse does not echo the model; the id names the exact version
+            latency_ms=latency,
+            input_tokens=input_tokens if usage else None,
+            output_tokens=usage.get("outputTokens"),
+            request_id=(response.get("ResponseMetadata") or {}).get("RequestId"),
+            applied={
+                "temperature": temperature, "effort": None, "structured_output": mode, "max_tokens": max_tokens,
+                "region": self.region,
+            },
+        )
+
+
+# =============================================================================
 # Fallback wrapper: switches to the fallback model if the primary model disappears
 # =============================================================================
 class FallbackClient:
@@ -593,7 +918,16 @@ class FallbackClient:
     def __init__(self, primary: LLMClient, fallback: LLMClient) -> None:
         self.primary = primary
         self.fallback = fallback
-        self._use_fallback = False
+
+    # A retired model is retired for the whole process (_Learned), not just for this object.
+    @property
+    def _use_fallback(self) -> bool:
+        key = ("fallback", self.primary.provider, self.primary.model, self.fallback.model)
+        return bool(_LEARNED.get(key, False))
+
+    @_use_fallback.setter
+    def _use_fallback(self, value: bool) -> None:
+        _LEARNED.set(("fallback", self.primary.provider, self.primary.model, self.fallback.model), value)
 
     @property
     def active(self) -> LLMClient:
@@ -715,50 +1049,79 @@ def _build(provider: str, model: str, *, interactive: bool) -> LLMClient:
         return OpenAIClient("groq", model, settings.groq_api_key or "", settings.groq_base_url, timeout, retries)
     if provider == "gemini":
         return GeminiClient(model, settings.gemini_api_key or "", timeout, interactive=interactive)
+    if provider == "bedrock":
+        return BedrockClient(model, bedrock_region(), timeout, retries)
     raise ProviderConfigError(f"Unknown provider '{provider}'.")
 
 
-_clients: dict[tuple[str, str, str, str | None, bool], LLMClient] = {}
+def _new_client(spec: ModelSpec, interactive: bool) -> PacedClient:
+    primary = _build(spec.provider, spec.model, interactive=interactive)
+    inner: LLMClient = (
+        FallbackClient(primary, _build(spec.provider, spec.fallback_model, interactive=interactive))
+        if spec.fallback_model
+        else primary
+    )
+    return PacedClient(inner, limiter_for(spec), interactive=interactive)
+
+
+ClientKey = tuple[str, str, str, str | None, bool]
+# One cache PER EVENT LOOP. The OpenAI, Anthropic and Gemini SDKs keep an async HTTP
+# connection pool that belongs to the loop it was first used in; the web layer may run each
+# request in its own short-lived loop, and reusing such a client in another (or a closed)
+# loop fails. A WeakKeyDictionary forgets a loop's clients once the loop is garbage
+# collected, and closed loops are dropped explicitly as well. What must outlive a loop is
+# process-wide on purpose: the pacing limiters (app.ai.pacing), what providers told us about
+# models (_Learned) and the boto3 client (_bedrock_runtime).
+_clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[ClientKey, PacedClient]] = weakref.WeakKeyDictionary()
+_clients_lock = threading.Lock()  # several threads may each run their own loop
 
 
 def get_client(spec: ModelSpec, *, interactive: bool = False) -> LLMClient | None:
-    """Client for a role, or None when the role runs offline. Cached per spec.
+    """Client for a role, or None when the role runs offline. Cached per spec, per mode and
+    per running event loop (see _clients).
 
     interactive=False  background calls (the Judge): settings.ai_request_timeout_s, 2 SDK retries
     interactive=True   a person is waiting (Coach, rubric re-parse, admin Test connection):
                        the whole call finishes within settings.ai_interactive_timeout_s
                        (below a CDN's 60-second limit), at most 1 SDK retry
-    Both are paced per role (requests and tokens per minute, app.ai.pacing)."""
+    Both are paced per role (requests and tokens per minute, app.ai.pacing), across loops.
+    Called outside a running loop, it returns a new, uncached client."""
     if spec.is_offline:
         return None
-    key = (spec.role, spec.provider, spec.model, spec.fallback_model, interactive)
-    client = _clients.get(key)
-    if client is None:
-        primary = _build(spec.provider, spec.model, interactive=interactive)
-        inner: LLMClient = (
-            FallbackClient(primary, _build(spec.provider, spec.fallback_model, interactive=interactive))
-            if spec.fallback_model
-            else primary
-        )
-        client = PacedClient(inner, limiter_for(spec), interactive=interactive)
-        _clients[key] = client
-    elif isinstance(client, PacedClient):
-        client.limiter = limiter_for(spec)  # pacing settings may have changed since
+    key: ClientKey = (spec.role, spec.provider, spec.model, spec.fallback_model, interactive)
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return _new_client(spec, interactive)  # no loop to tie it to: never shared
+    with _clients_lock:
+        for old in [old for old in _clients if old.is_closed()]:
+            del _clients[old]
+        per_loop = _clients.setdefault(loop, {})
+        client = per_loop.get(key)
+        if client is None:
+            client = per_loop[key] = _new_client(spec, interactive)
+        else:
+            client.limiter = limiter_for(spec)  # pacing settings may have changed since
     return client
 
 
 def reset_clients() -> None:
-    _clients.clear()
+    """Forget every client, limiter and learned model capability (tests, settings reload)."""
+    with _clients_lock:
+        _clients.clear()
+    _LEARNED.clear()
     reset_limiters()
 
 
 __all__ = [
     "AnthropicClient",
+    "BedrockClient",
     "FallbackClient",
     "GeminiClient",
     "OpenAIClient",
     "PacedClient",
     "ProviderError",
+    "bedrock_region",
     "duration_seconds",
     "get_client",
     "parse_json_object",

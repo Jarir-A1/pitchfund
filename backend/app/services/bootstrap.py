@@ -28,7 +28,7 @@ from app.core.errors import AppError
 from app.core.storage import get_storage
 from app.db.enums import Role
 from app.db.models import User
-from app.db.session import SecurityContext, engine, tenant_session
+from app.db.session import SecurityContext, get_engine, tenant_session
 
 log = logging.getLogger("pitchfund.bootstrap")
 
@@ -116,7 +116,7 @@ async def ensure_bootstrap_admin() -> str:
         return "weak_password"
 
     try:
-        async with engine.connect() as conn:
+        async with get_engine().connect() as conn:
             locked = (await conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": _BOOTSTRAP_LOCK_KEY})).scalar_one()
             await conn.commit()  # the lock is session-level; hold no transaction while working
             if not locked:
@@ -151,7 +151,7 @@ async def wipe_all_data() -> int:
     so a failure never leaves rows pointing at deleted files. Returns the number of tables
     emptied. The caller must hold NO open transaction: TRUNCATE waits for every other
     transaction that touched the tables."""
-    async with engine.connect() as conn:
+    async with get_engine().connect() as conn:
         await conn.execute(text("RESET ROLE"))
         await conn.execute(text("SET LOCAL lock_timeout = '20s'"))
         tables = (

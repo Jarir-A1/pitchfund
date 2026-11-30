@@ -1,15 +1,15 @@
 [project]
 name = "pitchfund-backend"
 version = "1.0.0"
-description = "PitchFund — simulated academic crowdfunding platform with a hint-only AI Pitch Coach and an evidence-cited AI Judge (FastAPI backend)."
+description = "PitchFund — simulated academic crowdfunding platform with a hint-only AI Pitch Coach and an evidence-cited AI Judge (Flask backend)."
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
-    # Web framework and server
-    "fastapi>=0.164",
-    "uvicorn[standard]>=0.54",
-    "python-multipart>=0.0.34",
-    "sse-starlette>=3.7",
+    # Web framework and server: Flask with async views (asgiref) and OpenAPI documentation
+    # from the pydantic models; gunicorn serves it (Linux containers)
+    "flask>=3.1",
+    "flask-openapi3[async]>=4.0",
+    "gunicorn>=23.0",
     # Settings and validation
     "pydantic>=2.14",
     "pydantic-settings>=2.16",

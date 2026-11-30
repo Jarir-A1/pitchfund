@@ -1,0 +1,512 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  PitchFund on AWS (Final Year Project, Asia Pacific University). One EC2 server runs the
+  Docker containers behind Amazon CloudFront (free HTTPS address). Uploads and nightly
+  database backups go to S3, container images to ECR, settings and secrets to SSM Parameter
+  Store. Shell access uses Session Manager, so no SSH port and no key files.
+
+# ---------------------------------------------------------------------------------------------
+# How to use: CloudFormation console -> Create stack -> Upload this file (or run
+# deploy/aws/deploy.ps1 -CreateStack). Then put the secrets in Parameter Store and run
+# deploy/aws/deploy.ps1 to build, upload and start the app. See the Setup and Deployment Guide.
+#
+# Scaling later without changing the app: a bigger InstanceType (update this stack), then
+# Amazon RDS for PostgreSQL (set DATABASE_URL in Parameter Store), then ECS Fargate services
+# using the same ECR images and the same Parameter Store settings.
+# ---------------------------------------------------------------------------------------------
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: "Server" }
+        Parameters: [InstanceType, CpuCredits, RootVolumeGiB]
+      - Label: { default: "Extra protection (optional)" }
+        Parameters: [CloudFrontPrefixListId]
+      - Label: { default: "Your own domain name (optional)" }
+        Parameters: [DomainName, CertificateArn]
+      - Label: { default: "Advanced (leave as they are)" }
+        Parameters: [ProjectName, StageName, LatestUbuntuAmi]
+    ParameterLabels:
+      InstanceType: { default: "Server size" }
+      CpuCredits: { default: "CPU credit mode" }
+      RootVolumeGiB: { default: "Disk size (GiB)" }
+      CloudFrontPrefixListId: { default: "CloudFront prefix list ID" }
+      DomainName: { default: "Domain name" }
+      CertificateArn: { default: "ACM certificate ARN (us-east-1)" }
+      ProjectName: { default: "Project name" }
+      StageName: { default: "Stage name" }
+      LatestUbuntuAmi: { default: "Ubuntu image" }
+
+Parameters:
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    AllowedValues: [t3.micro, t3.small, t3.medium, t3a.micro, t3a.small, t3a.medium, c7i-flex.large, m7i-flex.large]
+    Description: >-
+      t3.micro (2 vCPU, 1 GiB) is the cheapest size that runs PitchFund (free-tier eligible).
+      Choose t3.small (2 GiB) for a whole class at once. You can change this later by updating the stack.
+  CpuCredits:
+    Type: String
+    Default: standard
+    AllowedValues: [standard, unlimited]
+    Description: >-
+      standard = never pay extra for CPU bursts (the server slows down instead).
+      unlimited = keep full speed and pay a little for sustained bursts.
+  RootVolumeGiB:
+    Type: Number
+    Default: 20
+    MinValue: 12
+    MaxValue: 200
+    Description: Disk for the system, the containers and the database (gp3, encrypted).
+  CloudFrontPrefixListId:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^pl-[0-9a-f]+$"
+    ConstraintDescription: Must look like pl-1a2b3c4d, or be empty.
+    Description: >-
+      Optional. The ID of the managed prefix list "com.amazonaws.global.cloudfront.origin-facing"
+      in this region (VPC console -> Managed prefix lists). When set, only CloudFront can reach
+      the server at all. When empty, the server still refuses requests without CloudFront's secret header.
+  DomainName:
+    Type: String
+    Default: ""
+    Description: Optional, e.g. pitchfund.example.com. Needs the certificate below. Leave empty to use the free CloudFront address.
+  CertificateArn:
+    Type: String
+    Default: ""
+    Description: Optional. ARN of an ACM certificate for the domain, created in us-east-1 (N. Virginia).
+  ProjectName:
+    Type: String
+    Default: pitchfund
+    AllowedPattern: "^[a-z][a-z0-9-]{2,20}$"
+    Description: Lower-case name used in resource names and the Parameter Store path.
+  StageName:
+    Type: String
+    Default: prod
+    AllowedPattern: "^[a-z0-9-]{2,12}$"
+    Description: Lets you run a second copy (e.g. test) in the same account.
+  LatestUbuntuAmi:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+    Description: Latest Ubuntu Server 24.04 LTS image, looked up automatically.
+
+Conditions:
+  HasDomain: !And
+    - !Not [!Equals [!Ref DomainName, ""]]
+    - !Not [!Equals [!Ref CertificateArn, ""]]
+  HasPrefixList: !Not [!Equals [!Ref CloudFrontPrefixListId, ""]]
+  IsUsEast1: !Equals [!Ref "AWS::Region", us-east-1]
+  IsBurstable: !Not
+    - !Or
+      - !Equals [!Ref InstanceType, c7i-flex.large]
+      - !Equals [!Ref InstanceType, m7i-flex.large]
+
+Resources:
+  # ------------------------------------------------------------------ storage and images
+  UploadsBucket:
+    Type: AWS::S3::Bucket
+    # Student work and backups are kept even if the stack is deleted (delete the bucket by hand).
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      VersioningConfiguration:
+        Status: Enabled
+      # Browsers upload proposals and slides straight to S3 with a short-lived pre-signed form
+      # (the server never handles the bytes, and Lambda's 6 MB request limit never applies).
+      # The signature authorises one key only, so any site origin may use it.
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [POST, PUT, GET, HEAD]
+            AllowedOrigins: ["*"]
+            AllowedHeaders: ["*"]
+            ExposedHeaders: [ETag]
+            MaxAge: 3000
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-backups
+            Status: Enabled
+            Prefix: backups/
+            ExpirationInDays: 30
+          - Id: expire-old-deploy-bundles
+            Status: Enabled
+            Prefix: deploy/
+            ExpirationInDays: 30
+          - Id: expire-replaced-versions
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+          - Id: abort-unfinished-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 }
+      Tags:
+        - { Key: Project, Value: !Ref ProjectName }
+
+  UploadsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref UploadsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: HttpsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt UploadsBucket.Arn
+              - !Sub "${UploadsBucket.Arn}/*"
+            Condition:
+              Bool: { "aws:SecureTransport": "false" }
+
+  BackendRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub "${ProjectName}/backend"
+      EmptyOnDelete: true
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules":[{"rulePriority":1,"description":"Keep the 10 newest images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},"action":{"type":"expire"}}]}
+      Tags:
+        - { Key: Project, Value: !Ref ProjectName }
+
+  WebRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub "${ProjectName}/web"
+      EmptyOnDelete: true
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules":[{"rulePriority":1,"description":"Keep the 10 newest images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},"action":{"type":"expire"}}]}
+      Tags:
+        - { Key: Project, Value: !Ref ProjectName }
+
+  # ------------------------------------------------------------------ permissions of the server
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: PitchFund server - read its settings, use its bucket, pull its images, Session Manager.
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
+      Policies:
+        - PolicyName: pitchfund-app
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: UploadsAndBackups
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: !Sub "${UploadsBucket.Arn}/*"
+              - Sid: ListBucket
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt UploadsBucket.Arn
+              - Sid: ReadSettings
+                Effect: Allow
+                Action: [ssm:GetParametersByPath, ssm:GetParameters, ssm:GetParameter]
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ProjectName}/${StageName}*"
+              - Sid: DecryptSecretSettings
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals: { "kms:ViaService": !Sub "ssm.${AWS::Region}.amazonaws.com" }
+              # The Pitch Coach and the AI Judge on Amazon Bedrock (AI_PRESET=bedrock). Models are
+              # reached directly or through cross-region inference profiles (e.g. apac.*).
+              - Sid: BedrockModels
+                Effect: Allow
+                Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*"
+                  - !Sub "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:application-inference-profile/*"
+      Tags:
+        - { Key: Project, Value: !Ref ProjectName }
+
+  ServerInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref ServerRole]
+
+  # ------------------------------------------------------------------ network
+  ServerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: PitchFund web server - HTTP for CloudFront only, no SSH (Session Manager is used)
+      SecurityGroupIngress: !If
+        - HasPrefixList
+        - - IpProtocol: tcp
+            FromPort: 80
+            ToPort: 80
+            SourcePrefixListId: !Ref CloudFrontPrefixListId
+            Description: CloudFront origin-facing servers
+        - - IpProtocol: tcp
+            FromPort: 80
+            ToPort: 80
+            CidrIp: 0.0.0.0/0
+            Description: HTTP - the server refuses requests without CloudFront's secret header
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-${StageName}-web" }
+        - { Key: Project, Value: !Ref ProjectName }
+
+  # ------------------------------------------------------------------ the server
+  ServerLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref LatestUbuntuAmi
+        InstanceType: !Ref InstanceType
+        CreditSpecification: !If [IsBurstable, { CpuCredits: !Ref CpuCredits }, !Ref "AWS::NoValue"]
+        IamInstanceProfile: { Arn: !GetAtt ServerInstanceProfile.Arn }
+        SecurityGroupIds: [!GetAtt ServerSecurityGroup.GroupId]
+        # IMDSv2 only. Hop limit 2 lets the containers use the server's role (S3 uploads).
+        MetadataOptions:
+          HttpEndpoint: enabled
+          HttpTokens: required
+          HttpPutResponseHopLimit: 2
+        BlockDeviceMappings:
+          - DeviceName: /dev/sda1
+            Ebs:
+              VolumeSize: !Ref RootVolumeGiB
+              VolumeType: gp3
+              Encrypted: true
+              DeleteOnTermination: true
+        TagSpecifications:
+          - ResourceType: instance
+            Tags:
+              - { Key: Name, Value: !Sub "${ProjectName}-${StageName}" }
+              - { Key: Project, Value: !Ref ProjectName }
+          - ResourceType: volume
+            Tags:
+              - { Key: Name, Value: !Sub "${ProjectName}-${StageName}-disk" }
+              - { Key: Project, Value: !Ref ProjectName }
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            # First boot of the PitchFund server (runs once, as root).
+            # Progress log: /var/log/pitchfund-bootstrap.log
+            set -euxo pipefail
+            exec > >(tee -a /var/log/pitchfund-bootstrap.log) 2>&1
+            export DEBIAN_FRONTEND=noninteractive
+            APT="apt-get -o DPkg::Lock::Timeout=600 -y"
+
+            # 1. Swap space: a 1 GiB server needs room for short memory peaks.
+            if [ ! -f /swapfile ]; then
+              fallocate -l 2G /swapfile
+              chmod 600 /swapfile
+              mkswap /swapfile
+              swapon /swapfile
+              echo "/swapfile none swap sw 0 0" >> /etc/fstab
+            fi
+            echo "vm.swappiness=30" > /etc/sysctl.d/90-pitchfund.conf
+            sysctl --system > /dev/null
+
+            # 2. Docker Engine and the Compose plugin from Docker's official repository.
+            $APT update
+            $APT install ca-certificates curl gnupg jq
+            install -m 0755 -d /etc/apt/keyrings
+            curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+            chmod a+r /etc/apt/keyrings/docker.asc
+            . /etc/os-release
+            echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" > /etc/apt/sources.list.d/docker.list
+            $APT update
+            $APT install docker-ce docker-ce-cli containerd.io docker-compose-plugin
+            mkdir -p /etc/docker
+            echo '{"log-driver": "local", "log-opts": {"max-size": "10m", "max-file": "3"}}' > /etc/docker/daemon.json
+            systemctl enable docker
+            systemctl restart docker
+
+            # 3. AWS CLI v2: reads the settings from Parameter Store and logs in to ECR.
+            snap install aws-cli --classic
+
+            # 4. Where the app lives. deploy/aws/deploy.ps1 copies the rest in later.
+            mkdir -p /opt/pitchfund
+            cat > /opt/pitchfund/stack.env <<EOF
+            PF_PROJECT=${ProjectName}
+            PF_STAGE=${StageName}
+            PF_PARAM_PREFIX=/${ProjectName}/${StageName}
+            PF_REGION=${AWS::Region}
+            PF_BUCKET=${UploadsBucket}
+            PF_REGISTRY=${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}
+            EOF
+            sed -i 's/^ *//' /opt/pitchfund/stack.env
+            touch /opt/pitchfund/.bootstrapped
+            echo "PitchFund server prepared."
+
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      LaunchTemplate:
+        LaunchTemplateId: !Ref ServerLaunchTemplate
+        Version: !GetAtt ServerLaunchTemplate.LatestVersionNumber
+
+  # A fixed public address, so CloudFront can always find the server after a stop/start.
+  ServerIp:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      InstanceId: !Ref Server
+      Tags:
+        - { Key: Name, Value: !Sub "${ProjectName}-${StageName}" }
+        - { Key: Project, Value: !Ref ProjectName }
+
+  # ------------------------------------------------------------------ HTTPS in front
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub "${ProjectName} (${StageName})"
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        # Edge locations in North America, Europe, Asia, the Middle East and Africa.
+        PriceClass: PriceClass_200
+        Aliases: !If [HasDomain, [!Ref DomainName], !Ref "AWS::NoValue"]
+        ViewerCertificate: !If
+          - HasDomain
+          - AcmCertificateArn: !Ref CertificateArn
+            SslSupportMethod: sni-only
+            MinimumProtocolVersion: TLSv1.2_2021
+          - CloudFrontDefaultCertificate: true
+        Origins:
+          - Id: server
+            # The server's public DNS name (CloudFront needs a name, not an IP address).
+            DomainName: !If
+              - IsUsEast1
+              - !Sub
+                - "ec2-${Dashed}.compute-1.amazonaws.com"
+                - { Dashed: !Join ["-", !Split [".", !Ref ServerIp]] }
+              - !Sub
+                - "ec2-${Dashed}.${AWS::Region}.compute.amazonaws.com"
+                - { Dashed: !Join ["-", !Split [".", !Ref ServerIp]] }
+            CustomOriginConfig:
+              HTTPPort: 80
+              OriginProtocolPolicy: http-only
+              # The Pitch Coach answers within 45 s; 60 s leaves room for slow networks.
+              OriginReadTimeout: 60
+              OriginKeepaliveTimeout: 60
+            OriginCustomHeaders:
+              # A secret only this distribution knows (the stack's unique id). The server
+              # refuses internet requests that do not carry it.
+              - HeaderName: X-PF-Origin-Verify
+                HeaderValue: !Select [2, !Split ["/", !Ref "AWS::StackId"]]
+        # Pages and built files: cached at the edge as the server's Cache-Control headers allow.
+        DefaultCacheBehavior:
+          TargetOriginId: server
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03 # Managed-SecurityHeadersPolicy
+        # The API: never cached; cookies, query strings and every header reach the server.
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: server
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachedMethods: [GET, HEAD]
+            # Not compressed, so live updates (Server-Sent Events) flow at once.
+            Compress: false
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # Managed-AllViewerExceptHostHeader
+            ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03 # Managed-SecurityHeadersPolicy
+      Tags:
+        - { Key: Project, Value: !Ref ProjectName }
+
+  # ------------------------------------------------------------------ settings for the app
+  # Plain settings that come from this stack. Secrets (SECRET_KEY, passwords, API keys) are
+  # added as SecureString parameters by deploy/aws/deploy.ps1 and set-secret.ps1, never here.
+  ParamPublicBaseUrl:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${ProjectName}/${StageName}/PUBLIC_BASE_URL"
+      Type: String
+      Value: !If [HasDomain, !Sub "https://${DomainName}", !Sub "https://${Distribution.DomainName}"]
+      Description: Address people open in the browser; used in invitation and reset links.
+  ParamAllowedOrigins:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${ProjectName}/${StageName}/ALLOWED_ORIGINS"
+      Type: String
+      Value: !If [HasDomain, !Sub "https://${DomainName}", !Sub "https://${Distribution.DomainName}"]
+  ParamCookieSecure:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${ProjectName}/${StageName}/COOKIE_SECURE"
+      Type: String
+      Value: "true"
+  ParamStorageBackend:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${ProjectName}/${StageName}/STORAGE_BACKEND"
+      Type: String
+      Value: s3
+  ParamS3Bucket:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${ProjectName}/${StageName}/S3_BUCKET"
+      Type: String
+      Value: !Ref UploadsBucket
+  ParamS3Region:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${ProjectName}/${StageName}/S3_REGION"
+      Type: String
+      Value: !Ref "AWS::Region"
+  ParamOriginVerify:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub "/${ProjectName}/${StageName}/ORIGIN_VERIFY"
+      Type: String
+      Value: !Select [2, !Split ["/", !Ref "AWS::StackId"]]
+      Description: The header value CloudFront adds; the web container refuses requests without it.
+
+# A cost alert (AWS Budgets) is an account-wide setting, so it is created once in the Billing
+# console instead of here (and AWS Budgets is not available to CloudFormation in every region).
+
+Outputs:
+  SiteUrl:
+    Description: Open this address in the browser (HTTPS). The app appears after the first deploy.
+    Value: !If [HasDomain, !Sub "https://${DomainName}", !Sub "https://${Distribution.DomainName}"]
+  CloudFrontDomain:
+    Description: Point your domain's CNAME record here if you use your own domain.
+    Value: !GetAtt Distribution.DomainName
+  DistributionId:
+    Value: !Ref Distribution
+  InstanceId:
+    Description: The server. Connect with Session Manager (EC2 console -> Connect).
+    Value: !Ref Server
+  ServerPublicIp:
+    Value: !Ref ServerIp
+  UploadsBucketName:
+    Value: !Ref UploadsBucket
+  BackendRepositoryUri:
+    Value: !GetAtt BackendRepository.RepositoryUri
+  WebRepositoryUri:
+    Value: !GetAtt WebRepository.RepositoryUri
+  ParameterPrefix:
+    Description: Parameter Store folder that holds the app's settings and secrets.
+    Value: !Sub "/${ProjectName}/${StageName}"
+  SessionManagerUrl:
+    Description: Opens a shell on the server in the browser.
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/systems-manager/session-manager/${Server}?region=${AWS::Region}"

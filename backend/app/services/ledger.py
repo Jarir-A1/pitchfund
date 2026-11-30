@@ -22,8 +22,12 @@ Error codes (all with a plain-English `message`):
 
 from __future__ import annotations
 
+import csv
+import io
+import re
 import uuid
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import case, func, select, text
@@ -31,12 +35,11 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.api.deps import Scope
 from app.core import audit, events
+from app.core.context import Scope
 from app.core.errors import AppError, Conflict, Forbidden, InvalidState, NotFound, translate_db_error
 from app.db.enums import CampaignStatus, EntryType
 from app.db.models import Campaign, LedgerEntry, Team, TeamMember, User, Wallet
-from app.db.session import SecurityContext, tenant_session
 from app.schemas.wallets import (
     CampaignWalletRow,
     CampaignWallets,
@@ -59,23 +62,23 @@ from app.services.access import (
     require_participant,
     require_status,
 )
+from app.services.audit_trail import csv_safe
 from app.services.funding import WalletState, campaign_totals, wallet_state
 from app.services.visibility import Viewer, team_display_name, team_listed_for, viewer_from_scope
 
 # Withdrawals mirror the trigger: possible while the campaign is open or funding (SPEC 4.4).
 WITHDRAW_STATES = (CampaignStatus.OPEN, CampaignStatus.FUNDING)
 
-# Advisory-lock namespaces (first key of pg_advisory_xact_lock(int, int)).
+# Advisory-lock namespace (first key of pg_advisory_xact_lock(int, int)).
 # 4242 is used by audit_append() for the hash chain (migrations/security_sql.py).
 WALLET_LOCK_NS = 4243
-FUNDING_EVENT_LOCK_NS = 4244
 
 MONEY_ROLES = ("student", "investor")
 
 
 # =============================================================================
 # Small shared helpers (also used by services.pitches, services.integrity, services.teams,
-# services.auth and the SSE route)
+# services.auth and services.pulse)
 # =============================================================================
 def format_vd(amount: int) -> str:
     """Money as the interface writes it, e.g. V$1,250."""
@@ -298,49 +301,14 @@ async def _append(s: Scope, entry: LedgerEntry) -> None:
 
 
 # =============================================================================
-# Live funding events (SSE)
+# Live funding updates (pulse counters)
 # =============================================================================
-async def publish_funding_update(
-    campaign_id: uuid.UUID, owner_lecturer_id: uuid.UUID, team_ids: Iterable[uuid.UUID], *, reason: str
-) -> None:
-    """Publish one SSE 'funding' event per team carrying STAFF totals.
-
-    Called after the money movement COMMITTED (Scope.on_commit), so a rolled-back
-    investment never moves a funding bar, and the totals already include the new row.
-    It runs in a short system-context transaction because the participant's own context
-    hides totals whenever the lecturer's setting says so, yet the lecturer must still see
-    live numbers; the SSE route strips figures per viewer (FR17). A per-campaign advisory
-    lock makes events leave in the order their totals were computed, so the last event a
-    client receives always carries the newest totals.
-
-    Public so other modules that move money (e.g. refunds when a team is removed) can
-    keep live views in step."""
-    async with tenant_session(SecurityContext.system([owner_lecturer_id])) as session:
-        await session.execute(
-            text("SELECT pg_advisory_xact_lock(:ns, hashtext(:key))"),
-            {"ns": FUNDING_EVENT_LOCK_NS, "key": str(campaign_id)},
-        )
-        totals = await campaign_totals(session, campaign_id)
-        for team_id in team_ids:
-            team = totals.teams.get(team_id)
-            await events.publish(
-                session,
-                campaign_id,
-                "funding",
-                {
-                    "team_id": str(team_id),
-                    "total": team.total if team else None,
-                    "backers": team.backers if team else None,
-                    "investments": totals.investments,
-                    "campaign_total": totals.campaign_total,
-                    "reason": reason,
-                },
-            )
-
-
-def _schedule_funding_event(s: Scope, campaign: Campaign, team_id: uuid.UUID, reason: str) -> None:
-    campaign_id, owner = campaign.id, campaign.owner_lecturer_id
-    s.on_commit(lambda: publish_funding_update(campaign_id, owner, [team_id], reason=reason))
+async def _announce_funding(s: Scope, campaign: Campaign, team_id: uuid.UUID, reason: str) -> None:
+    """Move the campaign's funding counter in THIS transaction (core/events.py): browsers
+    polling the pulse refetch their funding views once the investment has committed, and a
+    rolled-back investment never moves the counter. No amount is published; every viewer
+    then reads totals through campaign_team_totals(), which applies FR17 for them."""
+    await events.publish(s.session, campaign.id, "funding", {"team_id": str(team_id), "reason": reason})
 
 
 # =============================================================================
@@ -453,7 +421,7 @@ async def invest(s: Scope, campaign_id: uuid.UUID, team_id: uuid.UUID, amount: i
         },
         ip=s.ip,
     )
-    _schedule_funding_event(s, campaign, team.id, "invest")
+    await _announce_funding(s, campaign, team.id, "invest")
     return result
 
 
@@ -532,7 +500,7 @@ async def withdraw(s: Scope, entry_id: uuid.UUID) -> LedgerActionResult:
         },
         ip=s.ip,
     )
-    _schedule_funding_event(s, campaign, team.id, "withdraw")
+    await _announce_funding(s, campaign, team.id, "withdraw")
     return result
 
 
@@ -790,3 +758,42 @@ async def ledger_export(s: Scope, campaign_id: uuid.UUID) -> tuple[Campaign, lis
     campaign = await _owned_campaign(s, campaign_id)
     rows = await _ledger_rows(s, _ledger_conditions(campaign_id, None, None, None), limit=None, offset=0)
     return campaign, rows
+
+
+def _export_filename(campaign: Campaign) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", campaign.title.lower()).strip("-")[:40] or "campaign"
+    return f"pitchfund-ledger-{slug}-{datetime.now(UTC):%Y%m%d}.csv"
+
+
+def _csv_text(rows: list[LedgerRow]) -> str:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(
+        ["id", "created_at", "entry_type", "amount", "team_code", "team_name", "wallet_owner", "owner_kind",
+         "reversal_of", "reversed", "written_by", "note"]
+    )
+    for row in reversed(rows):  # oldest first reads like an account statement
+        writer.writerow(
+            [
+                row.id,
+                row.created_at.isoformat(),
+                row.entry_type,
+                row.amount,
+                csv_safe(row.team_code),
+                csv_safe(row.team_name),
+                csv_safe(row.investor_name),
+                row.investor_kind,
+                row.reversal_of or "",
+                "yes" if row.reversed else "no",
+                csv_safe(row.actor_name or ""),
+                csv_safe(row.note or ""),
+            ]
+        )
+    return "﻿" + buffer.getvalue()  # BOM: Excel then reads names with accents correctly
+
+
+async def ledger_csv(s: Scope, campaign_id: uuid.UUID) -> tuple[str, str]:
+    """(file name, CSV text) of the complete append-only ledger, oldest first - e.g. as
+    evidence attached to the marking record (lecturer only)."""
+    campaign, rows = await ledger_export(s, campaign_id)
+    return _export_filename(campaign), _csv_text(rows)

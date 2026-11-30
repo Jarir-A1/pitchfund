@@ -11,7 +11,7 @@ import uuid
 
 from sqlalchemy import select
 
-from app.api.deps import Scope
+from app.core.context import Scope
 from app.core.errors import Forbidden, InvalidState, NotFound
 from app.db.enums import CampaignStatus
 from app.db.models import Campaign, Team, TeamMember, Wallet

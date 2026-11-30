@@ -19,7 +19,7 @@ from app.core.ratelimit import SlidingWindowLimiter
 from app.core.security import hash_token
 from app.schemas.teams import MAX_TEAM_SIZE
 from app.services import auth as auth_service
-from tests.conftest import login, outbox
+from tests.conftest import api_client, login, outbox
 from tests.test_campaigns import invest, withdraw
 
 COOKIE = settings.session_cookie_name
@@ -36,13 +36,8 @@ def _fresh_rate_limits():
 @asynccontextmanager
 async def browser(token: str | None = None):
     """A second, independent browser (own cookie jar), optionally holding a session token."""
-    from app.main import app
-
-    headers = {"X-PF-Request": "1"}
-    if token:
-        headers["Cookie"] = f"{COOKIE}={token}"
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=headers) as c:
+    headers = {"Cookie": f"{COOKIE}={token}"} if token else {}
+    async with api_client(headers=headers) as c:
         yield c
 
 

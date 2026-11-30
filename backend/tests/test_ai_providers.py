@@ -28,6 +28,14 @@ OVERRIDES = (
 PACING = ("ai_coach_rpm", "ai_coach_tpm", "ai_judge_rpm", "ai_judge_tpm")
 
 
+@pytest.fixture(autouse=True)
+def _fresh_clients() -> Any:
+    """Clients, limiters and learned model capabilities are process-wide: start clean."""
+    providers.reset_clients()
+    yield
+    providers.reset_clients()
+
+
 def _settings(preset: str, **values: Any) -> Settings:
     """Settings isolated from .env files and the environment (explicit values win)."""
     base: dict[str, Any] = dict.fromkeys(KEYS + OVERRIDES)

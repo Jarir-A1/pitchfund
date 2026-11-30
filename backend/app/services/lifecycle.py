@@ -27,8 +27,8 @@ from decimal import Decimal
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Scope
 from app.core import audit, events
+from app.core.context import Scope
 from app.core.errors import AppError, InvalidState, NotFound
 from app.db.enums import (
     CampaignStatus,

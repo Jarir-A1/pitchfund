@@ -24,8 +24,8 @@ from typing import Any
 from sqlalchemy import case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Scope
 from app.core import audit, events
+from app.core.context import Scope
 from app.core.errors import AppError, InvalidState, NotFound
 from app.db.enums import CampaignStatus, ProcessingStatus, RunPurpose, RunStatus, ScoreStatus, ScoringMode
 from app.db.models import (

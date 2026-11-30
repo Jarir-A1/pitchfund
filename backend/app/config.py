@@ -1,6 +1,6 @@
 """Application settings, read from environment variables (and an optional .env file).
 
-Every value has a safe local-development default, so `uv run uvicorn app.main:app` works
+Every value has a safe local-development default, so `uv run flask --app app:create_app run` works
 on a fresh checkout. Production deployments override them through the host's
 environment-variable settings. See .env.example for a commented list.
 """
@@ -65,11 +65,12 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5433/pitchfund"
     # Non-owner role every request switches to (SET LOCAL ROLE) so row-level security applies.
     db_app_role: str = "pitchfund_app"
-    # Connections per API process: pool + overflow (+1 for the live-events listener). Small by
-    # default so several API servers fit inside a small database's connection limit (RDS).
+    # The WORKER's connection pool: pool + overflow. API processes use no pool (NullPool: one
+    # connection per request while it runs, app/db/session.py). Small by default so several
+    # servers fit inside a small database's connection limit (RDS).
     db_pool_size: int = 5
     db_max_overflow: int = 5
-    # Seconds a request waits for a free connection before it fails.
+    # Seconds a job waits for a free pooled connection before it fails.
     db_pool_timeout: float = 10.0
     # Set to 0 when connecting through a transaction-mode pooler (PgBouncer / Supavisor).
     db_statement_cache_size: int = 100
@@ -134,9 +135,11 @@ class Settings(BaseSettings):
     #       Judge: Anthropic -> Groq -> offline).
     # paid: Coach = OpenAI gpt-6-luna, Judge = Claude Haiku 5.5
     # free: Coach = Gemini 3.8 Flash (free tier), Judge = gpt-oss-120b on Groq (free tier)
+    # bedrock: Coach = Amazon Nova 2 Lite, Judge = Claude Haiku 5.5, both on Amazon Bedrock (no API
+    #          key: the server's AWS role; billed to the AWS account; never chosen by "auto")
     # offline: deterministic built-in Coach and Judge, no API key needed
     # custom: use the AI_COACH_* / AI_JUDGE_* values below exactly
-    ai_preset: Literal["auto", "paid", "free", "offline", "custom"] = "auto"
+    ai_preset: Literal["auto", "paid", "free", "bedrock", "offline", "custom"] = "auto"
     ai_coach_provider: str | None = None
     ai_coach_model: str | None = None
     ai_coach_fallback_model: str | None = None
@@ -202,12 +205,22 @@ class Settings(BaseSettings):
     judge_wide_top_k: int = 8
 
     # ------------------------------------------------------------------ worker
-    run_worker_in_process: bool = True
+    # The worker is its own process (`python -m app.worker`, the "worker" container). True
+    # starts the job loop in a thread of the API process instead: a convenience for a single
+    # development server only (never with several gunicorn workers, never on Lambda).
+    run_worker_in_process: bool = False
     worker_poll_interval_s: float = 1.0
     # A running job refreshes its lock every heartbeat; a lock older than the stale limit
     # means the worker died, and the job is handed to another worker.
     worker_heartbeat_s: float = 30.0
     worker_stale_lock_minutes: int = 5
+    # The worker touches this file every few seconds; Docker's health check reads its age.
+    worker_heartbeat_file: str = "/tmp/pf-worker-alive"
+    # How jobs reach a worker. "database": workers poll the jobs table (EC2 / Docker).
+    # "sqs": after commit, each job id is also sent to SQS_QUEUE_URL, whose messages start
+    # the worker Lambda (app/lambda_handlers.py). The jobs table stays the source of truth.
+    job_dispatch: Literal["database", "sqs"] = "database"
+    sqs_queue_url: str | None = None
 
     @field_validator("allowed_origins", "student_email_domains", mode="before")
     @classmethod
@@ -220,7 +233,7 @@ class Settings(BaseSettings):
         "smtp_host", "smtp_username", "smtp_password", "resend_api_key",
         "ai_coach_provider", "ai_coach_model", "ai_coach_fallback_model", "ai_coach_effort",
         "ai_judge_provider", "ai_judge_model", "ai_judge_fallback_model", "ai_judge_effort", "ai_judge_concurrency",
-        "openai_api_key", "openai_base_url", "anthropic_api_key", "gemini_api_key", "groq_api_key",
+        "openai_api_key", "openai_base_url", "anthropic_api_key", "gemini_api_key", "groq_api_key", "sqs_queue_url",
         "bedrock_region",
         mode="before",
     )

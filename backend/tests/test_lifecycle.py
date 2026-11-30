@@ -13,14 +13,14 @@ import pytest
 
 from tests.conftest import login
 from tests.test_campaigns import (
+    activity,
     audit_rows,
     error_of,
     make_lecturer,
+    moved,
     seed_brief,
     seed_judge_run,
     seed_rubric,
-    sse_events,
-    wait_for_event,
 )
 from tests.test_rubric_api import upload as upload_rubric
 
@@ -70,17 +70,16 @@ async def test_opening_records_timestamp_audit_entry_and_live_event(client, fact
     lecturer, campaign = await _ready_draft(factory, owner_db)
     await login(client, lecturer["email"])
 
-    async with sse_events() as received:
-        response = await _move(client, campaign, "open")
-        assert response.status_code == 200, response.text
-        event = await wait_for_event(received, "lifecycle")
+    before = await activity(owner_db, campaign)
+    response = await _move(client, campaign, "open")
+    assert response.status_code == 200, response.text
 
     body = response.json()
     assert (body["from_status"], body["to_status"]) == ("draft", "open")
     assert body["campaign"]["status"] == "open" and body["campaign"]["status_label"] == "Open"
     assert body["campaign"]["timeline"]["opened_at"] is not None
     assert any("No teams have been formed yet" in w for w in body["warnings"])
-    assert event["data"]["from"] == "draft" and event["data"]["to"] == "open"
+    assert moved(before, await activity(owner_db, campaign)) == {"seq": 1, "lifecycle_seq": 1}
     [entry] = await audit_rows(owner_db, campaign, "campaign.transition")
     assert entry["payload"]["from"] == "draft" and entry["payload"]["to"] == "open"
     assert entry["payload"]["reason"] is None and entry["actor_user_id"] == lecturer["id"]

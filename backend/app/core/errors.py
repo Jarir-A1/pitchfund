@@ -10,6 +10,9 @@ English that can be shown to the user as-is; `field` names the form field at fau
 Database integrity triggers raise exceptions whose message starts with a `PF_...` code
 (see migrations/security_sql.py). `translate_db_error` maps them to friendly errors, so
 even a rule that only the database enforced reaches the user as a clear message.
+
+This module is independent of the web framework; app/web/errors.py turns these errors (and
+request validation errors) into HTTP responses.
 """
 
 from __future__ import annotations
@@ -18,11 +21,7 @@ import logging
 import re
 from typing import Any
 
-from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from sqlalchemy.exc import DBAPIError, IntegrityError
-from starlette.exceptions import HTTPException as StarletteHTTPException
+from sqlalchemy.exc import IntegrityError
 
 log = logging.getLogger("pitchfund.errors")
 
@@ -137,48 +136,3 @@ def translate_db_error(exc: BaseException) -> AppError | None:
     if "row-level security" in text.lower() or "permission denied" in text.lower():
         return Forbidden("You do not have access to that.")
     return None
-
-
-def install_error_handlers(app: FastAPI) -> None:
-    @app.exception_handler(AppError)
-    async def _app_error(_: Request, exc: AppError) -> JSONResponse:
-        return JSONResponse(status_code=exc.status_code, content=exc.to_body())
-
-    @app.exception_handler(RequestValidationError)
-    async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
-        first = exc.errors()[0] if exc.errors() else {}
-        loc = [str(p) for p in first.get("loc", []) if p not in ("body", "query", "path")]
-        field = ".".join(loc) or None
-        message = first.get("msg", "Invalid request.").removeprefix("Value error, ")
-        body = AppError(message, code="VALIDATION_ERROR", field=field, status_code=422).to_body()
-        body["error"]["details"] = {"errors": [{"loc": e.get("loc"), "msg": e.get("msg")} for e in exc.errors()]}
-        return JSONResponse(status_code=422, content=body)
-
-    @app.exception_handler(StarletteHTTPException)
-    async def _http(_: Request, exc: StarletteHTTPException) -> JSONResponse:
-        code = {401: "NOT_AUTHENTICATED", 403: "FORBIDDEN", 404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED"}.get(
-            exc.status_code, "HTTP_ERROR"
-        )
-        return JSONResponse(
-            status_code=exc.status_code,
-            content={"error": {"code": code, "message": str(exc.detail), "field": None, "details": {}}},
-        )
-
-    @app.exception_handler(DBAPIError)
-    async def _db(_: Request, exc: DBAPIError) -> JSONResponse:
-        translated = translate_db_error(exc)
-        if translated is not None:
-            return JSONResponse(status_code=translated.status_code, content=translated.to_body())
-        log.exception("unhandled database error", exc_info=exc)
-        return JSONResponse(
-            status_code=500,
-            content={"error": {"code": "DATABASE_ERROR", "message": "A database error occurred.", "field": None, "details": {}}},
-        )
-
-    @app.exception_handler(Exception)
-    async def _unhandled(_: Request, exc: Exception) -> JSONResponse:
-        log.exception("unhandled error", exc_info=exc)
-        return JSONResponse(
-            status_code=500,
-            content={"error": {"code": "INTERNAL_ERROR", "message": "Something went wrong on our side.", "field": None, "details": {}}},
-        )

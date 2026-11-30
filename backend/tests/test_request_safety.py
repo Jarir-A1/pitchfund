@@ -8,8 +8,9 @@ import logging
 
 import httpx
 import pytest
+from asgiref.wsgi import WsgiToAsgi
 
-from app import main
+from app import create_app
 from app.config import settings
 from app.core.startup import (
     UnsafeProductionSettings,
@@ -17,6 +18,8 @@ from app.core.startup import (
     check_production_settings,
     startup_problems,
 )
+from app.services import bootstrap
+from app.web import app as web_app
 from tests.conftest import login
 from tests.test_campaigns import error_of
 from tests.test_submissions import pptx_bytes, proposal_file, team_setup
@@ -90,12 +93,22 @@ def test_cookie_secure_off_is_only_a_warning(caplog):
     assert startup_problems(settings.model_copy(update={"environment": "development", "allowed_origins": ["*"]})) == []
 
 
-async def test_the_app_stops_during_start_up_in_production_with_a_placeholder_key(monkeypatch):
-    monkeypatch.setattr(main, "setup_logging", lambda: None)  # keep the test run's logging as it is
-    monkeypatch.setattr(settings, "environment", "production")
+def _quiet_start(monkeypatch):
+    """create_app() outside the test environment, without touching the run's logging or
+    creating an administrator."""
+    monkeypatch.setattr(web_app, "setup_logging", lambda: None)
+
+    async def no_admin() -> None:
+        return None
+
+    monkeypatch.setattr(bootstrap, "ensure_bootstrap_admin", no_admin)
+
+
+def test_the_app_refuses_to_start_in_production_with_a_placeholder_key(monkeypatch):
+    _quiet_start(monkeypatch)
+    monkeypatch.setattr(settings, "environment", "production")  # the test SECRET_KEY is the placeholder
     with pytest.raises(UnsafeProductionSettings):
-        async with main.lifespan(main.app):
-            pass
+        create_app()
 
 
 def test_api_docs_follow_the_setting():
@@ -105,14 +118,22 @@ def test_api_docs_follow_the_setting():
 
 
 async def test_production_app_serves_no_api_docs(monkeypatch):
-    monkeypatch.setattr(settings, "environment", "production")
-    hidden = main.create_app()
+    _quiet_start(monkeypatch)
+    for name, value in (("environment", "production"), ("secret_key", STRONG_KEY), ("cookie_secure", True),
+                        ("allowed_origins", ["https://pitchfund.example.edu"])):
+        monkeypatch.setattr(settings, name, value)
+    hidden = create_app()
     monkeypatch.setattr(settings, "api_docs_enabled", True)
-    shown = main.create_app()
+    shown = create_app()
     for app, expected in ((hidden, 404), (shown, 200)):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as c:
-            assert (await c.get("/api/openapi.json")).status_code == expected
+        transport = httpx.ASGITransport(app=WsgiToAsgi(app))
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
+            spec = await c.get("/api/openapi.json")
+            assert spec.status_code == expected
             assert (await c.get("/api/docs")).status_code == expected
+            assert (await c.get("/api/health")).status_code == 200  # the API itself runs either way
+    assert spec.json()["info"]["title"] == "PitchFund API"
+    assert spec.json()["paths"]["/api/auth/login"]["post"]["operationId"] == "login_api_auth_login_post"
 
 
 # =============================================================================

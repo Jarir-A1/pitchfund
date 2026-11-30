@@ -29,12 +29,11 @@ from app.ai.base import (
     get_ai_config,
 )
 from app.ai.providers import get_client
-from app.api.deps import Scope
 from app.config import settings
 from app.core import audit
+from app.core.context import Scope
 from app.core.email import StoredEmail, purge_expired, recent_messages
 from app.core.errors import AppError, Conflict, NotFound
-from app.core.events import broker
 from app.core.startup import MIN_SECRET_KEY_LENGTH, weak_secret_key
 from app.core.storage import get_storage
 from app.db.enums import EmailKind, EmailStatus, JobStatus, Role, TokenPurpose
@@ -288,7 +287,7 @@ async def reactivate(s: Scope, lecturer_id: uuid.UUID) -> LecturerActionOut:
 
 # ----------------------------------------------------------------------------- system health
 _SDK_PACKAGES = (
-    "fastapi", "sqlalchemy", "asyncpg", "pgvector", "pydantic", "argon2-cffi",
+    "flask", "flask-openapi3", "sqlalchemy", "asyncpg", "pgvector", "pydantic", "argon2-cffi",
     "anthropic", "openai", "google-genai", "fastembed", "pdfplumber", "python-docx",
 )
 
@@ -458,7 +457,7 @@ async def system_status(s: Scope) -> SystemStatusOut:
         storage=_storage_info(),
         email=_email_info(),
         embeddings=_embedding_info(),
-        events=EventsOut(listening=broker.running, subscribers=broker.subscriber_count()),
+        events=EventsOut(listening=True, subscribers=0, mode="polling"),
         jobs={status.value: int(jobs.get(status.value, 0)) for status in JobStatus},
         users={role.value: 0 for role in Role} | {row[0]: int(row[1]) for row in users},
         campaigns=sum(int(r.campaigns) for r in counts.values()),

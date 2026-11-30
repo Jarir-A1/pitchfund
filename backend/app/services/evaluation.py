@@ -46,8 +46,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.base import ProviderConfigError, get_ai_config
 from app.ai.providers import get_client
-from app.api.deps import Scope
 from app.core import audit
+from app.core.context import Scope
 from app.core.errors import AppError, Conflict, InvalidState, NotFound
 from app.db.enums import (
     CampaignStatus,

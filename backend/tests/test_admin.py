@@ -19,11 +19,11 @@ from app.ai.base import (
     ProviderOutputError,
     ProviderUnavailable,
 )
-from app.api.routes import admin as admin_routes
 from app.config import Settings, settings
 from app.core import audit, ratelimit
 from app.db.session import user_session
 from app.services import admin as admin_service
+from app.web.blueprints import admin as admin_routes
 from tests.conftest import login, outbox
 from tests.test_auth import _raw_invite, browser, link_token
 
@@ -319,7 +319,7 @@ async def test_system_status_reports_configuration(client, owner_db, admin):
     assert body["embeddings"]["model"] == settings.embedding_model and body["embeddings"]["dimension"] == 384
     assert body["jobs"]["waiting"] == 1 and body["jobs"]["done"] == 1 and body["jobs"]["queued"] == 0
     assert body["users"]["admin"] == 1 and body["users"]["lecturer"] == 0
-    assert body["sdk_versions"]["fastapi"] and "anthropic" in body["sdk_versions"]
+    assert body["sdk_versions"]["flask"] and "anthropic" in body["sdk_versions"]
     assert body["warnings"] == []  # nothing to warn about outside production
 
 

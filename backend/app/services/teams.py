@@ -30,8 +30,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.api.deps import Scope
 from app.core import audit, events
+from app.core.context import Scope
 from app.core.errors import AppError, Conflict, NotFound
 from app.core.security import new_join_code
 from app.db.enums import EntryType, ProcessingStatus, Role, TeamRole, WalletKind

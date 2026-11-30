@@ -31,6 +31,14 @@ from app.config import settings
 SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"], "additionalProperties": False}
 
 
+@pytest.fixture(autouse=True)
+def _fresh_clients() -> Any:
+    """Clients, limiters and learned model capabilities are process-wide: start clean."""
+    providers.reset_clients()
+    yield
+    providers.reset_clients()
+
+
 def _response(status: int, body: dict[str, Any], headers: dict[str, str] | None = None) -> httpx2.Response:
     request = httpx2.Request("POST", "https://api.example.test/v1/chat/completions")
     return httpx2.Response(status, request=request, headers=headers or {}, content=json.dumps(body).encode())
@@ -221,6 +229,7 @@ async def test_anthropic_switches_to_prompt_json_only_when_structured_output_is_
     assert (await _ask(client)).applied["structured_output"] is False
     assert "format" in fake.calls[0]["output_config"] and "format" not in fake.calls[1].get("output_config", {})
 
+    providers.reset_clients()  # what was learned about "claude-x" above is process-wide
     other = _anthropic_error(anthropic.BadRequestError, 400, "output_config.format.schema: invalid JSON schema")
     client, fake = _claude(other, _claude_answer('{"ok": true}'))
     with pytest.raises(ProviderConfigError):

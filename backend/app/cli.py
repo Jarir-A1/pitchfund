@@ -29,7 +29,7 @@ from sqlalchemy import text
 
 from app.config import settings
 from app.core.errors import AppError
-from app.db.session import dispose_engine, engine
+from app.db.session import dispose_engine, get_engine
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
@@ -100,7 +100,7 @@ async def migration_state() -> tuple[str | None, list[str]]:
     config = Config(str(BACKEND_DIR / "alembic.ini"))
     config.set_main_option("path_separator", "os")  # silences a legacy-format warning; read-only use
     heads = list(ScriptDirectory.from_config(config).get_heads())
-    async with engine.connect() as conn:
+    async with get_engine().connect() as conn:
         exists = (await conn.execute(text("SELECT to_regclass('public.alembic_version') IS NOT NULL"))).scalar_one()
         current = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar() if exists else None
     return current, heads

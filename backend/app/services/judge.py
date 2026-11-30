@@ -62,9 +62,9 @@ from app.ai.offline import offline_judge
 from app.ai.prompts import JUDGE_PROMPT_VERSION, CriterionContext, judge_prompt
 from app.ai.providers import get_client
 from app.ai.schemas import JUDGE_SCORE, JudgeOutput, parse_output, schema_for
-from app.api.deps import Scope
 from app.config import settings
 from app.core import audit, events
+from app.core.context import Scope
 from app.core.errors import AppError, Conflict, InvalidState, NotFound
 from app.db.enums import (
     CampaignStatus,

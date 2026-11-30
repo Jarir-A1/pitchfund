@@ -23,14 +23,14 @@ import zipfile
 from pathlib import PurePath
 from urllib.parse import urlsplit
 
-from fastapi import UploadFile
 from sqlalchemy import func, select
 
-from app.api.deps import Scope
 from app.config import settings
 from app.core import audit, events
+from app.core.context import Scope
 from app.core.errors import AppError, Conflict
 from app.core.storage import get_storage, make_key
+from app.core.uploads import UploadedFile
 from app.db.enums import JobKind, ProcessingStatus
 from app.db.models import Campaign, Submission, Team, User
 from app.rag.extract import KIND_DOCX, KIND_PDF, MIME_BY_KIND, detect_kind
@@ -99,7 +99,7 @@ def _ext_list(exts: tuple[str, ...]) -> str:
     return ", ".join(exts[:-1]) + f" or {exts[-1]}" if len(exts) > 1 else exts[0]
 
 
-async def read_upload(file: UploadFile, *, max_mb: int, allowed: tuple[str, ...], what: str) -> tuple[bytes, str, str | None]:
+async def read_upload(file: UploadedFile, *, max_mb: int, allowed: tuple[str, ...], what: str) -> tuple[bytes, str, str | None]:
     """Read an upload with a hard size limit. Returns (data, clean filename, client MIME).
 
     The extension is checked first (cheap, clear message); the CONTENT is checked against
@@ -277,7 +277,8 @@ async def _record(s: Scope, campaign: Campaign, team: Team, new: Submission, act
         payload={"team_id": team.id, "version_no": new.version_no, **payload},
         ip=s.ip,
     )
-    # SSE: the team's room and the lecturer's dashboard refresh (FR6: members + lecturer only).
+    # Live update: the team's room and the lecturer's dashboard refresh on their next pulse
+    # (FR6: the team's own members and the lecturer only).
     await events.publish(
         s.session,
         campaign.id,
@@ -289,7 +290,7 @@ async def _record(s: Scope, campaign: Campaign, team: Team, new: Submission, act
 # =============================================================================
 # Commands
 # =============================================================================
-async def upload_proposal(s: Scope, team_id: uuid.UUID, file: UploadFile) -> SubmissionVersion:
+async def upload_proposal(s: Scope, team_id: uuid.UUID, file: UploadedFile) -> SubmissionVersion:
     team, campaign = await _load_for_upload(s, team_id)
     data, filename, client_mime = await read_upload(
         file, max_mb=settings.max_upload_mb_proposal, allowed=PROPOSAL_EXTS, what="proposal"
@@ -315,7 +316,7 @@ async def upload_proposal(s: Scope, team_id: uuid.UUID, file: UploadFile) -> Sub
     return await version_out(s, new, lecturer=False)
 
 
-async def upload_slides(s: Scope, team_id: uuid.UUID, file: UploadFile) -> SubmissionVersion:
+async def upload_slides(s: Scope, team_id: uuid.UUID, file: UploadedFile) -> SubmissionVersion:
     team, campaign = await _load_for_upload(s, team_id)
     data, filename, _ = await read_upload(file, max_mb=settings.max_upload_mb_slides, allowed=SLIDES_EXTS, what="slides")
     mime = check_slides(data, filename)

@@ -921,6 +921,33 @@ class EmailOutbox(Base):
     sent_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
 
 
+class CampaignActivity(Base):
+    """Counters of changes per campaign, read by GET /api/campaigns/{id}/pulse (migration
+    0004). Written only through the SECURITY DEFINER function pf_campaign_activity_bump(),
+    which app.core.events.publish() calls inside the transaction of every change."""
+
+    __tablename__ = "campaign_activity"
+
+    campaign_id: Mapped[uuid.UUID] = mapped_column(
+        sa.Uuid, sa.ForeignKey("campaigns.id", ondelete="CASCADE"), primary_key=True
+    )
+    owner_lecturer_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("users.id"), nullable=False)
+    seq: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, server_default="0")
+    funding_seq: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, server_default="0")
+    # Funding changes of teams listed for external investors only (FR20).
+    funding_listed_seq: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, server_default="0")
+    lifecycle_seq: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, server_default="0")
+    submission_seq: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, server_default="0")
+    judge_seq: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, server_default="0")
+    results_seq: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, server_default="0")
+    settings_seq: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, server_default="0")
+    # {team_id: submission counter}: a student sees only their own team's uploads (FR6).
+    team_submission_seq: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")
+    )
+    updated_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now())
+
+
 class RateLimitHit(Base):
     """One counted attempt of a rate limiter (migration 0003), shared by every API server.
 

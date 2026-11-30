@@ -26,14 +26,18 @@ whole budget; the provider's 429 answers, which the job queue retries, would the
 pacing. A shared limiter would need a shared store (a database row or Redis) - not worth
 the complexity for one worker.
 
-Concurrency note: everything runs on one asyncio event loop, and `acquire` has no `await`
-between checking the window and recording the call, so two coroutines can never both take
-the last slot.
+Loops and threads: the limiters are process-wide and hold NO asyncio object (no Lock,
+Event or Condition, which belong to one event loop). The web layer may run each request in
+its own short-lived event loop, possibly in its own thread, and the worker runs in another
+loop; all of them share the same budget. Checking the window and recording a call happen
+together under a threading.Lock, so two callers can never both take the last slot; the
+waiting itself is a plain asyncio.sleep in the caller's own loop.
 """
 
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections import deque
 
@@ -49,6 +53,7 @@ class RateLimiter:
         self.rpm = max(0, int(rpm or 0))
         self.tpm = max(0, int(tpm or 0))
         self._calls: deque[tuple[float, int]] = deque()  # (monotonic time, tokens)
+        self._lock = threading.Lock()  # not asyncio.Lock: callers may run in different loops/threads
 
     @property
     def unlimited(self) -> bool:
@@ -91,11 +96,12 @@ class RateLimiter:
             return 0.0
         started = time.monotonic()
         while True:
-            now = time.monotonic()
-            needed = self.delay(tokens, now)
-            if needed <= 0:
-                self._calls.append((now, self._cost(tokens)))
-                return now - started
+            with self._lock:  # check and record in one step (never held across an await)
+                now = time.monotonic()
+                needed = self.delay(tokens, now)
+                if needed <= 0:
+                    self._calls.append((now, self._cost(tokens)))
+                    return now - started
             if max_wait is not None and (now - started) + needed > max_wait:
                 raise ProviderUnavailable(
                     "The AI provider's per-minute limit is used up for the moment.", retry_after=needed
@@ -104,20 +110,24 @@ class RateLimiter:
 
 
 _limiters: dict[str, RateLimiter] = {}
+_limiters_lock = threading.Lock()
 
 
 def limiter_for(spec: ModelSpec) -> RateLimiter:
     """The limiter of a role. Every client of the role shares it (the Judge's runs, the
-    rubric re-parse and the connection test all spend the Judge model's budget)."""
-    limiter = _limiters.get(spec.role)
-    if limiter is None or (limiter.rpm, limiter.tpm) != (spec.rpm, spec.tpm):
-        limiter = RateLimiter(spec.rpm, spec.tpm)
-        _limiters[spec.role] = limiter
-    return limiter
+    rubric re-parse and the connection test all spend the Judge model's budget), in every
+    event loop and thread of the process."""
+    with _limiters_lock:
+        limiter = _limiters.get(spec.role)
+        if limiter is None or (limiter.rpm, limiter.tpm) != (spec.rpm, spec.tpm):
+            limiter = RateLimiter(spec.rpm, spec.tpm)
+            _limiters[spec.role] = limiter
+        return limiter
 
 
 def reset_limiters() -> None:
-    _limiters.clear()
+    with _limiters_lock:
+        _limiters.clear()
 
 
 __all__ = ["WINDOW_S", "RateLimiter", "limiter_for", "reset_limiters"]

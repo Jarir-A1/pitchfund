@@ -14,8 +14,24 @@ Presets (AI_PRESET):
              With ONE free Groq key both roles run on Groq with models from different
              families (Alibaba's Qwen coaches, OpenAI's gpt-oss judges: NFR3), and no student
              text goes to a free tier that may train on it.
+    bedrock  both roles on Amazon Bedrock, paid through the AWS account:
+               Coach = Amazon Nova 2 Lite  (global.amazon.nova-2-lite-v1:0,
+                       fallback apac.amazon.nova-lite-v1:0)
+               Judge = Claude Haiku 5.5    (global.anthropic.claude-haiku-5-5,
+                       fallback global.anthropic.claude-haiku-4-5-20251001-v1:0)
+             Amazon coaches, Anthropic judges: different families (NFR3).
     custom   exactly the AI_COACH_* / AI_JUDGE_* variables
-Any AI_COACH_* / AI_JUDGE_* variable that is set overrides the preset value.
+Any AI_COACH_* / AI_JUDGE_* variable that is set overrides the preset value;
+AI_COACH_PROVIDER=bedrock / AI_JUDGE_PROVIDER=bedrock put a single role on Bedrock.
+
+Amazon Bedrock needs NO API key: boto3 finds credentials itself (the EC2 instance role in
+production, the developer's `aws login` session on a laptop). The role needs
+bedrock:InvokeModel (the Converse API uses it) on the inference profiles and on the
+foundation models behind them, and each model must be enabled once in the Bedrock console
+(Anthropic models ask for a short use-case form). Region: BEDROCK_REGION, else S3_REGION, else AWS_REGION / AWS_DEFAULT_REGION, else
+ap-southeast-1 (Singapore); the "global." and "apac." model ids are cross-region inference
+profiles, so the region only decides where the request enters AWS. `auto` never chooses
+Bedrock by itself, because it is billed to the AWS account.
 
 Pacing (app.ai.pacing): every spec carries the requests and tokens per minute its provider
 allows (0 = unlimited). Free tiers publish theirs; AI_{ROLE}_RPM / AI_{ROLE}_TPM override them.
@@ -28,7 +44,9 @@ from typing import Any, Protocol
 
 from app.config import Settings, settings
 
-PROVIDERS = ("offline", "openai", "anthropic", "gemini", "groq")
+PROVIDERS = ("offline", "openai", "anthropic", "gemini", "groq", "bedrock")
+# Providers that authenticate with the server's AWS role instead of an API key.
+ROLE_AUTH_PROVIDERS = ("bedrock",)
 
 
 # --------------------------------------------------------------------------- errors
@@ -108,12 +126,49 @@ class LLMClient(Protocol):
 
 
 # --------------------------------------------------------------------------- families
+# Amazon Bedrock model ids: "<geo>.<vendor>.<model>" for a cross-region inference profile
+# ("global.anthropic.claude-haiku-5-5", "apac.amazon.nova-lite-v1:0") or "<vendor>.<model>".
+_BEDROCK_GEO_PREFIXES = ("global.", "apac.", "us-gov.", "us.", "eu.", "jp.", "au.", "ca.")
+_BEDROCK_VENDORS = {
+    "amazon": "amazon",        # Nova, Titan
+    "anthropic": "anthropic",  # Claude
+    "meta": "meta",            # Llama
+    "mistral": "mistral",
+    "deepseek": "deepseek",
+    "qwen": "alibaba",
+    "openai": "openai",        # gpt-oss
+    "cohere": "cohere",
+    "ai21": "ai21",
+    "writer": "writer",
+    "google": "google",
+    "moonshot": "moonshot",
+    "minimax": "minimax",
+}
+
+
+def _bedrock_vendor(model: str) -> str | None:
+    """The family named by a Bedrock id's vendor prefix, after an optional geo prefix."""
+    rest = model
+    for geo in _BEDROCK_GEO_PREFIXES:
+        if rest.startswith(geo) and rest[len(geo):].split(".", 1)[0] in _BEDROCK_VENDORS:
+            rest = rest[len(geo):]
+            break
+    vendor, dot, _ = rest.partition(".")
+    return _BEDROCK_VENDORS.get(vendor) if dot else None
+
+
 def model_family(provider: str, model: str | None) -> str:
     """Model family (the organisation that trained it), used for the NFR3 check.
-    gpt-oss on Groq is an OpenAI model even though Groq serves it."""
+    gpt-oss on Groq is an OpenAI model even though Groq serves it; on Bedrock the vendor
+    prefix decides ("global.anthropic.claude-..." is Anthropic, "amazon.nova-..." Amazon)."""
     if provider == "offline" or not model:
         return "offline"
+    vendor = _bedrock_vendor(model.lower())
+    if vendor is not None:
+        return vendor
     m = model.lower().split("/")[-1]
+    if m.startswith(("nova", "titan")) and provider == "bedrock":
+        return "amazon"
     if m.startswith("claude"):
         return "anthropic"
     if m.startswith(("gpt", "o1", "o3", "o4", "chatgpt")):
@@ -164,6 +219,14 @@ class ModelSpec:
         return self.provider == "offline"
 
     @property
+    def auth(self) -> str:
+        """How the provider is authenticated: 'aws-role' (Bedrock: the server's IAM role,
+        no key), 'api-key', or 'none' (offline)."""
+        if self.is_offline:
+            return "none"
+        return "aws-role" if self.provider in ROLE_AUTH_PROVIDERS else "api-key"
+
+    @property
     def label(self) -> str:
         return "Offline (built-in)" if self.is_offline else f"{self.provider} / {self.model}"
 
@@ -187,6 +250,17 @@ FREE_JUDGE = ModelSpec("judge", "groq", "openai/gpt-oss-120b", effort="medium", 
 # the pacing is conservative (Groq's free Qwen limits: 30 requests, 6,000 tokens per minute);
 # check console.groq.com/settings/limits and raise AI_COACH_RPM / AI_COACH_TPM if allowed.
 GROQ_COACH = ModelSpec("coach", "groq", "qwen/qwen3.8-27b", concurrency=2, rpm=30, tpm=6000)
+# Amazon Bedrock (AI_PRESET=bedrock): billed per token to the AWS account, no free-tier
+# limits to pace (rpm/tpm 0; AWS quotas answer ThrottlingException, which the queue retries).
+# Ids verified in ap-southeast-1 on 30 Nov 2026 (cross-region inference profiles).
+BEDROCK_COACH = ModelSpec(
+    "coach", "bedrock", "global.amazon.nova-2-lite-v1:0", fallback_model="apac.amazon.nova-lite-v1:0",
+    effort="low", concurrency=2,
+)
+BEDROCK_JUDGE = ModelSpec(
+    "judge", "bedrock", "global.anthropic.claude-haiku-5-5",
+    fallback_model="global.anthropic.claude-haiku-4-5-20251001-v1:0", concurrency=2,
+)
 
 
 @dataclass(frozen=True)
@@ -223,6 +297,7 @@ class AIConfig:
                 "effort": s.effort,
                 "concurrency": s.concurrency,
                 "has_key": s.has_key,
+                "auth": s.auth,  # 'aws-role' (Bedrock: the server's IAM role), 'api-key' or 'none'
                 "label": s.label,
                 "rpm": s.rpm,
                 "tpm": s.tpm,
@@ -267,8 +342,10 @@ def _apply_overrides(spec: ModelSpec, cfg: Settings, role: str) -> ModelSpec:
                 ("coach", "openai"): PAID_COACH,
                 ("coach", "gemini"): FREE_COACH,
                 ("coach", "groq"): GROQ_COACH,
+                ("coach", "bedrock"): BEDROCK_COACH,
                 ("judge", "anthropic"): PAID_JUDGE,
                 ("judge", "groq"): FREE_JUDGE,
+                ("judge", "bedrock"): BEDROCK_JUDGE,
                 ("coach", "offline"): OFFLINE_COACH,
                 ("judge", "offline"): OFFLINE_JUDGE,
             }
@@ -304,9 +381,11 @@ def resolve_ai_config(cfg: Settings | None = None) -> AIConfig:
         coach, judge = FREE_COACH, FREE_JUDGE
     elif preset == "offline":
         coach, judge = OFFLINE_COACH, OFFLINE_JUDGE
+    elif preset == "bedrock":
+        coach, judge = BEDROCK_COACH, BEDROCK_JUDGE
     elif preset == "custom":
         coach, judge = OFFLINE_COACH, OFFLINE_JUDGE
-    else:  # auto
+    else:  # auto - never Bedrock: it is billed to the AWS account, so it must be chosen explicitly
         if cfg.openai_api_key:
             coach = PAID_COACH
         elif cfg.gemini_api_key:
@@ -326,7 +405,9 @@ def resolve_ai_config(cfg: Settings | None = None) -> AIConfig:
         if spec.provider not in PROVIDERS:
             errors.append(f"Unknown AI provider '{spec.provider}' for the {spec.role}.")
             continue
-        if not spec.is_offline and not _key_for(spec.provider, cfg):
+        if spec.auth == "api-key" and not _key_for(spec.provider, cfg):
+            # (Bedrock has no key to check: boto3 finds the AWS role's credentials itself, and
+            # a missing role or model access is reported by the first call / Test connection.)
             # Missing key: fall back to the offline component rather than failing at runtime.
             env = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "gemini": "GEMINI_API_KEY", "groq": "GROQ_API_KEY"}[spec.provider]
             warnings.append(f"The {spec.role} is set to {spec.provider} but {env} is empty, so the offline {spec.role} is used.")

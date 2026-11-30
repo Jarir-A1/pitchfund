@@ -17,11 +17,11 @@ from typing import Any
 import httpx
 
 from tests.conftest import login
-from tests.test_campaigns import audit_rows, balance_of, error_of, invest, sse_events, wait_for_event
+from tests.test_campaigns import activity, audit_rows, balance_of, error_of, invest, moved
 
 
 # =============================================================================
-# Shared setup (imported by test_pitches, test_events, test_integrity)
+# Shared setup (imported by test_pitches, test_pulse, test_integrity, ...)
 # =============================================================================
 @dataclass
 class World:
@@ -80,10 +80,9 @@ async def test_invest_then_withdraw_updates_wallet_team_audit_and_live_events(cl
     alice, bravo = world.students[0], world.teams[1]
     await login(client, alice["email"])
 
-    async with sse_events() as received:
-        response = await api_invest(client, world.campaign, bravo, 200)
-        assert response.status_code == 201, response.text
-        event = await wait_for_event(received, "funding")
+    before = await activity(owner_db, world.campaign)
+    response = await api_invest(client, world.campaign, bravo, 200)
+    assert response.status_code == 201, response.text
     body = response.json()
     assert body["message"] == "You invested V$200 in Bravo."
     assert body["wallet"]["balance"] == 800 and body["wallet"]["invested"] == 200 and body["wallet"]["distinct_teams"] == 1
@@ -92,8 +91,9 @@ async def test_invest_then_withdraw_updates_wallet_team_audit_and_live_events(cl
         "my_investment": 200, "cap_left": 300,
     }
     assert body["entry"]["entry_type"] == "INVEST" and body["entry"]["can_withdraw"] is True
-    # The SSE event leaves only after COMMIT and carries the new staff totals (NFR2, FR17).
-    assert event["data"]["team_id"] == str(bravo) and event["data"]["total"] == 200 and event["data"]["reason"] == "invest"
+    # The funding counter moved in the same transaction (NFR2): open pages refetch on their
+    # next pulse. Bravo is listed for investors, so their counter moved as well (FR20).
+    assert moved(before, await activity(owner_db, world.campaign)) == {"seq": 1, "funding_seq": 1, "funding_listed_seq": 1}
     [entry] = await audit_rows(owner_db, world.campaign, "ledger.invest")
     assert entry["payload"]["amount"] == 200 and entry["payload"]["balance_after"] == 800
 

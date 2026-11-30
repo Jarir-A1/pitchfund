@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from sqlalchemy import and_, case, select, text
 from sqlalchemy.exc import DBAPIError
 
-from app.api.deps import Scope
+from app.core.context import Scope
 from app.core.errors import InvalidState, NotFound
 from app.db.enums import BackerVisibility, CampaignStatus, FundingVisibility, ProcessingStatus, TeamRole
 from app.db.models import Campaign, Submission, Team, TeamMember, User
@@ -90,7 +90,7 @@ def participant_totals_visible(
 ) -> bool:
     """Python mirror of the FR17 rule inside campaign_team_totals() (security_sql.py).
 
-    Used where asking the database for every event would be wasteful (the SSE stream);
+    Used where asking the database again would be wasteful (the pulse endpoint);
     a parity test keeps the two definitions identical. `investments=None` means "not
     known": the threshold mode then keeps the `current` answer."""
     closed = status in CLOSED_STATES

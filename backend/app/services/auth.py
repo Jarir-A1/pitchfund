@@ -51,9 +51,9 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CurrentUser, Scope
 from app.config import settings
 from app.core import audit
+from app.core.context import CurrentUser, Scope
 from app.core.email import app_link, console_mode
 from app.core.errors import AppError, Conflict, Forbidden, NotAuthenticated, NotFound
 from app.core.ratelimit import SlidingWindowLimiter
