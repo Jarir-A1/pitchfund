@@ -29,8 +29,8 @@ from sqlalchemy import exists, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.api.deps import Scope
 from app.core import audit, events
+from app.core.context import Scope
 from app.core.errors import AppError, InvalidState
 from app.core.storage import get_storage, make_key
 from app.db.enums import (

@@ -38,7 +38,7 @@ class Viewer:
 
 
 def viewer_from_scope(scope: object) -> Viewer:
-    s = scope  # app.api.deps.Scope (kept untyped to avoid an import cycle)
+    s = scope  # app.core.context.Scope (kept untyped to avoid an import cycle)
     return Viewer(user_id=s.user.id, role=s.user.role, team_ids=frozenset(s.ctx.team_ids))  # type: ignore[attr-defined]
 
 

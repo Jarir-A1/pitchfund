@@ -1,0 +1,118 @@
+# PitchFund on the AWS server (/opt/pitchfund/compose.yml).
+#
+# Same containers as the laptop setup, with three differences:
+#   * the images are pulled from Amazon ECR (built once on a laptop or in CI), never built here
+#   * uploads go to S3 through the server's IAM role (STORAGE_BACKEND=s3), not a local volume
+#   * memory is tuned for a 1 GiB t3.micro (with 2 GiB of swap made at first boot)
+#
+# server/deploy.sh writes .env from SSM Parameter Store and runs:
+#   docker compose up -d
+# You normally never run it by hand; see deploy/aws/README.md.
+
+name: pitchfund
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pitchfund
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is missing from Parameter Store}
+      POSTGRES_DB: pitchfund
+    # Small-server tuning: modest caches and a connection limit that still leaves room for
+    # a second API process during an update.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - max_connections=40
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pitchfund -d pitchfund"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    # If memory runs out, the kernel stops the API (it restarts by itself), never the database.
+    oom_score_adj: -500
+    logging: *logging
+
+  # The Flask API (gunicorn). One process with threads keeps memory low on a 1 GiB server;
+  # it never loads the embedding model (only the worker does).
+  backend:
+    image: ${PF_REGISTRY:?}/${PF_PROJECT:-pitchfund}/backend:${IMAGE_TAG:?}
+    command: ["api"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment: &backend-env
+      DATABASE_URL: postgresql+asyncpg://pitchfund:${POSTGRES_PASSWORD}@db:5432/pitchfund
+      ENVIRONMENT: production
+      LOG_JSON: "true"
+      RUN_WORKER_IN_PROCESS: "false"
+      WEB_WORKERS: "1"
+      WEB_THREADS: "8"
+      # boto3 finds the server's IAM role through the instance metadata service.
+      AWS_DEFAULT_REGION: ${PF_REGION:?}
+    depends_on:
+      db:
+        condition: service_healthy
+    # A hard ceiling: a runaway request restarts the API, not the whole server.
+    mem_limit: 400m
+    logging: *logging
+
+  # The background worker (same image): proposals, the Pitch Coach, the AI Judge, emails.
+  worker:
+    image: ${PF_REGISTRY:?}/${PF_PROJECT:-pitchfund}/backend:${IMAGE_TAG:?}
+    command: ["worker"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      <<: *backend-env
+    healthcheck:
+      test: ["CMD-SHELL", "find /tmp/pf-worker-alive -mmin -2 | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      start_period: 90s
+      retries: 3
+    depends_on:
+      backend:
+        condition: service_healthy
+    # The embedding model and a .docx being read live here; a hostile file restarts only this.
+    mem_limit: 650m
+    logging: *logging
+
+  web:
+    image: ${PF_REGISTRY:?}/${PF_PROJECT:-pitchfund}/web:${IMAGE_TAG:?}
+    restart: unless-stopped
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:8000
+      # CloudFront's published address ranges (written by server/deploy.sh), so Caddy can
+      # find each visitor's real address in X-Forwarded-For.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-private_ranges}
+      # The secret header CloudFront adds; requests from the internet without it get 403.
+      ORIGIN_VERIFY: ${ORIGIN_VERIFY:-}
+    ports:
+      - "80:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    mem_limit: 128m
+    logging: *logging
+
+volumes:
+  pgdata:

@@ -33,7 +33,8 @@ export interface paths {
         };
         /**
          * Ready
-         * @description Readiness: database reachable, schema migrated, pgvector installed.
+         * @description Readiness: database reachable, schema migrated, pgvector installed. Live updates are
+         *     polled (GET /campaigns/{id}/pulse), so there is no event listener to check any more.
          */
         get: operations["ready_api_ready_get"];
         put?: never;
@@ -213,8 +214,8 @@ export interface paths {
         put?: never;
         /**
          * Email a password reset link (always 200)
-         * @description Answers identically whether or not the account exists, and sends the email only
-         *     after the response, so neither the text nor the timing reveals an account.
+         * @description Answers identically whether or not the account exists, and the email is sent by the
+         *     background worker, so neither the text nor the timing reveals an account.
          */
         post: operations["forgot_password_api_auth_forgot_password_post"];
         delete?: never;
@@ -234,7 +235,8 @@ export interface paths {
         put?: never;
         /**
          * Choose a new password from a reset link
-         * @description Revokes every existing session of the account, then signs this browser in.
+         * @description Revokes every existing session of the account, marks the email verified (the link
+         *     proved it), clears the account's failed sign-in counter, then signs this browser in.
          */
         post: operations["reset_password_api_auth_reset_password_post"];
         delete?: never;
@@ -294,7 +296,8 @@ export interface paths {
         /**
          * Change my password
          * @description Needs the current password. Every OTHER signed-in browser is signed out; this one
-         *     stays signed in.
+         *     stays signed in with a NEW session cookie, so a token copied before the change stops
+         *     working too (S8).
          */
         post: operations["change_password_api_me_password_post"];
         delete?: never;
@@ -441,6 +444,7 @@ export interface paths {
         /**
          * Deactivate a lecturer and sign them out everywhere
          * @description Their campaigns are kept. Deactivating an already deactivated account changes nothing.
+         *     The body (a reason) is optional.
          */
         post: operations["deactivate_lecturer_api_admin_lecturers__lecturer_id__deactivate_post"];
         delete?: never;
@@ -512,9 +516,12 @@ export interface paths {
         };
         /**
          * Recent emails that were not sent (no email service yet)
-         * @description While EMAIL_BACKEND=console nothing is emailed. This lists the recent messages (newest
-         *     first) with their links, so an administrator can pass on a verification or password
-         *     reset link during testing. Each read is written to the audit log.
+         * @description Messages that were not delivered by email (newest first): everything while
+         *     EMAIL_BACKEND=console, and messages waiting for or given up by the email worker. Links
+         *     are shown so an administrator can pass on a verification or student password-reset
+         *     link, except password-reset links of staff accounts, which are never shown (an
+         *     administrator must not be able to take over a lecturer's account). Each read is
+         *     written to the audit log.
          */
         get: operations["email_outbox_api_admin_email_outbox_get"];
         put?: never;
@@ -1180,7 +1187,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Check my draft: one gap flag per rubric criterion, quoting the rubric (members, FR9) */
+        /**
+         * Check my draft: one gap flag per rubric criterion, quoting the rubric (members, FR9)
+         * @description Without a body (or without `draft_text`) the Coach reads the team's current proposal.
+         */
         post: operations["review_api_teams__team_id__coach_review_post"];
         delete?: never;
         options?: never;
@@ -1284,8 +1294,8 @@ export interface paths {
         put?: never;
         /**
          * Start an official AI Judge run (lecturer; campaign locked or in review)
-         * @description Queues the run and returns at once (202); progress arrives as `judge_progress`
-         *     events. Refused while another official run is active or when NFR3 blocks the Judge.
+         * @description Queues the run and returns at once (202); progress shows on the pulse (`judge_progress`).
+         *     Refused while another official run is active or when NFR3 blocks the Judge.
          */
         post: operations["start_run_api_campaigns__campaign_id__judging_runs_post"];
         delete?: never;
@@ -1427,6 +1437,27 @@ export interface paths {
         put?: never;
         /** Reopen published results for revision with a reason (lecturer; published -> review) */
         post: operations["revise_awards_api_campaigns__campaign_id__awards_revise_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/campaigns/{campaign_id}/awards/unscored": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Teams whose rubric score counts as 0 because the judging run holds no score for them (lecturer)
+         * @description B2: shown before publishing, so a 0 in the ranking is never a silent surprise. Each
+         *     entry says why (no proposal, still processing, unreadable, ready only after the run).
+         */
+        get: operations["unscored_teams_api_campaigns__campaign_id__awards_unscored_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1681,7 +1712,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/campaigns/{campaign_id}/events": {
+    "/api/campaigns/{campaign_id}/pulse": {
         parameters: {
             query?: never;
             header?: never;
@@ -1689,11 +1720,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Live campaign events (Server-Sent Events)
-         * @description Open with `new EventSource('/api/campaigns/<id>/events', {withCredentials: true})`.
-         *     Errors before the stream starts (not signed in, not a participant) are normal JSON errors.
+         * What changed in the campaign, as counters (poll every few seconds)
+         * @description Members, investors and the owning lecturer. Never contains amounts or names.
          */
-        get: operations["campaign_events_api_campaigns__campaign_id__events_get"];
+        get: operations["campaign_pulse_api_campaigns__campaign_id__pulse_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1757,6 +1787,532 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** LoginOut */
+        LoginOut: {
+            user: components["schemas"]["UserOut"];
+        };
+        /**
+         * UserOut
+         * @description The signed-in account, as every page header needs it.
+         */
+        UserOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /** Full Name */
+            full_name: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "lecturer" | "student" | "investor";
+            /** Investor Type */
+            investor_type?: string | null;
+            /** Email Verified */
+            email_verified: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** LoginIn */
+        LoginIn: {
+            /** Email */
+            email: string;
+            /** Password */
+            password: string;
+            /**
+             * Remember
+             * @description Keep me signed in on this device (persistent cookie).
+             * @default false
+             */
+            remember: boolean;
+        };
+        /**
+         * MessageOut
+         * @description A plain confirmation. `dev_link` is only filled while EMAIL_BACKEND=console (and, for
+         *     links an anonymous visitor asks for, only outside production).
+         */
+        MessageOut: {
+            /** Message */
+            message: string;
+            /** Dev Link */
+            dev_link?: string | null;
+        };
+        /** MeOut */
+        MeOut: {
+            user: components["schemas"]["UserOut"];
+            /** Memberships */
+            memberships: components["schemas"]["MembershipOut"][];
+        };
+        /**
+         * MembershipOut
+         * @description One campaign the user can open. Lecturers: campaigns they own. Students and
+         *     investors: campaigns they take part in (read under their own row-level security).
+         */
+        MembershipOut: {
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /** Title */
+            title: string;
+            /** Module Code */
+            module_code?: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "lecturer" | "student" | "investor";
+            /** Team Id */
+            team_id?: string | null;
+            /** Team Name */
+            team_name?: string | null;
+            /** Owner Name */
+            owner_name: string;
+            /** Notice Acknowledged */
+            notice_acknowledged?: boolean | null;
+        };
+        /** SignupOut */
+        SignupOut: {
+            /** Email */
+            email: string;
+            /** Message */
+            message: string;
+            /** Dev Link */
+            dev_link?: string | null;
+        };
+        /** SignupIn */
+        SignupIn: {
+            /** Full Name */
+            full_name: string;
+            /** Email */
+            email: string;
+            /** Password */
+            password: string;
+        };
+        /** VerifyEmailOut */
+        VerifyEmailOut: {
+            /** Email */
+            email: string;
+            /** Verified */
+            verified: boolean;
+            /** Already Verified */
+            already_verified: boolean;
+        };
+        /** TokenIn */
+        TokenIn: {
+            /** Token */
+            token: string;
+        };
+        /**
+         * InviteDetailsOut
+         * @description What the invitation page shows before the person sets a password. For a link that
+         *     can no longer be used, `valid` is false and `code`/`message` explain why
+         *     (INVITE_EXPIRED, INVITE_USED, ACCOUNT_DEACTIVATED).
+         */
+        InviteDetailsOut: {
+            /** Valid */
+            valid: boolean;
+            /** Code */
+            code?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Email */
+            email: string;
+            /** Full Name */
+            full_name: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "lecturer" | "student" | "investor";
+            /** Campaign Title */
+            campaign_title?: string | null;
+            /** Team Name */
+            team_name?: string | null;
+            /** Invited By */
+            invited_by?: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
+        /** AcceptInviteIn */
+        AcceptInviteIn: {
+            /**
+             * Full Name
+             * @description Leave empty to keep the name the inviter typed.
+             */
+            full_name?: string | null;
+            /** Password */
+            password: string;
+        };
+        /** ForgotPasswordIn */
+        ForgotPasswordIn: {
+            /** Email */
+            email: string;
+        };
+        /** ResetPasswordIn */
+        ResetPasswordIn: {
+            /** Token */
+            token: string;
+            /** Password */
+            password: string;
+        };
+        /** JoinTeamOut */
+        JoinTeamOut: {
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /** Campaign Title */
+            campaign_title: string;
+            /** Campaign Status */
+            campaign_status: string;
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Team Name */
+            team_name: string;
+            /** Wallet Created */
+            wallet_created: boolean;
+            /**
+             * Notice Required
+             * @description True until the student acknowledges the data notice (FR33).
+             */
+            notice_required: boolean;
+        };
+        /** JoinTeamIn */
+        JoinTeamIn: {
+            /** Join Code */
+            join_code: string;
+        };
+        /** ProfileOut */
+        ProfileOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /** Full Name */
+            full_name: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "lecturer" | "student" | "investor";
+            /** Investor Type */
+            investor_type?: string | null;
+            /** Organisation */
+            organisation?: string | null;
+            /** Department */
+            department?: string | null;
+            /** Email Verified */
+            email_verified: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Login At */
+            last_login_at?: string | null;
+        };
+        /** ProfileUpdateIn */
+        ProfileUpdateIn: {
+            /** Full Name */
+            full_name: string;
+        };
+        /** PasswordChangeOut */
+        PasswordChangeOut: {
+            /** Message */
+            message: string;
+            /** Other Sessions Revoked */
+            other_sessions_revoked: number;
+        };
+        /** PasswordChangeIn */
+        PasswordChangeIn: {
+            /** Current Password */
+            current_password: string;
+            /** New Password */
+            new_password: string;
+        };
+        /** SessionsOut */
+        SessionsOut: {
+            /** Sessions */
+            sessions: components["schemas"]["SessionOut"][];
+        };
+        /**
+         * SessionOut
+         * @description One signed-in browser. The token itself is never returned.
+         */
+        SessionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Seen At */
+            last_seen_at?: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Ip */
+            ip?: string | null;
+            /** User Agent */
+            user_agent?: string | null;
+            /** Current */
+            current: boolean;
+        };
+        /** RevokedOut */
+        RevokedOut: {
+            /** Message */
+            message: string;
+            /** Sessions Revoked */
+            sessions_revoked: number;
+        };
+        /** DemographicsOut */
+        DemographicsOut: {
+            /** Declared */
+            declared: boolean;
+            language_background?: components["schemas"]["LanguageBackground"] | null;
+            residency?: components["schemas"]["Residency"] | null;
+            /** Consented At */
+            consented_at?: string | null;
+            /** Purpose */
+            purpose: string;
+            /** Language Options */
+            language_options: components["schemas"]["LanguageBackground"][];
+            /** Residency Options */
+            residency_options: components["schemas"]["Residency"][];
+        };
+        /**
+         * LanguageBackground
+         * @enum {string}
+         */
+        LanguageBackground: "english_first" | "english_additional" | "prefer_not";
+        /**
+         * Residency
+         * @enum {string}
+         */
+        Residency: "domestic" | "international" | "prefer_not";
+        /**
+         * DemographicsIn
+         * @description Optional self-declaration used ONLY in aggregate by the fairness audit (NFR6).
+         */
+        DemographicsIn: {
+            language_background: components["schemas"]["LanguageBackground"];
+            residency: components["schemas"]["Residency"];
+            /**
+             * Consent
+             * @description Must be true: the student agrees to the stated purpose.
+             */
+            consent: boolean;
+        };
+        /**
+         * NoticeOut
+         * @description A campaign's data-handling notice (FR33) and whether this user acknowledged the
+         *     current version. A settings change bumps the version, so participants re-acknowledge.
+         */
+        NoticeOut: {
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /** Campaign Title */
+            campaign_title: string;
+            /** Lecturer Name */
+            lecturer_name: string;
+            /** Text */
+            text: string;
+            /** Is Default Text */
+            is_default_text: boolean;
+            /** Settings Version */
+            settings_version: number;
+            /** Retention Days */
+            retention_days: number;
+            /** Acknowledged */
+            acknowledged: boolean;
+            /** Acknowledged At */
+            acknowledged_at?: string | null;
+            /** Last Acknowledged Version */
+            last_acknowledged_version?: number | null;
+            /** Can Acknowledge */
+            can_acknowledge: boolean;
+        };
+        /** LecturerListOut */
+        LecturerListOut: {
+            /** Lecturers */
+            lecturers: components["schemas"]["LecturerOut"][];
+            totals: components["schemas"]["LecturerTotals"];
+        };
+        /** LecturerOut */
+        LecturerOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Email */
+            email: string;
+            /** Full Name */
+            full_name: string;
+            /** Department */
+            department?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "invited" | "deactivated";
+            /** Campaigns */
+            campaigns: number;
+            /** Live Campaigns */
+            live_campaigns: number;
+            /** Archived Campaigns */
+            archived_campaigns: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Login At */
+            last_login_at?: string | null;
+            /** Deactivated At */
+            deactivated_at?: string | null;
+            /**
+             * Invite Expires At
+             * @description Latest unused invitation, for invited accounts.
+             */
+            invite_expires_at?: string | null;
+            /**
+             * Invite Expired
+             * @default false
+             */
+            invite_expired: boolean;
+        };
+        /** LecturerTotals */
+        LecturerTotals: {
+            /** Lecturers */
+            lecturers: number;
+            /** Active */
+            active: number;
+            /** Invited */
+            invited: number;
+            /** Deactivated */
+            deactivated: number;
+            /** Campaigns */
+            campaigns: number;
+            /** Live Campaigns */
+            live_campaigns: number;
+        };
+        /** LecturerInviteOut */
+        LecturerInviteOut: {
+            lecturer: components["schemas"]["LecturerOut"];
+            invite: components["schemas"]["LecturerInvitationOut"];
+        };
+        /** LecturerInvitationOut */
+        LecturerInvitationOut: {
+            /** Email */
+            email: string;
+            /** Created */
+            created: boolean;
+            /** Needs Activation */
+            needs_activation: boolean;
+            /**
+             * Dev Link
+             * @description Only while EMAIL_BACKEND=console: copy it instead of an email.
+             */
+            dev_link?: string | null;
+        };
+        /** LecturerInviteIn */
+        LecturerInviteIn: {
+            /** Full Name */
+            full_name: string;
+            /** Email */
+            email: string;
+            /** Department */
+            department?: string | null;
+        };
+        /** LecturerActionOut */
+        LecturerActionOut: {
+            lecturer: components["schemas"]["LecturerOut"];
+            /** Changed */
+            changed: boolean;
+            /** Message */
+            message: string;
+            /**
+             * Sessions Revoked
+             * @default 0
+             */
+            sessions_revoked: number;
+            invite?: components["schemas"]["LecturerInvitationOut"] | null;
+        };
+        /** LecturerActionIn */
+        LecturerActionIn: {
+            /** Reason */
+            reason?: string | null;
+        };
+        /** SystemStatusOut */
+        SystemStatusOut: {
+            /** Environment */
+            environment: string;
+            /** Python Version */
+            python_version: string;
+            ai: components["schemas"]["AIConfigOut"];
+            database: components["schemas"]["DatabaseOut"];
+            storage: components["schemas"]["ComponentOut"];
+            email: components["schemas"]["ComponentOut"];
+            embeddings: components["schemas"]["EmbeddingsOut"];
+            events: components["schemas"]["EventsOut"];
+            /** Jobs */
+            jobs: {
+                [key: string]: number;
+            };
+            /** Users */
+            users: {
+                [key: string]: number;
+            };
+            /** Campaigns */
+            campaigns: number;
+            /** Live Campaigns */
+            live_campaigns: number;
+            /** Sdk Versions */
+            sdk_versions: {
+                [key: string]: string | null;
+            };
+            /**
+             * Warnings
+             * @description Deployment settings that are unsafe for a real cohort.
+             */
+            warnings: string[];
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+        };
         /**
          * AIConfigOut
          * @description Which model plays the Coach and which plays the Judge (NFR3: different families).
@@ -1773,13 +2329,143 @@ export interface components {
             /** Errors */
             errors: string[];
         };
-        /** AIConnectionTestIn */
-        AIConnectionTestIn: {
+        /** AIRoleOut */
+        AIRoleOut: {
+            /** Provider */
+            provider: string;
+            /** Model */
+            model: string;
+            /** Fallback Model */
+            fallback_model?: string | null;
+            /** Family */
+            family: string;
+            /** Effort */
+            effort?: string | null;
+            /** Concurrency */
+            concurrency: number;
+            /** Has Key */
+            has_key: boolean;
+            /** Label */
+            label: string;
+        };
+        /** ComponentOut */
+        ComponentOut: {
+            /** Backend */
+            backend: string;
+            /** Ok */
+            ok: boolean;
+            /** Detail */
+            detail?: string | null;
+        };
+        /** DatabaseOut */
+        DatabaseOut: {
+            /** Ok */
+            ok: boolean;
+            /** Postgres Version */
+            postgres_version?: string | null;
+            /** Pgvector Version */
+            pgvector_version?: string | null;
+            /** Database */
+            database?: string | null;
+            /** Error */
+            error?: string | null;
+        };
+        /** EmbeddingsOut */
+        EmbeddingsOut: {
+            /** Model */
+            model: string;
+            /** Dimension */
+            dimension: number;
             /**
-             * Role
+             * Loaded
+             * @description None when the retrieval module is not installed yet.
+             */
+            loaded?: boolean | null;
+            /** Detail */
+            detail?: string | null;
+        };
+        /**
+         * EventsOut
+         * @description Live updates. Since the Flask port browsers poll GET /campaigns/{id}/pulse, so there
+         *     is no listener or open connection any more: `listening` is always true and
+         *     `subscribers` always 0 (kept so older clients keep working).
+         */
+        EventsOut: {
+            /** Listening */
+            listening: boolean;
+            /** Subscribers */
+            subscribers: number;
+            /**
+             * Mode
+             * @description How browsers receive live updates: 'polling' (the pulse endpoint).
+             * @default polling
+             */
+            mode: string;
+        };
+        /**
+         * OutboxOut
+         * @description Messages that were not delivered by email: everything while EMAIL_BACKEND=console,
+         *     and messages waiting for or given up by the email worker otherwise. Newest first, at
+         *     most 100. They are kept in the database (encrypted) for `retention_days` days, so they
+         *     survive restarts and are the same on every API server.
+         */
+        OutboxOut: {
+            /** Backend */
+            backend: string;
+            /** Retention Days */
+            retention_days: number;
+            /** Messages */
+            messages: components["schemas"]["OutboxMessageOut"][];
+        };
+        /** OutboxMessageOut */
+        OutboxMessageOut: {
+            /** To */
+            to: string;
+            /** Subject */
+            subject: string;
+            /**
+             * Kind
              * @enum {string}
              */
-            role: "coach" | "judge";
+            kind: "invite" | "verify_email" | "reset_password" | "notice";
+            /**
+             * Status
+             * @description console: never sent (no email service); queued: waiting for the email worker; failed: the email service refused it after the last attempt.
+             * @enum {string}
+             */
+            status: "console" | "queued" | "failed";
+            /**
+             * Link
+             * @description The invitation, verification or reset link in the message. Null while the message is still queued, and always null for the password-reset link of a staff account (see link_withheld).
+             */
+            link?: string | null;
+            /**
+             * Link Withheld
+             * @description True for a lecturer's or administrator's password-reset link, which is never shown.
+             * @default false
+             */
+            link_withheld: boolean;
+            /**
+             * Note
+             * @description Why the link is not shown, or what the status means.
+             */
+            note?: string | null;
+            /**
+             * Attempts
+             * @description Delivery attempts made by the email worker.
+             * @default 0
+             */
+            attempts: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Error
+             * @description Why a real email backend could not send it (null in console mode).
+             */
+            error?: string | null;
         };
         /**
          * AIConnectionTestOut
@@ -1808,372 +2494,270 @@ export interface components {
             /** Note */
             note?: string | null;
         };
-        /** AIRoleOut */
-        AIRoleOut: {
-            /** Provider */
-            provider: string;
-            /** Model */
-            model: string;
-            /** Fallback Model */
-            fallback_model?: string | null;
-            /** Family */
-            family: string;
-            /** Effort */
-            effort?: string | null;
-            /** Concurrency */
-            concurrency: number;
-            /** Has Key */
-            has_key: boolean;
-            /** Label */
-            label: string;
-        };
-        /** AcceptInviteIn */
-        AcceptInviteIn: {
+        /** AIConnectionTestIn */
+        AIConnectionTestIn: {
             /**
-             * Full Name
-             * @description Leave empty to keep the name the inviter typed.
-             */
-            full_name?: string | null;
-            /** Password */
-            password: string;
-        };
-        /** Agreement */
-        Agreement: {
-            /** Available */
-            available: boolean;
-            /** Run Id */
-            run_id: string | null;
-            /** Marked Items */
-            marked_items: number;
-            /** Paired Items */
-            paired_items: number;
-            overall_kappa: components["schemas"]["StatOut"];
-            /** Overall Label */
-            overall_label: string;
-            /** @description ICC(2,1) on score / max_score, lecturer and AI as the two raters. */
-            icc: components["schemas"]["StatOut"];
-            /** @description Spearman rho between the lecturer's and the AI's submission totals. */
-            ranking: components["schemas"]["StatOut"];
-            /** Criteria */
-            criteria: components["schemas"]["CriterionAgreement"][];
-            /** Note */
-            note: string | null;
-        };
-        /**
-         * AskRequest
-         * @description 'Explain a requirement' (FR10).
-         */
-        AskRequest: {
-            /**
-             * Question
-             * @description One question about the brief or the rubric, 1-800 characters.
-             */
-            question: string;
-        };
-        /** AskResponse */
-        AskResponse: {
-            /**
-             * Session Id
-             * Format: uuid
-             */
-            session_id: string;
-            /**
-             * Mode
-             * @default ask
-             * @constant
-             */
-            mode: "ask";
-            /** Question */
-            question: string;
-            /**
-             * Status
+             * Role
              * @enum {string}
              */
-            status: "completed" | "refused";
-            /** Answer */
-            answer?: string | null;
-            /** Rubric Quote */
-            rubric_quote?: string | null;
-            /** Brief Quote */
-            brief_quote?: string | null;
-            /** Refused */
-            refused: boolean;
-            refusal?: components["schemas"]["RefusalOut"] | null;
-            /** Refusal Message */
-            refusal_message?: string | null;
-            /**
-             * Withheld
-             * @description True when the answer broke the Coach's rules and was not shown.
-             * @default false
-             */
-            withheld: boolean;
-            /** Withheld Note */
-            withheld_note?: string | null;
-            /**
-             * Boundary Note
-             * @default The Coach will not draft text for you. It quotes the rubric and tells you what is missing.
-             */
-            boundary_note: string;
-            model: components["schemas"]["CoachModelInfo"];
-            /** Prompt Version */
-            prompt_version: string;
-            /** Latency Ms */
-            latency_ms: number;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            limits: components["schemas"]["CoachLimits"];
+            role: "coach" | "judge";
         };
-        /**
-         * AuditEntryOut
-         * @description One hash-chained audit entry. `summary` is a plain-English sentence for the timeline;
-         *     `payload` keeps the exact data that was hashed.
-         */
-        AuditEntryOut: {
-            /** Id */
-            id: number;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Action */
-            action: string;
-            /** Summary */
-            summary: string;
-            /** Actor User Id */
-            actor_user_id: string | null;
-            /** Actor Name */
-            actor_name: string | null;
-            /** Actor Role */
-            actor_role: string | null;
-            /** Entity Type */
-            entity_type: string | null;
-            /** Entity Id */
-            entity_id: string | null;
-            /** Payload */
-            payload: {
-                [key: string]: unknown;
-            };
-            /** Prev Hash */
-            prev_hash: string;
-            /** Hash */
-            hash: string;
+        /** CampaignList */
+        CampaignList: {
+            /** Campaigns */
+            campaigns: components["schemas"]["CampaignListItem"][];
         };
-        /** AuditPage */
-        AuditPage: {
-            /** Entries */
-            entries: components["schemas"]["AuditEntryOut"][];
-            /** Has More */
-            has_more: boolean;
+        /** CampaignListItem */
+        CampaignListItem: {
             /**
-             * Next Before Id
-             * @description Pass as before_id to load the next (older) page.
-             */
-            next_before_id?: number | null;
-        };
-        /**
-         * AuditVerifyOut
-         * @description Result of recomputing every hash in the lecturer's chain. The chain covers all of the
-         *     lecturer's campaigns, so one edited row anywhere is detected.
-         */
-        AuditVerifyOut: {
-            /** Intact */
-            intact: boolean;
-            /** Checked */
-            checked: number;
-            /** First Broken Id */
-            first_broken_id: number | null;
-            /** Campaign Entries */
-            campaign_entries: number;
-            /**
-             * Checked At
-             * Format: date-time
-             */
-            checked_at: string;
-            /** Message */
-            message: string;
-        };
-        /**
-         * AwardUpdate
-         * @description PUT replaces both editable fields: send the current note to keep it.
-         */
-        AwardUpdate: {
-            /** Final Award */
-            final_award: ("1st" | "2nd" | "3rd" | "funding_prize") | null;
-            /** Adjustment Note */
-            adjustment_note?: string | null;
-        };
-        /** AwardsOut */
-        AwardsOut: {
-            /**
-             * Campaign Id
+             * Id
              * Format: uuid
              */
-            campaign_id: string;
-            /** Campaign Status */
-            campaign_status: string;
-            /** Published At */
-            published_at: string | null;
-            /** Rows */
-            rows: components["schemas"]["ProposalRow"][];
+            id: string;
+            /** Title */
+            title: string;
+            /** Module Code */
+            module_code: string | null;
+            /** Description */
+            description: string;
+            status: components["schemas"]["CampaignStatus"];
+            /** Status Label */
+            status_label: string;
+            /** Opens At */
+            opens_at: string | null;
+            /** Closes At */
+            closes_at: string | null;
+            /** Days Left */
+            days_left: number | null;
+            /** Lecturer Name */
+            lecturer_name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            stats?: components["schemas"]["CampaignStats"] | null;
+            viewer?: components["schemas"]["CampaignListViewer"] | null;
         };
-        /** BackedTeamResult */
-        BackedTeamResult: {
+        /** CampaignListViewer */
+        CampaignListViewer: {
+            /** Role */
+            role: string;
             /** Team Id */
-            team_id: string | null;
-            /** Display Name */
-            display_name: string;
-            /** My Investment */
-            my_investment: number;
-            /** Award */
-            award: ("1st" | "2nd" | "3rd" | "funding_prize") | null;
+            team_id?: string | null;
+            /** Team Name */
+            team_name?: string | null;
+            /** Team Code */
+            team_code?: string | null;
+            /** Wallet Id */
+            wallet_id?: string | null;
+            /** Balance */
+            balance?: number | null;
+            /** Invested */
+            invested?: number | null;
+            /** Notice Acknowledged */
+            notice_acknowledged: boolean;
+        };
+        /** CampaignStats */
+        CampaignStats: {
+            /** Teams */
+            teams: number;
+            /** Students */
+            students: number;
+            /** Investors */
+            investors: number;
+            /** Raised */
+            raised: number;
+            /** Proposals Ready */
+            proposals_ready: number;
+            /** Submissions */
+            submissions: number;
+        };
+        /**
+         * CampaignStatus
+         * @description Campaign lifecycle (IR Figure 3). Every transition is triggered by the lecturer.
+         * @enum {string}
+         */
+        CampaignStatus: "draft" | "open" | "funding" | "locked" | "review" | "published" | "archived";
+        /**
+         * CampaignDetail
+         * @description GET /campaigns/{id}. Participants receive the rules they play by (FR32 transparency)
+         *     and the data notice (FR33); `manage` is present only for the owning lecturer.
+         */
+        CampaignDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /** Module Code */
+            module_code: string | null;
+            /** Description */
+            description: string;
+            status: components["schemas"]["CampaignStatus"];
+            /** Status Label */
+            status_label: string;
+            /** Status Description */
+            status_description: string;
+            /** Opens At */
+            opens_at: string | null;
+            /** Closes At */
+            closes_at: string | null;
+            /** Days Left */
+            days_left: number | null;
+            /** Lecturer Name */
+            lecturer_name: string;
+            /** Student Opening Balance */
+            student_opening_balance: number;
+            /** Investor Opening Balance */
+            investor_opening_balance: number;
+            /** Investment Cap */
+            investment_cap: number;
+            /** Min Distinct Allocations */
+            min_distinct_allocations: number;
+            /** Exclude Incomplete Wallets */
+            exclude_incomplete_wallets: boolean;
+            scoring_mode: components["schemas"]["ScoringMode"];
+            /** Rubric Weight */
+            rubric_weight: number;
+            /** Funding Weight */
+            funding_weight: number;
+            funding_visibility: components["schemas"]["FundingVisibility"];
+            backer_visibility: components["schemas"]["BackerVisibility"];
+            /** Anonymised Display */
+            anonymised_display: boolean;
+            /** External Investors Enabled */
+            external_investors_enabled: boolean;
+            /** Data Notice */
+            data_notice: string;
+            /** Retention Days */
+            retention_days: number;
+            /** Settings Version */
+            settings_version: number;
+            timeline: components["schemas"]["CampaignTimeline"];
+            viewer: components["schemas"]["CampaignViewer"];
+            manage?: components["schemas"]["CampaignManage"] | null;
         };
         /**
          * BackerVisibility
          * @enum {string}
          */
         BackerVisibility: "lecturer_only" | "team" | "everyone";
-        /** BlindCriterion */
-        BlindCriterion: {
+        /**
+         * CampaignManage
+         * @description Lecturer-only part of the campaign detail.
+         */
+        CampaignManage: {
+            /** Funding Threshold */
+            funding_threshold: number;
+            /** Show Ranking To Participants */
+            show_ranking_to_participants: boolean;
+            /** Coach Hourly Limit */
+            coach_hourly_limit: number;
+            /** Cloned From Id */
+            cloned_from_id: string | null;
             /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Code */
-            code: string;
-            /** Title */
-            title: string;
-            /** Descriptor */
-            descriptor: string;
-            /** Max Score */
-            max_score: number;
-            /** Levels */
-            levels: {
-                [key: string]: unknown;
-            }[];
-        };
-        /** BlindMark */
-        BlindMark: {
-            /**
-             * Criterion Id
-             * Format: uuid
-             */
-            criterion_id: string;
-            /** Score */
-            score: number;
-            /** Note */
-            note: string | null;
-        };
-        /** BlindMarking */
-        BlindMarking: {
-            /** Criteria */
-            criteria: components["schemas"]["BlindCriterion"][];
-            /** Submissions */
-            submissions: components["schemas"]["BlindSubmission"][];
-            /** Marked Items */
-            marked_items: number;
-            /** Total Items */
-            total_items: number;
-        };
-        /** BlindSubmission */
-        BlindSubmission: {
-            /**
-             * Submission Id
-             * Format: uuid
-             */
-            submission_id: string;
-            /**
-             * Label
-             * @description Neutral label ('Proposal 3'): team names are hidden to keep marking blind.
-             */
-            label: string;
-            /** Word Count */
-            word_count: number | null;
-            /** Proposal Text */
-            proposal_text: string;
-            /** Marks */
-            marks: components["schemas"]["BlindMark"][];
-        };
-        /** Body_upload_brief_api_campaigns__campaign_id__brief_post */
-        Body_upload_brief_api_campaigns__campaign_id__brief_post: {
-            /**
-             * File
-             * @description The document (.pdf, .docx, .txt or .md).
-             */
-            file: string;
-        };
-        /** Body_upload_proposal_api_teams__team_id__submission_proposal_post */
-        Body_upload_proposal_api_teams__team_id__submission_proposal_post: {
-            /**
-             * File
-             * @description The proposal (.pdf or .docx).
-             */
-            file: string;
-        };
-        /** Body_upload_rubric_api_campaigns__campaign_id__rubric_post */
-        Body_upload_rubric_api_campaigns__campaign_id__rubric_post: {
-            /**
-             * File
-             * @description The document (.pdf, .docx, .txt or .md).
-             */
-            file: string;
-        };
-        /** Body_upload_slides_api_teams__team_id__submission_slides_post */
-        Body_upload_slides_api_teams__team_id__submission_slides_post: {
-            /**
-             * File
-             * @description The slides (.pdf, .ppt or .pptx).
-             */
-            file: string;
-        };
-        /** BriefOut */
-        BriefOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Version No */
-            version_no: number;
-            /** Status */
-            status: string;
-            /** Source Filename */
-            source_filename: string | null;
-            /**
-             * Uploaded At
+             * Updated At
              * Format: date-time
              */
-            uploaded_at: string;
-            /** Text */
-            text: string;
-            /** Sections */
-            sections: components["schemas"]["BriefSection"][];
-            /** Download Url */
-            download_url?: string | null;
+            updated_at: string;
+            /** Reason Required */
+            reason_required: boolean;
+            /** Locked Fields */
+            locked_fields: string[];
+            /** Locks */
+            locks: components["schemas"]["FieldLock"][];
+            /** Transitions */
+            transitions: components["schemas"]["TransitionOption"][];
+            /** Funding Weight Note */
+            funding_weight_note?: string | null;
         };
-        /** BriefSection */
-        BriefSection: {
-            /** Heading */
-            heading: string | null;
-            /** Char Start */
-            char_start: number;
-            /** Char End */
-            char_end: number;
-        };
-        /** BriefView */
-        BriefView: {
+        /**
+         * CampaignTimeline
+         * @description When the campaign last entered each lifecycle state (full history is in the audit log).
+         */
+        CampaignTimeline: {
             /**
-             * Campaign Id
-             * Format: uuid
+             * Created At
+             * Format: date-time
              */
-            campaign_id: string;
-            /** Can Edit */
-            can_edit: boolean;
-            brief: components["schemas"]["BriefOut"] | null;
+            created_at: string;
+            /** Opened At */
+            opened_at: string | null;
+            /** Funding Started At */
+            funding_started_at: string | null;
+            /** Locked At */
+            locked_at: string | null;
+            /** Review Started At */
+            review_started_at: string | null;
+            /** Published At */
+            published_at: string | null;
+            /** Archived At */
+            archived_at: string | null;
+        };
+        /**
+         * CampaignViewer
+         * @description Who is looking at the campaign and what they hold in it.
+         */
+        CampaignViewer: {
+            /** Role */
+            role: string;
+            /** Is Owner */
+            is_owner: boolean;
+            /** Team Id */
+            team_id?: string | null;
+            /** Team Name */
+            team_name?: string | null;
+            /** Team Code */
+            team_code?: string | null;
+            /** Wallet Id */
+            wallet_id?: string | null;
+            /** Notice Version */
+            notice_version: number;
+            /** Notice Acknowledged */
+            notice_acknowledged: boolean;
+        };
+        /** FieldLock */
+        FieldLock: {
+            /** Fields */
+            fields: string[];
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * FundingVisibility
+         * @enum {string}
+         */
+        FundingVisibility: "live" | "lecturer_only" | "revealed_at_close" | "hidden_until_threshold";
+        /**
+         * ScoringMode
+         * @enum {string}
+         */
+        ScoringMode: "graded" | "separate_prize";
+        /**
+         * TransitionOption
+         * @description One lifecycle move the lecturer can make from the current state, with the reasons
+         *     it is blocked right now (so the interface can explain a disabled button).
+         */
+        TransitionOption: {
+            to: components["schemas"]["CampaignStatus"];
+            /** Label */
+            label: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "advance" | "reopen" | "archive";
+            /** Allowed */
+            allowed: boolean;
+            /** Requires Reason */
+            requires_reason: boolean;
+            /** Problems */
+            problems?: string[];
+            /** Warnings */
+            warnings?: string[];
         };
         /**
          * CampaignCreate
@@ -2270,225 +2854,25 @@ export interface components {
              */
             data_notice?: string | null;
         };
-        /**
-         * CampaignDetail
-         * @description GET /campaigns/{id}. Participants receive the rules they play by (FR32 transparency)
-         *     and the data notice (FR33); `manage` is present only for the owning lecturer.
-         */
-        CampaignDetail: {
+        /** CampaignUpdateResult */
+        CampaignUpdateResult: {
+            campaign: components["schemas"]["CampaignDetail"];
             /**
-             * Id
-             * Format: uuid
+             * Changes
+             * @description field -> [old value, new value]
              */
-            id: string;
-            /** Title */
-            title: string;
-            /** Module Code */
-            module_code: string | null;
-            /** Description */
-            description: string;
-            status: components["schemas"]["CampaignStatus"];
-            /** Status Label */
-            status_label: string;
-            /** Status Description */
-            status_description: string;
-            /** Opens At */
-            opens_at: string | null;
-            /** Closes At */
-            closes_at: string | null;
-            /** Days Left */
-            days_left: number | null;
-            /** Lecturer Name */
-            lecturer_name: string;
-            /** Student Opening Balance */
-            student_opening_balance: number;
-            /** Investor Opening Balance */
-            investor_opening_balance: number;
-            /** Investment Cap */
-            investment_cap: number;
-            /** Min Distinct Allocations */
-            min_distinct_allocations: number;
-            /** Exclude Incomplete Wallets */
-            exclude_incomplete_wallets: boolean;
-            scoring_mode: components["schemas"]["ScoringMode"];
-            /** Rubric Weight */
-            rubric_weight: number;
-            /** Funding Weight */
-            funding_weight: number;
-            funding_visibility: components["schemas"]["FundingVisibility"];
-            backer_visibility: components["schemas"]["BackerVisibility"];
-            /** Anonymised Display */
-            anonymised_display: boolean;
-            /** External Investors Enabled */
-            external_investors_enabled: boolean;
-            /** Data Notice */
-            data_notice: string;
-            /** Retention Days */
-            retention_days: number;
+            changes: {
+                [key: string]: unknown[];
+            };
             /** Settings Version */
             settings_version: number;
-            timeline: components["schemas"]["CampaignTimeline"];
-            viewer: components["schemas"]["CampaignViewer"];
-            manage?: components["schemas"]["CampaignManage"] | null;
-        };
-        /** CampaignList */
-        CampaignList: {
-            /** Campaigns */
-            campaigns: components["schemas"]["CampaignListItem"][];
-        };
-        /** CampaignListItem */
-        CampaignListItem: {
             /**
-             * Id
-             * Format: uuid
+             * Wallets Updated
+             * @default 0
              */
-            id: string;
-            /** Title */
-            title: string;
-            /** Module Code */
-            module_code: string | null;
-            /** Description */
-            description: string;
-            status: components["schemas"]["CampaignStatus"];
-            /** Status Label */
-            status_label: string;
-            /** Opens At */
-            opens_at: string | null;
-            /** Closes At */
-            closes_at: string | null;
-            /** Days Left */
-            days_left: number | null;
-            /** Lecturer Name */
-            lecturer_name: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            stats?: components["schemas"]["CampaignStats"] | null;
-            viewer?: components["schemas"]["CampaignListViewer"] | null;
-        };
-        /** CampaignListViewer */
-        CampaignListViewer: {
-            /** Role */
-            role: string;
-            /** Team Id */
-            team_id?: string | null;
-            /** Team Name */
-            team_name?: string | null;
-            /** Team Code */
-            team_code?: string | null;
-            /** Wallet Id */
-            wallet_id?: string | null;
-            /** Balance */
-            balance?: number | null;
-            /** Invested */
-            invested?: number | null;
-            /** Notice Acknowledged */
-            notice_acknowledged: boolean;
-        };
-        /**
-         * CampaignManage
-         * @description Lecturer-only part of the campaign detail.
-         */
-        CampaignManage: {
-            /** Funding Threshold */
-            funding_threshold: number;
-            /** Show Ranking To Participants */
-            show_ranking_to_participants: boolean;
-            /** Coach Hourly Limit */
-            coach_hourly_limit: number;
-            /** Cloned From Id */
-            cloned_from_id: string | null;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-            /** Reason Required */
-            reason_required: boolean;
-            /** Locked Fields */
-            locked_fields: string[];
-            /** Locks */
-            locks: components["schemas"]["FieldLock"][];
-            /** Transitions */
-            transitions: components["schemas"]["TransitionOption"][];
-            /** Funding Weight Note */
-            funding_weight_note?: string | null;
-        };
-        /** CampaignOverview */
-        CampaignOverview: {
-            /**
-             * Campaign Id
-             * Format: uuid
-             */
-            campaign_id: string;
-            /** Title */
-            title: string;
-            status: components["schemas"]["CampaignStatus"];
-            /** Status Label */
-            status_label: string;
-            /** Days Left */
-            days_left: number | null;
-            /** Opens At */
-            opens_at: string | null;
-            /** Closes At */
-            closes_at: string | null;
-            stats: components["schemas"]["OverviewStats"];
-            /** Checklist */
-            checklist: components["schemas"]["ChecklistItem"][];
-            /** Checklist Done */
-            checklist_done: number;
-            /** Checklist Total */
-            checklist_total: number;
-            /** Funding By Team */
-            funding_by_team: components["schemas"]["TeamFunding"][];
-            wallet_completion: components["schemas"]["WalletCompletion"];
-            next_step?: components["schemas"]["NextStep"] | null;
-        };
-        /** CampaignStats */
-        CampaignStats: {
-            /** Teams */
-            teams: number;
-            /** Students */
-            students: number;
-            /** Investors */
-            investors: number;
-            /** Raised */
-            raised: number;
-            /** Proposals Ready */
-            proposals_ready: number;
-            /** Submissions */
-            submissions: number;
-        };
-        /**
-         * CampaignStatus
-         * @description Campaign lifecycle (IR Figure 3). Every transition is triggered by the lecturer.
-         * @enum {string}
-         */
-        CampaignStatus: "draft" | "open" | "funding" | "locked" | "review" | "published" | "archived";
-        /**
-         * CampaignTimeline
-         * @description When the campaign last entered each lifecycle state (full history is in the audit log).
-         */
-        CampaignTimeline: {
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Opened At */
-            opened_at: string | null;
-            /** Funding Started At */
-            funding_started_at: string | null;
-            /** Locked At */
-            locked_at: string | null;
-            /** Review Started At */
-            review_started_at: string | null;
-            /** Published At */
-            published_at: string | null;
-            /** Archived At */
-            archived_at: string | null;
+            wallets_updated: number;
+            /** Warnings */
+            warnings?: string[];
         };
         /**
          * CampaignUpdate
@@ -2540,47 +2924,1164 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
-        /** CampaignUpdateResult */
-        CampaignUpdateResult: {
+        /** TransitionResult */
+        TransitionResult: {
             campaign: components["schemas"]["CampaignDetail"];
-            /**
-             * Changes
-             * @description field -> [old value, new value]
-             */
-            changes: {
-                [key: string]: unknown[];
-            };
-            /** Settings Version */
-            settings_version: number;
-            /**
-             * Wallets Updated
-             * @default 0
-             */
-            wallets_updated: number;
+            from_status: components["schemas"]["CampaignStatus"];
+            to_status: components["schemas"]["CampaignStatus"];
             /** Warnings */
             warnings?: string[];
+            /**
+             * Stale Judge Runs
+             * @default 0
+             */
+            stale_judge_runs: number;
+            /**
+             * Cancelled Judge Runs
+             * @description Queued, running or waiting judging runs cancelled by a reopen or an archive.
+             * @default 0
+             */
+            cancelled_judge_runs: number;
+        };
+        /** TransitionRequest */
+        TransitionRequest: {
+            to: components["schemas"]["CampaignStatus"];
+            /** Reason */
+            reason?: string | null;
+        };
+        /** CloneResult */
+        CloneResult: {
+            campaign: components["schemas"]["CampaignDetail"];
+            copied: components["schemas"]["CloneCopied"];
+        };
+        /** CloneCopied */
+        CloneCopied: {
+            /** Rubric */
+            rubric: boolean;
+            /** Criteria */
+            criteria: number;
+            /** Rubric Chunks */
+            rubric_chunks: number;
+            /** Brief */
+            brief: boolean;
+            /** Brief Chunks */
+            brief_chunks: number;
+            /** Files */
+            files: number;
+        };
+        /** CloneRequest */
+        CloneRequest: {
+            /** Title */
+            title: string;
+        };
+        /** CampaignOverview */
+        CampaignOverview: {
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /** Title */
+            title: string;
+            status: components["schemas"]["CampaignStatus"];
+            /** Status Label */
+            status_label: string;
+            /** Days Left */
+            days_left: number | null;
+            /** Opens At */
+            opens_at: string | null;
+            /** Closes At */
+            closes_at: string | null;
+            stats: components["schemas"]["OverviewStats"];
+            /** Checklist */
+            checklist: components["schemas"]["ChecklistItem"][];
+            /** Checklist Done */
+            checklist_done: number;
+            /** Checklist Total */
+            checklist_total: number;
+            /** Funding By Team */
+            funding_by_team: components["schemas"]["TeamFunding"][];
+            wallet_completion: components["schemas"]["WalletCompletion"];
+            next_step?: components["schemas"]["NextStep"] | null;
+        };
+        /** ChecklistItem */
+        ChecklistItem: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /** Done */
+            done: boolean;
+            /** Hint */
+            hint: string;
+            action?: components["schemas"]["StepAction"] | null;
+        };
+        /** KindCompletion */
+        KindCompletion: {
+            /** Total */
+            total: number;
+            /** Complete */
+            complete: number;
+        };
+        /** NextStep */
+        NextStep: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /** Text */
+            text: string;
+            action?: components["schemas"]["StepAction"] | null;
+        };
+        /** OverviewStats */
+        OverviewStats: {
+            /** Teams */
+            teams: number;
+            /** Students */
+            students: number;
+            /** Investors */
+            investors: number;
+            /**
+             * Raised
+             * @description Net virtual dollars currently invested across all teams.
+             */
+            raised: number;
+            /**
+             * Investments
+             * @description Investments placed and not withdrawn.
+             */
+            investments: number;
+            /** Proposals Ready */
+            proposals_ready: number;
+            /** Submissions */
+            submissions: number;
+            /**
+             * Unspent
+             * @description Virtual dollars still unspent in every active wallet.
+             */
+            unspent: number;
+            /**
+             * Investor Unspent
+             * @description Unspent virtual dollars of external investors (the investor pool).
+             */
+            investor_unspent: number;
+        };
+        /** StepAction */
+        StepAction: {
+            /** Label */
+            label: string;
+            /**
+             * Target
+             * @description Where the interface should take the lecturer, e.g. rubric, teams, controls.
+             */
+            target: string;
         };
         /**
-         * CampaignViewer
-         * @description Who is looking at the campaign and what they hold in it.
+         * TeamFunding
+         * @description FR21: listed alphabetically with no rank or medal, even for the lecturer.
          */
-        CampaignViewer: {
-            /** Role */
-            role: string;
-            /** Is Owner */
-            is_owner: boolean;
-            /** Team Id */
-            team_id?: string | null;
-            /** Team Name */
-            team_name?: string | null;
-            /** Team Code */
-            team_code?: string | null;
-            /** Wallet Id */
-            wallet_id?: string | null;
-            /** Notice Version */
-            notice_version: number;
-            /** Notice Acknowledged */
-            notice_acknowledged: boolean;
+        TeamFunding: {
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Name */
+            name: string;
+            /** Code */
+            code: string;
+            /** Color Index */
+            color_index: number;
+            /** Low Visibility */
+            low_visibility: boolean;
+            /** Total */
+            total: number;
+            /** Backers */
+            backers: number;
+            /** Investments */
+            investments: number;
+        };
+        /** WalletCompletion */
+        WalletCompletion: {
+            /** Total */
+            total: number;
+            /** Complete */
+            complete: number;
+            /** Percent */
+            percent: number;
+            /** Min Required */
+            min_required: number;
+            students: components["schemas"]["KindCompletion"];
+            investors: components["schemas"]["KindCompletion"];
+        };
+        /** RubricView */
+        RubricView: {
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /** Campaign Status */
+            campaign_status: string;
+            /**
+             * Can Edit
+             * @description The lecturer may upload/edit the rubric (draft or open campaigns).
+             */
+            can_edit: boolean;
+            rubric: components["schemas"]["RubricOut"] | null;
+        };
+        /** CriterionOut */
+        CriterionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Code */
+            code: string;
+            /** Title */
+            title: string;
+            /** Descriptor */
+            descriptor: string;
+            /** Max Score */
+            max_score: number;
+            /** Weight */
+            weight: number;
+            /** Position */
+            position: number;
+            /** Levels */
+            levels: components["schemas"]["LevelBand"][];
+            /**
+             * Char Start
+             * @description Descriptor span in canonical_text (set once confirmed).
+             */
+            char_start: number | null;
+            /** Char End */
+            char_end: number | null;
+        };
+        /** LevelBand */
+        LevelBand: {
+            /** Label */
+            label: string;
+            /** Min */
+            min?: number | null;
+            /** Max */
+            max?: number | null;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+        };
+        /** RubricOut */
+        RubricOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version No */
+            version_no: number;
+            /** Is Current */
+            is_current: boolean;
+            /**
+             * Status
+             * @description parsed (waiting for review) | confirmed
+             */
+            status: string;
+            /** Parse Method */
+            parse_method: string;
+            /** Source Filename */
+            source_filename: string | null;
+            /**
+             * Uploaded At
+             * Format: date-time
+             */
+            uploaded_at: string;
+            /** Confirmed At */
+            confirmed_at: string | null;
+            /** Criteria */
+            criteria: components["schemas"]["CriterionOut"][];
+            /**
+             * Quality Report
+             * @description Lecturer only.
+             */
+            quality_report?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Source Text
+             * @description Extracted upload text (lecturer only).
+             */
+            source_text?: string | null;
+            /** Canonical Text */
+            canonical_text?: string | null;
+            /** Download Url */
+            download_url?: string | null;
+        };
+        /** Body_upload_rubric_api_campaigns__campaign_id__rubric_post */
+        Body_upload_rubric_api_campaigns__campaign_id__rubric_post: {
+            /**
+             * File
+             * @description The document (.pdf, .docx, .txt or .md).
+             */
+            file: string;
+        };
+        /** CriteriaUpdate */
+        CriteriaUpdate: {
+            /** Criteria */
+            criteria: components["schemas"]["CriterionIn"][];
+        };
+        /** CriterionIn */
+        CriterionIn: {
+            /** Code */
+            code: string;
+            /** Title */
+            title: string;
+            /**
+             * Descriptor
+             * @default
+             */
+            descriptor: string;
+            /** Max Score */
+            max_score: number;
+            /**
+             * Weight
+             * @description Fraction (0.25 = 25%); blank = in proportion to marks.
+             */
+            weight?: number | null;
+            /** Levels */
+            levels?: components["schemas"]["LevelBand"][];
+        };
+        /** BriefView */
+        BriefView: {
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /** Can Edit */
+            can_edit: boolean;
+            brief: components["schemas"]["BriefOut"] | null;
+        };
+        /** BriefOut */
+        BriefOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version No */
+            version_no: number;
+            /** Status */
+            status: string;
+            /** Source Filename */
+            source_filename: string | null;
+            /**
+             * Uploaded At
+             * Format: date-time
+             */
+            uploaded_at: string;
+            /** Text */
+            text: string;
+            /** Sections */
+            sections: components["schemas"]["BriefSection"][];
+            /** Download Url */
+            download_url?: string | null;
+        };
+        /** BriefSection */
+        BriefSection: {
+            /** Heading */
+            heading: string | null;
+            /** Char Start */
+            char_start: number;
+            /** Char End */
+            char_end: number;
+        };
+        /** Body_upload_brief_api_campaigns__campaign_id__brief_post */
+        Body_upload_brief_api_campaigns__campaign_id__brief_post: {
+            /**
+             * File
+             * @description The document (.pdf, .docx, .txt or .md).
+             */
+            file: string;
+        };
+        /** TeamList */
+        TeamList: {
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /** Status */
+            status: string;
+            /** Can Edit */
+            can_edit: boolean;
+            /** Teams */
+            teams: components["schemas"]["TeamRow"][];
+        };
+        /** MemberOut */
+        MemberOut: {
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /** Full Name */
+            full_name: string;
+            /** Email */
+            email: string;
+            /** Role In Team */
+            role_in_team: string;
+            /** Activated */
+            activated: boolean;
+            /** Email Verified */
+            email_verified: boolean;
+            /**
+             * Joined At
+             * Format: date-time
+             */
+            joined_at: string;
+        };
+        /**
+         * SubmissionStatus
+         * @description What the team has handed in, read from its current submission version (FR7, FR8).
+         */
+        SubmissionStatus: {
+            /**
+             * Submission Id
+             * Format: uuid
+             */
+            submission_id: string;
+            /** Version No */
+            version_no: number;
+            /** Proposal */
+            proposal: boolean;
+            /** Proposal Filename */
+            proposal_filename: string | null;
+            /** Proposal Status */
+            proposal_status: string;
+            /** Proposal Word Count */
+            proposal_word_count: number | null;
+            /** Slides */
+            slides: boolean;
+            /** Slides Filename */
+            slides_filename: string | null;
+            /** Video */
+            video: boolean;
+            /**
+             * Submitted At
+             * Format: date-time
+             */
+            submitted_at: string;
+        };
+        /** TeamFundingOut */
+        TeamFundingOut: {
+            /** Total */
+            total: number | null;
+            /** Backers */
+            backers: number | null;
+            /** Investments */
+            investments: number;
+        };
+        /**
+         * TeamRow
+         * @description One row of the lecturer's team table.
+         */
+        TeamRow: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Code */
+            code: string;
+            /** Join Code */
+            join_code: string;
+            /** Idea */
+            idea: string;
+            /** Color Index */
+            color_index: number;
+            /** Low Visibility */
+            low_visibility: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Removed At */
+            removed_at?: string | null;
+            /** Members */
+            members: components["schemas"]["MemberOut"][];
+            submission?: components["schemas"]["SubmissionStatus"] | null;
+            funding: components["schemas"]["TeamFundingOut"];
+        };
+        /** TeamFormResult */
+        TeamFormResult: {
+            team: components["schemas"]["TeamRow"];
+            /** Invites */
+            invites: components["schemas"]["InviteOut"][];
+        };
+        /**
+         * InviteOut
+         * @description An invitation (new account) or notification (existing account) that was queued.
+         *     `dev_link` is filled only with the console email backend (no email service yet).
+         */
+        InviteOut: {
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /** Email */
+            email: string;
+            /** Full Name */
+            full_name: string;
+            /** Created */
+            created: boolean;
+            /** Needs Activation */
+            needs_activation: boolean;
+            /** Dev Link */
+            dev_link?: string | null;
+        };
+        /** TeamFormRequest */
+        TeamFormRequest: {
+            /** Name */
+            name: string;
+            /**
+             * Member Emails
+             * @description University emails; the first is the team lead (1-10).
+             */
+            member_emails: string[];
+            /**
+             * Idea
+             * @description One line, at most 160 characters.
+             * @default
+             */
+            idea: string;
+        };
+        /** TeamRenameRequest */
+        TeamRenameRequest: {
+            /** Name */
+            name: string;
+        };
+        /** TeamRemoveResult */
+        TeamRemoveResult: {
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Name */
+            name: string;
+            /** Refunded Investments */
+            refunded_investments: number;
+            /** Refunded Amount */
+            refunded_amount: number;
+            /** Members Removed */
+            members_removed: number;
+        };
+        /** MemberResult */
+        MemberResult: {
+            team: components["schemas"]["TeamRow"];
+            invite?: components["schemas"]["InviteOut"] | null;
+        };
+        /** MemberAddRequest */
+        MemberAddRequest: {
+            /** Email */
+            email: string;
+        };
+        /** JoinCodeOut */
+        JoinCodeOut: {
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Join Code */
+            join_code: string;
+        };
+        /**
+         * TeamRoom
+         * @description GET /teams/{id}/room: the private project room header (FR6), members and lecturer only.
+         */
+        TeamRoom: {
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Name */
+            name: string;
+            /** Code */
+            code: string;
+            /** Join Code */
+            join_code: string;
+            /** Color Index */
+            color_index: number;
+            /** Low Visibility */
+            low_visibility: boolean;
+            /** Viewer Role */
+            viewer_role: string;
+            pitch: components["schemas"]["PitchCard"];
+            /** Members */
+            members: components["schemas"]["RoomMember"][];
+            campaign: components["schemas"]["RoomCampaign"];
+            submission?: components["schemas"]["SubmissionStatus"] | null;
+            permissions: components["schemas"]["RoomPermissions"];
+        };
+        /** PitchCard */
+        PitchCard: {
+            /** Idea */
+            idea: string;
+            /** Summary */
+            summary: string;
+            /** Highlights */
+            highlights: string[];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** RoomCampaign */
+        RoomCampaign: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /** Status */
+            status: string;
+            /** Status Label */
+            status_label: string;
+            /** Opens At */
+            opens_at: string | null;
+            /** Closes At */
+            closes_at: string | null;
+            /** Days Left */
+            days_left: number | null;
+            /** Lecturer Name */
+            lecturer_name: string;
+            /** Anonymised Display */
+            anonymised_display: boolean;
+            /** External Investors Enabled */
+            external_investors_enabled: boolean;
+        };
+        /** RoomMember */
+        RoomMember: {
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /** Full Name */
+            full_name: string;
+            /** Email */
+            email: string;
+            /** Role In Team */
+            role_in_team: string;
+            /** Is Me */
+            is_me: boolean;
+            /** Activated */
+            activated: boolean;
+        };
+        /** RoomPermissions */
+        RoomPermissions: {
+            /** Can Edit Pitch */
+            can_edit_pitch: boolean;
+            /** Can Set Low Visibility */
+            can_set_low_visibility: boolean;
+            /** Can Upload */
+            can_upload: boolean;
+            /** Can Use Coach */
+            can_use_coach: boolean;
+            /** Can Manage Team */
+            can_manage_team: boolean;
+        };
+        /**
+         * PitchUpdate
+         * @description PATCH /teams/{id}/pitch. Send only the parts of the card that change.
+         */
+        PitchUpdate: {
+            /** Idea */
+            idea?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Highlights */
+            highlights?: string[] | null;
+        };
+        /** LowVisibilityOut */
+        LowVisibilityOut: {
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Low Visibility */
+            low_visibility: boolean;
+            /** Changed */
+            changed: boolean;
+        };
+        /** LowVisibilityRequest */
+        LowVisibilityRequest: {
+            /** Enabled */
+            enabled: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
+        /** SubmissionView */
+        SubmissionView: {
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /** Campaign Status */
+            campaign_status: string;
+            /**
+             * Can Upload
+             * @description True for team members while the campaign is open or funding.
+             */
+            can_upload: boolean;
+            limits: components["schemas"]["UploadLimits"];
+            current: components["schemas"]["SubmissionVersion"] | null;
+            /**
+             * History
+             * @description Every version, newest first.
+             */
+            history: components["schemas"]["SubmissionVersion"][];
+        };
+        /** ProposalSlot */
+        ProposalSlot: {
+            /** Filename */
+            filename: string;
+            /**
+             * Status
+             * @description none | processing | ready | failed
+             */
+            status: string;
+            /** Word Count */
+            word_count?: number | null;
+            /**
+             * Error
+             * @description Plain-English reason when status is failed.
+             */
+            error?: string | null;
+            /** Size */
+            size?: number | null;
+            /** Download Url */
+            download_url: string;
+        };
+        /**
+         * SanitisationSummary
+         * @description What the safety checks removed from the proposal (NFR7). Counts for everyone; the
+         *     removed text itself only for the lecturer.
+         */
+        SanitisationSummary: {
+            /**
+             * Hidden Text Removed
+             * @description Invisible characters dropped (white, tiny, off-page, hidden).
+             */
+            hidden_text_removed: number;
+            /**
+             * Instruction Like Removed
+             * @description Instruction-like passages replaced with a placeholder.
+             */
+            instruction_like_removed: number;
+            /**
+             * Flags
+             * @description Rule ids that fired.
+             */
+            flags?: string[];
+            /**
+             * Hidden Samples
+             * @description Lecturer only.
+             */
+            hidden_samples?: {
+                [key: string]: unknown;
+            }[] | null;
+            /**
+             * Injection Spans
+             * @description Lecturer only.
+             */
+            injection_spans?: {
+                [key: string]: unknown;
+            }[] | null;
+        };
+        /** SlidesSlot */
+        SlidesSlot: {
+            /** Filename */
+            filename: string;
+            /** Size */
+            size?: number | null;
+            /** Download Url */
+            download_url: string;
+        };
+        /** SubmissionVersion */
+        SubmissionVersion: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version No */
+            version_no: number;
+            /** Is Current */
+            is_current: boolean;
+            /** Change Summary */
+            change_summary: string;
+            /** Submitted By */
+            submitted_by: string | null;
+            /** Submitted By Name */
+            submitted_by_name: string | null;
+            /**
+             * Submitted At
+             * Format: date-time
+             */
+            submitted_at: string;
+            proposal: components["schemas"]["ProposalSlot"] | null;
+            slides: components["schemas"]["SlidesSlot"] | null;
+            video: components["schemas"]["VideoSlot"] | null;
+            sanitisation: components["schemas"]["SanitisationSummary"] | null;
+        };
+        /** UploadLimits */
+        UploadLimits: {
+            /** Proposal Mb */
+            proposal_mb: number;
+            /** Slides Mb */
+            slides_mb: number;
+            /** Proposal Types */
+            proposal_types: string[];
+            /** Slides Types */
+            slides_types: string[];
+        };
+        /** VideoSlot */
+        VideoSlot: {
+            /** Url */
+            url: string;
+            /**
+             * Provider
+             * @description youtube | vimeo | drive | onedrive | link
+             */
+            provider: string;
+        };
+        /** Body_upload_proposal_api_teams__team_id__submission_proposal_post */
+        Body_upload_proposal_api_teams__team_id__submission_proposal_post: {
+            /**
+             * File
+             * @description The proposal (.pdf or .docx).
+             */
+            file: string;
+        };
+        /** Body_upload_slides_api_teams__team_id__submission_slides_post */
+        Body_upload_slides_api_teams__team_id__submission_slides_post: {
+            /**
+             * File
+             * @description The slides (.pdf, .ppt or .pptx).
+             */
+            file: string;
+        };
+        /** VideoRequest */
+        VideoRequest: {
+            /**
+             * Url
+             * @description An https:// link (YouTube, Vimeo, Google Drive, ...).
+             */
+            url: string;
+        };
+        /**
+         * MyWallet
+         * @description GET /campaigns/{id}/wallet - the participant's wallet page (FR13-FR15).
+         */
+        MyWallet: {
+            /**
+             * Wallet Id
+             * Format: uuid
+             */
+            wallet_id: string;
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /** Campaign Status */
+            campaign_status: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "student" | "investor";
+            /** Opening */
+            opening: number;
+            /** Invested */
+            invested: number;
+            /** Balance */
+            balance: number;
+            /**
+             * Cap
+             * @description Per-team investment cap set by the lecturer (FR3).
+             */
+            cap: number;
+            /** Distinct Teams */
+            distinct_teams: number;
+            /** Min Required */
+            min_required: number;
+            /** Complete */
+            complete: boolean;
+            /**
+             * Remaining To Complete
+             * @description More distinct teams to back before the wallet is complete.
+             */
+            remaining_to_complete: number;
+            /** Teams At Cap */
+            teams_at_cap: number;
+            /** Revoked */
+            revoked: boolean;
+            /** Can Invest */
+            can_invest: boolean;
+            /**
+             * Invest Note
+             * @description Why investing is not possible right now, if it is not.
+             */
+            invest_note: string | null;
+            /** Holdings */
+            holdings: components["schemas"]["WalletHolding"][];
+            /** Entries */
+            entries: components["schemas"]["WalletEntry"][];
+        };
+        /**
+         * WalletEntry
+         * @description One ledger row of the signed-in participant (newest first in lists).
+         */
+        WalletEntry: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Display Name */
+            display_name: string;
+            /** Code */
+            code: string;
+            /** Idea */
+            idea: string;
+            /**
+             * Entry Type
+             * @enum {string}
+             */
+            entry_type: "INVEST" | "REVERSAL";
+            /** Amount */
+            amount: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Reversal Of
+             * @description For a REVERSAL: the investment it cancels.
+             */
+            reversal_of: string | null;
+            /**
+             * Reversed
+             * @description For an INVEST: true once it has been withdrawn or refunded.
+             */
+            reversed: boolean;
+            /**
+             * Can Withdraw
+             * @description True when this investment can be withdrawn right now.
+             */
+            can_withdraw: boolean;
+            /**
+             * Note
+             * @description Set on refunds, e.g. when the lecturer removed the team.
+             */
+            note: string | null;
+            /**
+             * Listed
+             * @description False when the pitch is no longer shown to you (removed or low-visibility).
+             */
+            listed: boolean;
+        };
+        /**
+         * WalletHolding
+         * @description One team the wallet currently backs (net amount > 0).
+         */
+        WalletHolding: {
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /**
+             * Display Name
+             * @description Team name, or 'Team T04' in anonymised mode (FR19).
+             */
+            display_name: string;
+            /** Code */
+            code: string;
+            /** Idea */
+            idea: string;
+            /** Color Index */
+            color_index: number;
+            /**
+             * Amount
+             * @description Your net investment in this team.
+             */
+            amount: number;
+            /**
+             * Cap Left
+             * @description How much more you may add before reaching the per-team cap.
+             */
+            cap_left: number;
+            /** At Cap */
+            at_cap: boolean;
+            /**
+             * Listed
+             * @description False when the pitch is no longer shown to you (removed or low-visibility).
+             */
+            listed: boolean;
+        };
+        /**
+         * LedgerActionResult
+         * @description Result of an investment or a withdrawal. `entry` is the new ledger row.
+         */
+        LedgerActionResult: {
+            /**
+             * Message
+             * @description Plain-English confirmation for a toast.
+             */
+            message: string;
+            entry: components["schemas"]["WalletEntry"];
+            wallet: components["schemas"]["WalletSummary"];
+            team: components["schemas"]["TeamFundingSnapshot"];
+        };
+        /**
+         * TeamFundingSnapshot
+         * @description A team's funding as the CALLER may see it, returned after investing or withdrawing.
+         */
+        TeamFundingSnapshot: {
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Total
+             * @description Team total, or null when hidden from you (FR17).
+             */
+            total: number | null;
+            /** Backers */
+            backers: number | null;
+            /** Totals Visible */
+            totals_visible: boolean;
+            /** My Investment */
+            my_investment: number;
+            /** Cap Left */
+            cap_left: number;
+        };
+        /**
+         * WalletSummary
+         * @description Compact wallet state shown next to the pitch list and after every investment.
+         */
+        WalletSummary: {
+            /**
+             * Wallet Id
+             * Format: uuid
+             */
+            wallet_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "student" | "investor";
+            /**
+             * Opening
+             * @description Opening balance given by the lecturer.
+             */
+            opening: number;
+            /**
+             * Invested
+             * @description Net virtual dollars currently placed in teams.
+             */
+            invested: number;
+            /**
+             * Balance
+             * @description Virtual dollars still available to invest.
+             */
+            balance: number;
+            /**
+             * Distinct Teams
+             * @description Number of different teams currently backed (FR15).
+             */
+            distinct_teams: number;
+            /**
+             * Min Required
+             * @description Distinct teams needed before the wallet counts as complete (FR15).
+             */
+            min_required: number;
+            /**
+             * Complete
+             * @description True once distinct_teams >= min_required.
+             */
+            complete: boolean;
+            /**
+             * Revoked
+             * @description True when the lecturer withdrew this wallet.
+             */
+            revoked: boolean;
+        };
+        /**
+         * InvestRequest
+         * @description Body of POST /campaigns/{id}/investments.
+         */
+        InvestRequest: {
+            /**
+             * Team Id
+             * Format: uuid
+             * @description The team to back.
+             */
+            team_id: string;
+            /**
+             * Amount
+             * @description Whole virtual dollars to invest. Must be more than 0.
+             */
+            amount: number;
+        };
+        /**
+         * CampaignWallets
+         * @description GET /campaigns/{id}/wallets - every wallet of the campaign (lecturer only).
+         */
+        CampaignWallets: {
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /** Min Distinct Allocations */
+            min_distinct_allocations: number;
+            /** Exclude Incomplete Wallets */
+            exclude_incomplete_wallets: boolean;
+            totals: components["schemas"]["CampaignWalletTotals"];
+            /** Wallets */
+            wallets: components["schemas"]["CampaignWalletRow"][];
         };
         /**
          * CampaignWalletRow
@@ -2657,173 +4158,555 @@ export interface components {
             balance_total: number;
         };
         /**
-         * CampaignWallets
-         * @description GET /campaigns/{id}/wallets - every wallet of the campaign (lecturer only).
+         * LedgerPage
+         * @description GET /campaigns/{id}/ledger - newest first, paged (lecturer only).
          */
-        CampaignWallets: {
+        LedgerPage: {
+            /** Items */
+            items: components["schemas"]["LedgerRow"][];
+            /** Total */
+            total: number;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Has More */
+            has_more: boolean;
+        };
+        /**
+         * LedgerRow
+         * @description One ledger entry with names, for the lecturer's ledger table.
+         */
+        LedgerRow: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Entry Type
+             * @enum {string}
+             */
+            entry_type: "INVEST" | "REVERSAL";
+            /** Amount */
+            amount: number;
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Team Name */
+            team_name: string;
+            /** Team Code */
+            team_code: string;
+            /**
+             * Wallet Id
+             * Format: uuid
+             */
+            wallet_id: string;
+            /**
+             * Investor Id
+             * Format: uuid
+             * @description The wallet owner (student or external investor).
+             */
+            investor_id: string;
+            /** Investor Name */
+            investor_name: string;
+            /**
+             * Investor Kind
+             * @enum {string}
+             */
+            investor_kind: "student" | "investor";
+            /** Reversal Of */
+            reversal_of: string | null;
+            /** Reversed */
+            reversed: boolean;
+            /**
+             * Actor User Id
+             * @description Who wrote the row (differs from the owner for refunds).
+             */
+            actor_user_id: string | null;
+            /** Actor Name */
+            actor_name: string | null;
+            /** Note */
+            note: string | null;
+        };
+        /**
+         * PitchBrowse
+         * @description GET /campaigns/{id}/pitches.
+         */
+        PitchBrowse: {
             /**
              * Campaign Id
              * Format: uuid
              */
             campaign_id: string;
-            /** Min Distinct Allocations */
-            min_distinct_allocations: number;
-            /** Exclude Incomplete Wallets */
-            exclude_incomplete_wallets: boolean;
-            totals: components["schemas"]["CampaignWalletTotals"];
-            /** Wallets */
-            wallets: components["schemas"]["CampaignWalletRow"][];
-        };
-        /** ChecklistItem */
-        ChecklistItem: {
-            /** Key */
-            key: string;
-            /** Title */
-            title: string;
-            /** Done */
-            done: boolean;
-            /** Hint */
-            hint: string;
-            action?: components["schemas"]["StepAction"] | null;
-        };
-        /** CitationAccuracy */
-        CitationAccuracy: {
-            /** Run Id */
-            run_id: string | null;
-            /** Run Is Stale */
-            run_is_stale: boolean;
-            /** Tasks */
-            tasks: number;
-            /** Verified */
-            verified: number;
-            /** Escalated */
-            escalated: number;
-            /** First Attempt Pass Rate */
-            first_attempt_pass_rate: number | null;
-            /** Verified Share */
-            verified_share: number | null;
-            /** Escalation Rate */
-            escalation_rate: number | null;
-            /** Audit Target */
-            audit_target: number;
-            /** Audited */
-            audited: number;
-            /** Supports */
-            supports: number;
-            /** Partial */
-            partial: number;
-            /** Does Not Support */
-            does_not_support: number;
+            /** Campaign Title */
+            campaign_title: string;
+            /** Campaign Status */
+            campaign_status: string;
             /**
-             * Supportive Rate
-             * @description supports / audited.
-             */
-            supportive_rate: number | null;
-            /** Note */
-            note: string | null;
-        };
-        /** CitationAuditOut */
-        CitationAuditOut: {
-            /**
-             * Score Id
-             * Format: uuid
-             */
-            score_id: string;
-            /**
-             * Verdict
+             * Sort
+             * @description The sort actually applied.
              * @enum {string}
              */
-            verdict: "supports" | "partial" | "does_not_support";
-            /** Note */
-            note: string | null;
+            sort: "shuffled" | "name" | "not_backed_first" | "most_funded" | "least_funded" | "most_backers";
             /**
-             * Audited At
+             * Sort Note
+             * @description Set when the requested sort was not available to you.
+             */
+            sort_note: string | null;
+            /** Sort Options */
+            sort_options: components["schemas"]["PitchSortOption"][];
+            /**
+             * Filter
+             * @enum {string}
+             */
+            filter: "all" | "backed" | "not_backed";
+            /** Q */
+            q: string | null;
+            /** Totals Visible */
+            totals_visible: boolean;
+            /**
+             * Funding Note
+             * @description Plain-English reason why totals are or are not shown.
+             */
+            funding_note: string;
+            /**
+             * Participants See Totals
+             * @description Lecturer only: whether participants see totals now.
+             */
+            participants_see_totals: boolean | null;
+            /**
+             * Campaign Total
+             * @description Sum over the teams listed for you, when totals are visible.
+             */
+            campaign_total: number | null;
+            /**
+             * Investments
+             * @description Live investments in the campaign, when visible.
+             */
+            investments: number | null;
+            /** Cap */
+            cap: number;
+            /**
+             * Anonymised
+             * @description Campaign uses the anonymised display mode (FR19).
+             */
+            anonymised: boolean;
+            /** Can Invest */
+            can_invest: boolean;
+            /** Invest Note */
+            invest_note: string | null;
+            /** @description Null for the lecturer, who has no wallet. */
+            wallet: components["schemas"]["WalletSummary"] | null;
+            /**
+             * Total Teams
+             * @description Teams listed for you before search and filter.
+             */
+            total_teams: number;
+            /** Teams */
+            teams: components["schemas"]["PitchBrowseCard"][];
+        };
+        /** FundingFigures */
+        FundingFigures: {
+            /**
+             * Total
+             * @description Net virtual dollars invested in the team.
+             */
+            total: number;
+            /**
+             * Backers
+             * @description Wallets with a live investment in the team.
+             */
+            backers: number;
+        };
+        /**
+         * PitchBrowseCard
+         * @description One card in the browse grid: the 'one-screen summary' of FR16, shortened.
+         */
+        PitchBrowseCard: {
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /**
+             * Display Name
+             * @description Team name, or 'Team T04' in anonymised mode (FR19).
+             */
+            display_name: string;
+            /** Code */
+            code: string;
+            /** Anonymised */
+            anonymised: boolean;
+            /** Idea */
+            idea: string;
+            /**
+             * Summary
+             * @description Preview of the pitch summary (at most 280 characters).
+             */
+            summary: string;
+            /** Summary Truncated */
+            summary_truncated: boolean;
+            /** Color Index */
+            color_index: number;
+            /** Has Video */
+            has_video: boolean;
+            /**
+             * Has Proposal
+             * @description A processed proposal exists for this team.
+             */
+            has_proposal: boolean;
+            /** @description Null when funding totals are hidden from you (FR17). */
+            funding: components["schemas"]["FundingFigures"] | null;
+            /** My Investment */
+            my_investment: number;
+            /** Cap Left */
+            cap_left: number;
+            /** At Cap */
+            at_cap: boolean;
+            /**
+             * Is Mine
+             * @description True for the signed-in student's own team.
+             */
+            is_mine: boolean;
+            /**
+             * Low Visibility
+             * @description Only for the lecturer and the team itself (FR20).
+             */
+            low_visibility: boolean | null;
+        };
+        /** PitchSortOption */
+        PitchSortOption: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "shuffled" | "name" | "not_backed_first" | "most_funded" | "least_funded" | "most_backers";
+            /** Label */
+            label: string;
+        };
+        /**
+         * PitchPage
+         * @description GET /teams/{id}/pitch - the full pitch page.
+         */
+        PitchPage: {
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /** Campaign Status */
+            campaign_status: string;
+            /** Display Name */
+            display_name: string;
+            /** Code */
+            code: string;
+            /** Anonymised */
+            anonymised: boolean;
+            /** Idea */
+            idea: string;
+            /** Summary */
+            summary: string;
+            /** Highlights */
+            highlights: string[];
+            /** Color Index */
+            color_index: number;
+            /**
+             * Members
+             * @description Null when names are hidden (anonymised mode).
+             */
+            members: components["schemas"]["PitchMember"][] | null;
+            /** Video Url */
+            video_url: string | null;
+            /**
+             * Embed Url
+             * @description Player URL for YouTube or Vimeo links, else null.
+             */
+            embed_url: string | null;
+            /** Video Provider */
+            video_provider: ("youtube" | "vimeo") | null;
+            /**
+             * Submission Id
+             * @description Current submission, for file links. Null unless you may download its proposal or slides now.
+             */
+            submission_id: string | null;
+            /** Slides Available */
+            slides_available: boolean;
+            /**
+             * Proposal Available
+             * @description True when you can open GET /teams/{id}/proposal now.
+             */
+            proposal_available: boolean;
+            /** Proposal Note */
+            proposal_note: string | null;
+            /** Proposal Word Count */
+            proposal_word_count: number | null;
+            /** Proposal Version */
+            proposal_version: number | null;
+            /** Totals Visible */
+            totals_visible: boolean;
+            /** Funding Note */
+            funding_note: string;
+            funding: components["schemas"]["FundingFigures"] | null;
+            /** Backers Visible */
+            backers_visible: boolean;
+            /** Backers */
+            backers: components["schemas"]["PitchBacker"][] | null;
+            /** Is Mine */
+            is_mine: boolean;
+            /** Low Visibility */
+            low_visibility: boolean | null;
+            /** @description Null for the lecturer. */
+            position: components["schemas"]["PitchPosition"] | null;
+        };
+        /** PitchBacker */
+        PitchBacker: {
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @description student or investor
+             */
+            kind: string;
+            /** Amount */
+            amount: number;
+            /**
+             * Last At
+             * @description When this backer last changed their position.
+             */
+            last_at: string | null;
+        };
+        /** PitchMember */
+        PitchMember: {
+            /** Name */
+            name: string;
+            /** Is Lead */
+            is_lead: boolean;
+            /**
+             * Email
+             * @description University email for the lecturer and fellow students; null for external investors (PDPA, NFR11).
+             */
+            email: string | null;
+        };
+        /**
+         * PitchPosition
+         * @description The viewer's own position on this team (the 'Your position' panel).
+         */
+        PitchPosition: {
+            /** Invested */
+            invested: number;
+            /** Cap */
+            cap: number;
+            /** Cap Left */
+            cap_left: number;
+            /** Wallet Left */
+            wallet_left: number;
+            /**
+             * Max Investable
+             * @description Largest amount you can invest right now (0 when blocked).
+             */
+            max_investable: number;
+            /** Can Invest */
+            can_invest: boolean;
+            /**
+             * Reason
+             * @description Why you cannot invest, in plain English.
+             */
+            reason: string | null;
+            /**
+             * Reason Code
+             * @description FUNDING_CLOSED | NO_WALLET | WALLET_REVOKED | SELF_INVESTMENT | CAP_REACHED | NO_BALANCE
+             */
+            reason_code: string | null;
+        };
+        /**
+         * PitchProposal
+         * @description GET /teams/{id}/proposal - the full proposal behind the card (FR16).
+         */
+        PitchProposal: {
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Display Name */
+            display_name: string;
+            /** Code */
+            code: string;
+            /**
+             * Submission Id
+             * Format: uuid
+             */
+            submission_id: string;
+            /** Version No */
+            version_no: number;
+            /**
+             * Text
+             * @description Normalised, sanitised proposal text (the text the AI Judge reads).
+             */
+            text: string;
+            /** Word Count */
+            word_count: number;
+            /**
+             * Submitted At
              * Format: date-time
              */
-            audited_at: string;
+            submitted_at: string;
         };
-        /** CitationAuditRequest */
-        CitationAuditRequest: {
+        /** InvestorList */
+        InvestorList: {
             /**
-             * Verdict
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Can Invite */
+            can_invite: boolean;
+            /** Default Opening Balance */
+            default_opening_balance: number;
+            /** Min Required */
+            min_required: number;
+            /** Investors */
+            investors: components["schemas"]["InvestorRow"][];
+        };
+        /** InvestorRow */
+        InvestorRow: {
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /**
+             * Wallet Id
+             * Format: uuid
+             */
+            wallet_id: string;
+            /** Full Name */
+            full_name: string;
+            /** Email */
+            email: string;
+            /** Investor Type */
+            investor_type: string | null;
+            /** Organisation */
+            organisation: string | null;
+            /** Opening Balance */
+            opening_balance: number;
+            /** Invested */
+            invested: number;
+            /** Balance */
+            balance: number;
+            /** Distinct Teams */
+            distinct_teams: number;
+            /** Complete */
+            complete: boolean;
+            /** Activated */
+            activated: boolean;
+            /** Revoked */
+            revoked: boolean;
+            /** Revoked At */
+            revoked_at: string | null;
+            /**
+             * Invited At
+             * Format: date-time
+             */
+            invited_at: string;
+        };
+        /** InvestorInviteResult */
+        InvestorInviteResult: {
+            investor: components["schemas"]["InvestorRow"];
+            invite: components["schemas"]["InviteOut"];
+            /**
+             * Reinstated
+             * @default false
+             */
+            reinstated: boolean;
+        };
+        /** InvestorInviteRequest */
+        InvestorInviteRequest: {
+            /** Full Name */
+            full_name: string;
+            /** Email */
+            email: string;
+            investor_type: components["schemas"]["InvestorType"];
+            /** Organisation */
+            organisation?: string | null;
+            /**
+             * Opening Balance
+             * @description Virtual dollars for this investor; defaults to the campaign's investor opening balance.
+             */
+            opening_balance?: number | null;
+        };
+        /**
+         * InvestorType
+         * @enum {string}
+         */
+        InvestorType: "alumni" | "industry" | "academic" | "other";
+        /** ReviewResponse */
+        ReviewResponse: {
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
+            /**
+             * Mode
+             * @default review
+             * @constant
+             */
+            mode: "review";
+            /**
+             * Source
+             * @description proposal = the uploaded proposal; draft = pasted text.
              * @enum {string}
              */
-            verdict: "supports" | "partial" | "does_not_support";
-            /** Note */
-            note?: string | null;
-        };
-        /** CitationSample */
-        CitationSample: {
-            /**
-             * Run Id
-             * Format: uuid
-             */
-            run_id: string;
-            /**
-             * Seed
-             * @description The run's seed: the same sample is returned every time (NFR13).
-             */
-            seed: number;
-            /** Size */
-            size: number;
-            /** Total Verified */
-            total_verified: number;
-            /** Audited */
-            audited: number;
+            source: "proposal" | "draft";
+            /** Submission Id */
+            submission_id?: string | null;
+            /** Submission Version */
+            submission_version?: number | null;
             /** Items */
-            items: components["schemas"]["CitationSampleItem"][];
-        };
-        /** CitationSampleItem */
-        CitationSampleItem: {
+            items: components["schemas"]["CoachHintOut"][];
             /**
-             * Score Id
-             * Format: uuid
+             * Withheld
+             * @description Hints the safety filter blocked; they are not shown (FR11).
              */
-            score_id: string;
-            /** Team Code */
-            team_code: string;
-            /** Criterion Code */
-            criterion_code: string;
-            /** Criterion Title */
-            criterion_title: string;
-            /** Score */
-            score: number;
-            /** Max Score */
-            max_score: number;
-            /** Rubric Quote */
-            rubric_quote: string;
-            /** Proposal Quote */
-            proposal_quote: string;
-            context: components["schemas"]["ContextSnippet"];
-            /** Verdict */
-            verdict: ("supports" | "partial" | "does_not_support") | null;
-            /** Note */
-            note: string | null;
-        };
-        /** CloneCopied */
-        CloneCopied: {
-            /** Rubric */
-            rubric: boolean;
-            /** Criteria */
-            criteria: number;
-            /** Rubric Chunks */
-            rubric_chunks: number;
-            /** Brief */
-            brief: boolean;
-            /** Brief Chunks */
-            brief_chunks: number;
-            /** Files */
-            files: number;
-        };
-        /** CloneRequest */
-        CloneRequest: {
-            /** Title */
-            title: string;
-        };
-        /** CloneResult */
-        CloneResult: {
-            campaign: components["schemas"]["CampaignDetail"];
-            copied: components["schemas"]["CloneCopied"];
+            withheld: number;
+            /**
+             * Neutralised Passages
+             * @description Instruction-like passages in the draft that were replaced before the Coach read it (NFR7).
+             * @default 0
+             */
+            neutralised_passages: number;
+            /**
+             * Boundary Note
+             * @default The Coach will not draft text for you. It quotes the rubric and tells you what is missing.
+             */
+            boundary_note: string;
+            model: components["schemas"]["CoachModelInfo"];
+            /** Prompt Version */
+            prompt_version: string;
+            /** Latency Ms */
+            latency_ms: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            limits: components["schemas"]["CoachLimits"];
         };
         /**
          * CoachHintOut
@@ -2929,6 +4812,98 @@ export interface components {
              */
             offline: boolean;
         };
+        /**
+         * ReviewRequest
+         * @description 'Check my draft' (FR9). Leave draft_text out to check the team's uploaded proposal.
+         */
+        ReviewRequest: {
+            /**
+             * Draft Text
+             * @description Pasted draft text (at most 30,000 characters). Leave empty to check the team's current uploaded proposal.
+             */
+            draft_text?: string | null;
+        };
+        /** AskResponse */
+        AskResponse: {
+            /**
+             * Session Id
+             * Format: uuid
+             */
+            session_id: string;
+            /**
+             * Mode
+             * @default ask
+             * @constant
+             */
+            mode: "ask";
+            /** Question */
+            question: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "refused";
+            /** Answer */
+            answer?: string | null;
+            /** Rubric Quote */
+            rubric_quote?: string | null;
+            /** Brief Quote */
+            brief_quote?: string | null;
+            /** Refused */
+            refused: boolean;
+            refusal?: components["schemas"]["RefusalOut"] | null;
+            /** Refusal Message */
+            refusal_message?: string | null;
+            /**
+             * Withheld
+             * @description True when the answer broke the Coach's rules and was not shown.
+             * @default false
+             */
+            withheld: boolean;
+            /** Withheld Note */
+            withheld_note?: string | null;
+            /**
+             * Boundary Note
+             * @default The Coach will not draft text for you. It quotes the rubric and tells you what is missing.
+             */
+            boundary_note: string;
+            model: components["schemas"]["CoachModelInfo"];
+            /** Prompt Version */
+            prompt_version: string;
+            /** Latency Ms */
+            latency_ms: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            limits: components["schemas"]["CoachLimits"];
+        };
+        /**
+         * RefusalOut
+         * @description FR28: what was asked, why it is outside the boundary, what the Coach can do instead.
+         */
+        RefusalOut: {
+            /** Category */
+            category: string;
+            /** Asked */
+            asked: string;
+            /** Why */
+            why: string;
+            /** Instead */
+            instead: string;
+        };
+        /**
+         * AskRequest
+         * @description 'Explain a requirement' (FR10).
+         */
+        AskRequest: {
+            /**
+             * Question
+             * @description One question about the brief or the rubric, 1-800 characters.
+             */
+            question: string;
+        };
         /** CoachSessionList */
         CoachSessionList: {
             /** Sessions */
@@ -3021,725 +4996,115 @@ export interface components {
             /** Withheld Hints */
             withheld_hints: number;
         };
-        /** ComponentOut */
-        ComponentOut: {
-            /** Backend */
-            backend: string;
-            /** Ok */
-            ok: boolean;
-            /** Detail */
-            detail?: string | null;
-        };
-        /** ConsistencyCondition */
-        ConsistencyCondition: {
-            /** Label */
-            label: string;
-            /** Temperature */
-            temperature: number | null;
-            /** Temperature Applied */
-            temperature_applied: boolean;
-            /** Completed Runs */
-            completed_runs: number;
-            /** Criteria */
-            criteria: components["schemas"]["CriterionConsistency"][];
-            /** Failing Criteria */
-            failing_criteria: string[];
-        };
-        /** ConsistencyRequest */
-        ConsistencyRequest: {
-            /**
-             * Repeats
-             * @description Runs per condition (temperature 0.0 and 0.7).
-             * @default 5
-             */
-            repeats: number;
-        };
-        /** ConsistencyStudy */
-        ConsistencyStudy: {
-            /**
-             * Study Id
-             * Format: uuid
-             */
-            study_id: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Model */
-            model: string;
-            /** Complete */
-            complete: boolean;
-            /** Note */
-            note: string | null;
-            /** Conditions */
-            conditions: components["schemas"]["ConsistencyCondition"][];
-        };
         /**
-         * ContextSnippet
-         * @description About 300 characters of the proposal around the quotation, so the lecturer (or the
-         *     team) can check that the quote is not taken out of context (FR23).
+         * TeamCoachUsage
+         * @description Counts and times only: never what was asked or answered (formative privacy, FR6).
          */
-        ContextSnippet: {
-            /** Text */
-            text: string;
-            /**
-             * Source Start
-             * @description Offset of `text` inside the proposal text.
-             */
-            source_start: number;
-            /**
-             * Quote Start
-             * @description Offset of the quotation inside `text`.
-             */
-            quote_start: number;
-            /** Quote End */
-            quote_end: number;
-        };
-        /** CriteriaUpdate */
-        CriteriaUpdate: {
-            /** Criteria */
-            criteria: components["schemas"]["CriterionIn"][];
-        };
-        /** CriterionAgreement */
-        CriterionAgreement: {
-            /**
-             * Criterion Id
-             * Format: uuid
-             */
-            criterion_id: string;
-            /** Code */
-            code: string;
-            /** Pairs */
-            pairs: number;
-            /** @description Quadratic weighted kappa on level bands. */
-            kappa: components["schemas"]["StatOut"];
-            /** Label */
-            label: string;
-        };
-        /** CriterionConsistency */
-        CriterionConsistency: {
-            /**
-             * Criterion Id
-             * Format: uuid
-             */
-            criterion_id: string;
-            /** Code */
-            code: string;
-            /** Title */
-            title: string;
-            /**
-             * Band Width
-             * @description max_score / number of levels (or max_score / 5 without levels).
-             */
-            band_width: number;
-            /**
-             * Items
-             * @description Submissions with at least two verified scores in this condition.
-             */
-            items: number;
-            /**
-             * Mean Sd
-             * @description Mean, over submissions, of the SD of the repeated scores.
-             */
-            mean_sd: number | null;
-            /**
-             * Share Beyond One Band
-             * @description Share of submissions whose scores spread > one band.
-             */
-            share_beyond_one_band: number | null;
-            /** @description ICC(2,1): submissions as targets, runs as raters. */
-            icc: components["schemas"]["StatOut"];
-            /**
-             * Passes Nfr4
-             * @description False when any submission varied by more than one band.
-             */
-            passes_nfr4: boolean | null;
-        };
-        /** CriterionIn */
-        CriterionIn: {
-            /** Code */
-            code: string;
-            /** Title */
-            title: string;
-            /**
-             * Descriptor
-             * @default
-             */
-            descriptor: string;
-            /** Max Score */
-            max_score: number;
-            /**
-             * Weight
-             * @description Fraction (0.25 = 25%); blank = in proportion to marks.
-             */
-            weight?: number | null;
-            /** Levels */
-            levels?: components["schemas"]["LevelBand"][];
-        };
-        /** CriterionOut */
-        CriterionOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Code */
-            code: string;
-            /** Title */
-            title: string;
-            /** Descriptor */
-            descriptor: string;
-            /** Max Score */
-            max_score: number;
-            /** Weight */
-            weight: number;
-            /** Position */
-            position: number;
-            /** Levels */
-            levels: components["schemas"]["LevelBand"][];
-            /**
-             * Char Start
-             * @description Descriptor span in canonical_text (set once confirmed).
-             */
-            char_start: number | null;
-            /** Char End */
-            char_end: number | null;
-        };
-        /** DatabaseOut */
-        DatabaseOut: {
-            /** Ok */
-            ok: boolean;
-            /** Postgres Version */
-            postgres_version?: string | null;
-            /** Pgvector Version */
-            pgvector_version?: string | null;
-            /** Database */
-            database?: string | null;
-            /** Error */
-            error?: string | null;
-        };
-        /**
-         * DemographicsIn
-         * @description Optional self-declaration used ONLY in aggregate by the fairness audit (NFR6).
-         */
-        DemographicsIn: {
-            language_background: components["schemas"]["LanguageBackground"];
-            residency: components["schemas"]["Residency"];
-            /**
-             * Consent
-             * @description Must be true: the student agrees to the stated purpose.
-             */
-            consent: boolean;
-        };
-        /** DemographicsOut */
-        DemographicsOut: {
-            /** Declared */
-            declared: boolean;
-            language_background?: components["schemas"]["LanguageBackground"] | null;
-            residency?: components["schemas"]["Residency"] | null;
-            /** Consented At */
-            consented_at?: string | null;
-            /** Purpose */
-            purpose: string;
-            /** Language Options */
-            language_options: components["schemas"]["LanguageBackground"][];
-            /** Residency Options */
-            residency_options: components["schemas"]["Residency"][];
-        };
-        /** EmbeddingsOut */
-        EmbeddingsOut: {
-            /** Model */
-            model: string;
-            /** Dimension */
-            dimension: number;
-            /**
-             * Loaded
-             * @description None when the retrieval module is not installed yet.
-             */
-            loaded?: boolean | null;
-            /** Detail */
-            detail?: string | null;
-        };
-        /** EvaluationSummary */
-        EvaluationSummary: {
-            /**
-             * Campaign Id
-             * Format: uuid
-             */
-            campaign_id: string;
-            /** Status */
-            status: string;
-            /** Can Start Studies */
-            can_start_studies: boolean;
-            /** Start Problem */
-            start_problem: string | null;
-            /** Official Run Id */
-            official_run_id: string | null;
-            /** Running */
-            running: components["schemas"]["StudyRun"][];
-            /** Consistency */
-            consistency: components["schemas"]["ConsistencyStudy"][];
-            /** Order */
-            order: components["schemas"]["OrderStudy"][];
-            /** Length */
-            length: components["schemas"]["LengthStudy"][];
-            length_regression: components["schemas"]["LengthRegression"];
-            citations: components["schemas"]["CitationAccuracy"];
-            agreement: components["schemas"]["Agreement"];
-            fairness: components["schemas"]["Fairness"];
-            /**
-             * Retrieval Benchmark
-             * @description Saved results of the retrieval benchmark (app/evaluation/results/retrieval_benchmark.json).
-             */
-            retrieval_benchmark: {
-                [key: string]: unknown;
-            } | null;
-        };
-        /** EventsOut */
-        EventsOut: {
-            /** Listening */
-            listening: boolean;
-            /** Subscribers */
-            subscribers: number;
-        };
-        /** FailureEntry */
-        FailureEntry: {
-            /** Attempt */
-            attempt: number | null;
-            /** Reason */
-            reason: string | null;
-            /** Message */
-            message: string;
-        };
-        /** Fairness */
-        Fairness: {
-            /** Min Group Teams */
-            min_group_teams: number;
-            /** Groups */
-            groups: components["schemas"]["FairnessGroup"][];
-            /** Comparisons */
-            comparisons: components["schemas"]["FairnessComparison"][];
-            /** Note */
-            note: string | null;
-        };
-        /** FairnessComparison */
-        FairnessComparison: {
-            /**
-             * Dimension
-             * @enum {string}
-             */
-            dimension: "language" | "residency";
-            /** Group A */
-            group_a: string;
-            /** Group B */
-            group_b: string;
-            rubric_cohens_d: components["schemas"]["StatOut"];
-            rubric_mann_whitney: components["schemas"]["StatOut"];
-            funding_cohens_d: components["schemas"]["StatOut"];
-            funding_mann_whitney: components["schemas"]["StatOut"];
-            /** Note */
-            note: string | null;
-        };
-        /** FairnessGroup */
-        FairnessGroup: {
-            /**
-             * Dimension
-             * @enum {string}
-             */
-            dimension: "language" | "residency";
-            /** Group */
-            group: string;
-            /** Teams */
-            teams: number;
-            /** Mean Rubric Score */
-            mean_rubric_score: number | null;
-            /** Mean Funding */
-            mean_funding: number | null;
-            /** Note */
-            note?: string | null;
-        };
-        /** FieldLock */
-        FieldLock: {
-            /** Fields */
-            fields: string[];
-            /** Reason */
-            reason: string;
-        };
-        /** FlowEdge */
-        FlowEdge: {
-            /**
-             * Source Team Id
-             * Format: uuid
-             */
-            source_team_id: string;
-            /**
-             * Target Team Id
-             * Format: uuid
-             */
-            target_team_id: string;
-            /** Amount */
-            amount: number;
-            /**
-             * Backers
-             * @description Distinct wallets of the source team behind this flow.
-             */
-            backers: number;
-            /** Reciprocal */
-            reciprocal: boolean;
-            /** Flagged */
-            flagged: boolean;
-        };
-        /**
-         * FlowGraph
-         * @description Team-to-team money flows: a node-link graph and the same data as a matrix.
-         */
-        FlowGraph: {
-            /** Nodes */
-            nodes: components["schemas"]["FlowNode"][];
-            /** Edges */
-            edges: components["schemas"]["FlowEdge"][];
-            /**
-             * Matrix
-             * @description matrix[i][j] = V$ from the members of nodes[i] into nodes[j] (heatmap order = nodes order).
-             */
-            matrix: number[][];
-        };
-        /** FlowNode */
-        FlowNode: {
+        TeamCoachUsage: {
             /**
              * Team Id
              * Format: uuid
              */
             team_id: string;
-            /** Name */
-            name: string;
-            /** Code */
-            code: string;
-            /** Color Index */
-            color_index: number;
-            /** Members */
-            members: number;
-            /**
-             * Outgoing
-             * @description Invested by this team's members in other teams.
-             */
-            outgoing: number;
-            /** Incoming Total */
-            incoming_total: number;
-            /**
-             * Incoming From Teams
-             * @description From students of other teams.
-             */
-            incoming_from_teams: number;
-            /**
-             * Incoming From Investors
-             * @description From external investors (and students outside any team).
-             */
-            incoming_from_investors: number;
-            /** Low Visibility */
-            low_visibility: boolean;
-            /**
-             * Flagged
-             * @description Part of at least one flagged reciprocal pair.
-             */
-            flagged: boolean;
-        };
-        /** ForgotPasswordIn */
-        ForgotPasswordIn: {
-            /** Email */
-            email: string;
-        };
-        /** FundingEntry */
-        FundingEntry: {
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /** Display Name */
-            display_name: string;
-            /** Total */
-            total: number | null;
-        };
-        /** FundingFigures */
-        FundingFigures: {
-            /**
-             * Total
-             * @description Net virtual dollars invested in the team.
-             */
-            total: number;
-            /**
-             * Backers
-             * @description Wallets with a live investment in the team.
-             */
-            backers: number;
-        };
-        /**
-         * FundingVisibility
-         * @enum {string}
-         */
-        FundingVisibility: "live" | "lecturer_only" | "revealed_at_close" | "hidden_until_threshold";
-        /** HTTPValidationError */
-        HTTPValidationError: {
-            /** Detail */
-            detail?: components["schemas"]["ValidationError"][];
-        };
-        /**
-         * IntegrityReport
-         * @description GET /campaigns/{id}/integrity (lecturer only).
-         */
-        IntegrityReport: {
-            /**
-             * Campaign Id
-             * Format: uuid
-             */
-            campaign_id: string;
-            /** Campaign Status */
-            campaign_status: string;
-            /**
-             * Generated At
-             * Format: date-time
-             */
-            generated_at: string;
-            reciprocity: components["schemas"]["ReciprocitySection"];
-            graph: components["schemas"]["FlowGraph"];
-            /** Sanitisation */
-            sanitisation: components["schemas"]["SanitisationFlag"][];
-            stuffing: components["schemas"]["StuffingSection"];
-            wallets: components["schemas"]["WalletCompletionReport"];
-            /** Low Visibility Teams */
-            low_visibility_teams: components["schemas"]["LowVisibilityTeam"][];
-            /**
-             * Items To Review
-             * @description Flagged pairs + sanitisation flags + stuffing flags.
-             */
-            items_to_review: number;
-            /**
-             * Summary
-             * @description Plain-English findings, most important first.
-             */
-            summary: string[];
-        };
-        /** IntegrityTeamRef */
-        IntegrityTeamRef: {
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /** Name */
-            name: string;
-            /** Code */
-            code: string;
-        };
-        /**
-         * InvestRequest
-         * @description Body of POST /campaigns/{id}/investments.
-         * @example {
-         *       "amount": 250,
-         *       "team_id": "0b7e6a52-2d0b-4b8e-9b55-5f0d2c7a9a11"
-         *     }
-         */
-        InvestRequest: {
-            /**
-             * Team Id
-             * Format: uuid
-             * @description The team to back.
-             */
-            team_id: string;
-            /**
-             * Amount
-             * @description Whole virtual dollars to invest. Must be more than 0.
-             */
-            amount: number;
-        };
-        /** InvestorInviteRequest */
-        InvestorInviteRequest: {
-            /** Full Name */
-            full_name: string;
-            /** Email */
-            email: string;
-            investor_type: components["schemas"]["InvestorType"];
-            /** Organisation */
-            organisation?: string | null;
-            /**
-             * Opening Balance
-             * @description Virtual dollars for this investor; defaults to the campaign's investor opening balance.
-             */
-            opening_balance?: number | null;
-        };
-        /** InvestorInviteResult */
-        InvestorInviteResult: {
-            investor: components["schemas"]["InvestorRow"];
-            invite: components["schemas"]["InviteOut"];
-            /**
-             * Reinstated
-             * @default false
-             */
-            reinstated: boolean;
-        };
-        /** InvestorList */
-        InvestorList: {
-            /**
-             * Campaign Id
-             * Format: uuid
-             */
-            campaign_id: string;
-            /** Enabled */
-            enabled: boolean;
-            /** Can Invite */
-            can_invite: boolean;
-            /** Default Opening Balance */
-            default_opening_balance: number;
-            /** Min Required */
-            min_required: number;
-            /** Investors */
-            investors: components["schemas"]["InvestorRow"][];
-        };
-        /** InvestorRow */
-        InvestorRow: {
-            /**
-             * User Id
-             * Format: uuid
-             */
-            user_id: string;
-            /**
-             * Wallet Id
-             * Format: uuid
-             */
-            wallet_id: string;
-            /** Full Name */
-            full_name: string;
-            /** Email */
-            email: string;
-            /** Investor Type */
-            investor_type: string | null;
-            /** Organisation */
-            organisation: string | null;
-            /** Opening Balance */
-            opening_balance: number;
-            /** Invested */
-            invested: number;
-            /** Balance */
-            balance: number;
-            /** Distinct Teams */
-            distinct_teams: number;
-            /** Complete */
-            complete: boolean;
-            /** Activated */
-            activated: boolean;
-            /** Revoked */
-            revoked: boolean;
-            /** Revoked At */
-            revoked_at: string | null;
-            /**
-             * Invited At
-             * Format: date-time
-             */
-            invited_at: string;
-        };
-        /**
-         * InvestorType
-         * @enum {string}
-         */
-        InvestorType: "alumni" | "industry" | "academic" | "other";
-        /**
-         * InviteDetailsOut
-         * @description What the invitation page shows before the person sets a password. For a link that
-         *     can no longer be used, `valid` is false and `code`/`message` explain why
-         *     (INVITE_EXPIRED, INVITE_USED, ACCOUNT_DEACTIVATED).
-         */
-        InviteDetailsOut: {
-            /** Valid */
-            valid: boolean;
-            /** Code */
-            code?: string | null;
-            /** Message */
-            message?: string | null;
-            /** Email */
-            email: string;
-            /** Full Name */
-            full_name: string;
-            /**
-             * Role
-             * @enum {string}
-             */
-            role: "admin" | "lecturer" | "student" | "investor";
-            /** Campaign Title */
-            campaign_title?: string | null;
-            /** Team Name */
-            team_name?: string | null;
-            /** Invited By */
-            invited_by?: string | null;
-            /**
-             * Expires At
-             * Format: date-time
-             */
-            expires_at: string;
-        };
-        /**
-         * InviteOut
-         * @description An invitation (new account) or notification (existing account) that was queued.
-         *     `dev_link` is filled only with the console email backend (no email service yet).
-         */
-        InviteOut: {
-            /**
-             * User Id
-             * Format: uuid
-             */
-            user_id: string;
-            /** Email */
-            email: string;
-            /** Full Name */
-            full_name: string;
-            /** Created */
-            created: boolean;
-            /** Needs Activation */
-            needs_activation: boolean;
-            /** Dev Link */
-            dev_link?: string | null;
-        };
-        /** JoinCodeOut */
-        JoinCodeOut: {
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /** Join Code */
-            join_code: string;
-        };
-        /** JoinTeamIn */
-        JoinTeamIn: {
-            /** Join Code */
-            join_code: string;
-        };
-        /** JoinTeamOut */
-        JoinTeamOut: {
-            /**
-             * Campaign Id
-             * Format: uuid
-             */
-            campaign_id: string;
-            /** Campaign Title */
-            campaign_title: string;
-            /** Campaign Status */
-            campaign_status: string;
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
+            /** Team Code */
+            team_code: string;
             /** Team Name */
             team_name: string;
-            /** Wallet Created */
-            wallet_created: boolean;
+            /** Sessions */
+            sessions: number;
+            /** Reviews */
+            reviews: number;
+            /** Asks */
+            asks: number;
+            /** Refused */
+            refused: number;
+            /** Failed */
+            failed: number;
+            /** Withheld Hints */
+            withheld_hints: number;
+            /** First Used At */
+            first_used_at?: string | null;
+            /** Last Used At */
+            last_used_at?: string | null;
+        };
+        /**
+         * JudgingOverview
+         * @description The lecturer's judging page: runs, the proposals table and the trust checks.
+         */
+        JudgingOverview: {
             /**
-             * Notice Required
-             * @description True until the student acknowledges the data notice (FR33).
+             * Campaign Id
+             * Format: uuid
              */
-            notice_required: boolean;
+            campaign_id: string;
+            /** Campaign Status */
+            campaign_status: string;
+            /** Scoring Mode */
+            scoring_mode: string;
+            /** Rubric Weight */
+            rubric_weight: number;
+            /** Funding Weight */
+            funding_weight: number;
+            /** Ai Judge Label */
+            ai_judge_label: string;
+            /** Ai Warnings */
+            ai_warnings: string[];
+            /**
+             * Blocked Reason
+             * @description Why the Judge may not run at all (NFR3), if so.
+             */
+            blocked_reason: string | null;
+            /** Can Start Run */
+            can_start_run: boolean;
+            /**
+             * Start Problem
+             * @description Why a new official run cannot start right now, if so.
+             */
+            start_problem: string | null;
+            /**
+             * Runs
+             * @description Official runs, latest first.
+             */
+            runs: components["schemas"]["JudgeRunOut"][];
+            /** Proposals Run Id */
+            proposals_run_id: string | null;
+            /** Proposals */
+            proposals: components["schemas"]["ProposalRow"][];
+            trust: components["schemas"]["TrustChecks"] | null;
+            /** Can Publish */
+            can_publish: boolean;
+            /** Publish Problems */
+            publish_problems: string[];
+            /**
+             * Unscored Teams
+             * @description Teams with no score in the proposals' run (their rubric score counts as 0), with the reason. Informational: it does not block publishing.
+             */
+            unscored_teams?: components["schemas"]["UnscoredTeam"][];
+        };
+        /**
+         * ExcludedTeam
+         * @description A team the run could not judge, and why (FR22): it gets no criterion scores.
+         */
+        ExcludedTeam: {
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Team Code */
+            team_code: string;
+            /** Team Name */
+            team_name: string;
+            /**
+             * Reason
+             * @description no_submission | no_proposal | proposal_failed | proposal_processing (study runs only).
+             */
+            reason: string;
+            /**
+             * Message
+             * @description Plain-English explanation for the lecturer.
+             */
+            message: string;
         };
         /**
          * JudgeRunOut
@@ -3842,232 +5207,122 @@ export interface components {
             started_at: string | null;
             /** Finished At */
             finished_at: string | null;
+            /**
+             * Excluded Teams
+             * @description Active teams this run did not judge (no processed proposal), with the reason (FR22).
+             */
+            excluded_teams?: components["schemas"]["ExcludedTeam"][];
+            /**
+             * Models Used
+             * @description Models that actually answered, most used first (NFR13; a fallback model shows here). Filled when the run completes.
+             */
+            models_used?: string[];
         };
         /**
-         * JudgingOverview
-         * @description The lecturer's judging page: runs, the proposals table and the trust checks.
+         * ProposalRow
+         * @description One team's line in the awards table (an Award row plus review facts).
          */
-        JudgingOverview: {
+        ProposalRow: {
             /**
-             * Campaign Id
+             * Award Id
              * Format: uuid
              */
-            campaign_id: string;
-            /** Campaign Status */
-            campaign_status: string;
+            award_id: string;
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Team Name */
+            team_name: string;
+            /** Team Code */
+            team_code: string;
+            /** Judge Run Id */
+            judge_run_id: string | null;
             /** Scoring Mode */
             scoring_mode: string;
-            /** Rubric Weight */
-            rubric_weight: number;
-            /** Funding Weight */
-            funding_weight: number;
-            /** Ai Judge Label */
-            ai_judge_label: string;
-            /** Ai Warnings */
-            ai_warnings: string[];
             /**
-             * Blocked Reason
-             * @description Why the Judge may not run at all (NFR3), if so.
+             * Rubric Score
+             * @description R, 0-100. None while a criterion is unmarked.
              */
-            blocked_reason: string | null;
-            /** Can Start Run */
-            can_start_run: boolean;
+            rubric_score: number | null;
             /**
-             * Start Problem
-             * @description Why a new official run cannot start right now, if so.
+             * Funding Total
+             * @description Funding signal F in V$ (FR15 rules applied).
              */
-            start_problem: string | null;
+            funding_total: number;
+            /** R Norm */
+            r_norm: number | null;
+            /** F Norm */
+            f_norm: number | null;
             /**
-             * Runs
-             * @description Official runs, latest first.
+             * Composite Score
+             * @description Graded: wr*R_norm + wf*F_norm. Separate prize: R_norm.
              */
-            runs: components["schemas"]["JudgeRunOut"][];
-            /** Proposals Run Id */
-            proposals_run_id: string | null;
-            /** Proposals */
-            proposals: components["schemas"]["ProposalRow"][];
-            trust: components["schemas"]["TrustChecks"] | null;
-            /** Can Publish */
-            can_publish: boolean;
-            /** Publish Problems */
-            publish_problems: string[];
-        };
-        /** KindCompletion */
-        KindCompletion: {
-            /** Total */
-            total: number;
-            /** Complete */
-            complete: number;
+            composite_score: number | null;
+            /** Ai Proposed Rank */
+            ai_proposed_rank: number | null;
+            /** Ai Proposed Award */
+            ai_proposed_award: ("1st" | "2nd" | "3rd" | "funding_prize") | null;
+            /** Funding Prize Rank */
+            funding_prize_rank: number | null;
+            /** Final Rank */
+            final_rank: number | null;
+            /** Final Award */
+            final_award: ("1st" | "2nd" | "3rd" | "funding_prize") | null;
+            /** Adjustment Note */
+            adjustment_note: string | null;
+            /** Is Complete */
+            is_complete: boolean;
+            /**
+             * No Submission
+             * @description The team had no processed proposal when the run started (R = 0).
+             */
+            no_submission: boolean;
+            /**
+             * Escalations
+             * @description Escalated criteria without a lecturer mark.
+             */
+            escalations: number;
+            /** Confirmed At */
+            confirmed_at: string | null;
+            /** Published At */
+            published_at: string | null;
         };
         /**
-         * LanguageBackground
-         * @enum {string}
+         * TrustChecks
+         * @description Evidence-gate statistics of the run the proposals come from (FR23, FR24).
          */
-        LanguageBackground: "english_first" | "english_additional" | "prefer_not";
-        /** LecturerActionIn */
-        LecturerActionIn: {
-            /** Reason */
-            reason?: string | null;
-        };
-        /** LecturerActionOut */
-        LecturerActionOut: {
-            lecturer: components["schemas"]["LecturerOut"];
-            /** Changed */
-            changed: boolean;
-            /** Message */
-            message: string;
+        TrustChecks: {
             /**
-             * Sessions Revoked
-             * @default 0
-             */
-            sessions_revoked: number;
-            invite?: components["schemas"]["LecturerInvitationOut"] | null;
-        };
-        /** LecturerInvitationOut */
-        LecturerInvitationOut: {
-            /** Email */
-            email: string;
-            /** Created */
-            created: boolean;
-            /** Needs Activation */
-            needs_activation: boolean;
-            /**
-             * Dev Link
-             * @description Only while EMAIL_BACKEND=console: copy it instead of an email.
-             */
-            dev_link?: string | null;
-        };
-        /** LecturerInviteIn */
-        LecturerInviteIn: {
-            /** Full Name */
-            full_name: string;
-            /** Email */
-            email: string;
-            /** Department */
-            department?: string | null;
-        };
-        /** LecturerInviteOut */
-        LecturerInviteOut: {
-            lecturer: components["schemas"]["LecturerOut"];
-            invite: components["schemas"]["LecturerInvitationOut"];
-        };
-        /** LecturerListOut */
-        LecturerListOut: {
-            /** Lecturers */
-            lecturers: components["schemas"]["LecturerOut"][];
-            totals: components["schemas"]["LecturerTotals"];
-        };
-        /** LecturerOut */
-        LecturerOut: {
-            /**
-             * Id
+             * Run Id
              * Format: uuid
              */
-            id: string;
-            /** Email */
-            email: string;
-            /** Full Name */
-            full_name: string;
-            /** Department */
-            department?: string | null;
+            run_id: string;
             /**
-             * Status
-             * @enum {string}
+             * First Attempt Pass Rate
+             * @description Share of criteria whose first answer passed the evidence gate, 0..1.
              */
-            status: "active" | "invited" | "deactivated";
-            /** Campaigns */
-            campaigns: number;
-            /** Live Campaigns */
-            live_campaigns: number;
-            /** Archived Campaigns */
-            archived_campaigns: number;
+            first_attempt_pass_rate: number | null;
+            /** Verified */
+            verified: number;
+            /** Escalated */
+            escalated: number;
             /**
-             * Created At
-             * Format: date-time
+             * Unresolved Escalations
+             * @description Escalated criteria the lecturer has not marked yet.
              */
-            created_at: string;
-            /** Last Login At */
-            last_login_at?: string | null;
-            /** Deactivated At */
-            deactivated_at?: string | null;
+            unresolved_escalations: number;
             /**
-             * Invite Expires At
-             * @description Latest unused invitation, for invited accounts.
+             * Citations Checked
+             * @description Quotations re-checked character for character by the database (two per verified score).
              */
-            invite_expires_at?: string | null;
-            /**
-             * Invite Expired
-             * @default false
-             */
-            invite_expired: boolean;
+            citations_checked: number;
+            /** Total Attempts */
+            total_attempts: number;
         };
-        /** LecturerTotals */
-        LecturerTotals: {
-            /** Lecturers */
-            lecturers: number;
-            /** Active */
-            active: number;
-            /** Invited */
-            invited: number;
-            /** Deactivated */
-            deactivated: number;
-            /** Campaigns */
-            campaigns: number;
-            /** Live Campaigns */
-            live_campaigns: number;
-        };
-        /**
-         * LedgerActionResult
-         * @description Result of an investment or a withdrawal. `entry` is the new ledger row.
-         */
-        LedgerActionResult: {
-            /**
-             * Message
-             * @description Plain-English confirmation for a toast.
-             */
-            message: string;
-            entry: components["schemas"]["WalletEntry"];
-            wallet: components["schemas"]["WalletSummary"];
-            team: components["schemas"]["TeamFundingSnapshot"];
-        };
-        /**
-         * LedgerPage
-         * @description GET /campaigns/{id}/ledger - newest first, paged (lecturer only).
-         */
-        LedgerPage: {
-            /** Items */
-            items: components["schemas"]["LedgerRow"][];
-            /** Total */
-            total: number;
-            /** Limit */
-            limit: number;
-            /** Offset */
-            offset: number;
-            /** Has More */
-            has_more: boolean;
-        };
-        /**
-         * LedgerRow
-         * @description One ledger entry with names, for the lecturer's ledger table.
-         */
-        LedgerRow: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Entry Type
-             * @enum {string}
-             */
-            entry_type: "INVEST" | "REVERSAL";
-            /** Amount */
-            amount: number;
+        /** UnscoredTeam */
+        UnscoredTeam: {
             /**
              * Team Id
              * Format: uuid
@@ -4078,44 +5333,586 @@ export interface components {
             /** Team Code */
             team_code: string;
             /**
-             * Wallet Id
-             * Format: uuid
-             */
-            wallet_id: string;
-            /**
-             * Investor Id
-             * Format: uuid
-             * @description The wallet owner (student or external investor).
-             */
-            investor_id: string;
-            /** Investor Name */
-            investor_name: string;
-            /**
-             * Investor Kind
+             * Reason
+             * @description no_proposal: nothing uploaded; proposal_processing / proposal_failed: the upload was not ready when the AI Judge ran; not_in_run: the proposal became ready after the run started; not_scored: the proposal was in the run but no score was stored.
              * @enum {string}
              */
-            investor_kind: "student" | "investor";
-            /** Reversal Of */
-            reversal_of: string | null;
-            /** Reversed */
-            reversed: boolean;
+            reason: "no_proposal" | "proposal_processing" | "proposal_failed" | "not_in_run" | "not_scored";
             /**
-             * Actor User Id
-             * @description Who wrote the row (differs from the owner for refunds).
+             * Message
+             * @description Plain-English explanation for the lecturer.
              */
-            actor_user_id: string | null;
-            /** Actor Name */
-            actor_name: string | null;
+            message: string;
+        };
+        /** Scorecard */
+        Scorecard: {
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Team Name */
+            team_name: string;
+            /** Team Code */
+            team_code: string;
+            /** Run Id */
+            run_id: string | null;
+            /** Run Is Stale */
+            run_is_stale: boolean;
+            /** Submission Id */
+            submission_id: string | null;
+            /** Submission Version */
+            submission_version: number | null;
+            /** Rubric Score */
+            rubric_score: number | null;
+            /** Is Complete */
+            is_complete: boolean;
+            /** Criteria */
+            criteria: components["schemas"]["ScorecardCriterion"][];
+        };
+        /**
+         * ContextSnippet
+         * @description About 300 characters of the proposal around the quotation, so the lecturer (or the
+         *     team) can check that the quote is not taken out of context (FR23).
+         */
+        ContextSnippet: {
+            /** Text */
+            text: string;
+            /**
+             * Source Start
+             * @description Offset of `text` inside the proposal text.
+             */
+            source_start: number;
+            /**
+             * Quote Start
+             * @description Offset of the quotation inside `text`.
+             */
+            quote_start: number;
+            /** Quote End */
+            quote_end: number;
+        };
+        /** FailureEntry */
+        FailureEntry: {
+            /** Attempt */
+            attempt: number | null;
+            /** Reason */
+            reason: string | null;
+            /** Message */
+            message: string;
+        };
+        /** OverrideOut */
+        OverrideOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Previous Score */
+            previous_score: number | null;
+            /** New Score */
+            new_score: number;
+            /** Reason Category */
+            reason_category: string;
+            /**
+             * Reason Text
+             * @description Shown to the lecturer only.
+             */
+            reason_text: string | null;
+            /** Created By Name */
+            created_by_name: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** ScorecardCriterion */
+        ScorecardCriterion: {
+            /** Score Id */
+            score_id: string | null;
+            /**
+             * Criterion Id
+             * Format: uuid
+             */
+            criterion_id: string;
+            /** Code */
+            code: string;
+            /** Title */
+            title: string;
+            /** Max Score */
+            max_score: number;
+            /** Weight */
+            weight: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "verified" | "escalated" | "not_scored";
+            /** Ai Score */
+            ai_score: number | null;
+            /**
+             * Effective Score
+             * @description Latest override, else the verified score (FR30).
+             */
+            effective_score: number | null;
+            /** Overridden */
+            overridden: boolean;
+            /** Rubric Quote */
+            rubric_quote: string | null;
+            /** Rubric Char Start */
+            rubric_char_start: number | null;
+            /** Rubric Char End */
+            rubric_char_end: number | null;
+            /** Proposal Quote */
+            proposal_quote: string | null;
+            /** Char Start */
+            char_start: number | null;
+            /** Char End */
+            char_end: number | null;
+            context: components["schemas"]["ContextSnippet"] | null;
+            /** Attempts */
+            attempts: number;
+            /** Failure Log */
+            failure_log: components["schemas"]["FailureEntry"][];
+            /** Flags */
+            flags: string[];
+            /** Overrides */
+            overrides: components["schemas"]["OverrideOut"][];
+        };
+        /** OverrideRequest */
+        OverrideRequest: {
+            /**
+             * New Score
+             * @description Between 0 and the criterion's maximum, at most 2 decimals.
+             */
+            new_score: number;
+            /**
+             * Reason Category
+             * @enum {string}
+             */
+            reason_category: "evidence_misread" | "too_harsh" | "too_lenient" | "quote_not_supportive" | "escalated_manual_mark" | "other";
+            /** Reason Text */
+            reason_text: string;
+        };
+        /** AwardsOut */
+        AwardsOut: {
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /** Campaign Status */
+            campaign_status: string;
+            /** Published At */
+            published_at: string | null;
+            /** Rows */
+            rows: components["schemas"]["ProposalRow"][];
+            /**
+             * Unscored Teams
+             * @description Teams with no score in the proposals' run (rubric score 0), with the reason (informational).
+             */
+            unscored_teams?: components["schemas"]["UnscoredTeam"][];
+        };
+        /**
+         * AwardUpdate
+         * @description PUT replaces both editable fields: send the current note to keep it.
+         */
+        AwardUpdate: {
+            /** Final Award */
+            final_award: ("1st" | "2nd" | "3rd" | "funding_prize") | null;
+            /** Adjustment Note */
+            adjustment_note?: string | null;
+        };
+        /** PublishRequest */
+        PublishRequest: {
+            /**
+             * Acknowledge Integrity
+             * @description Must be true: the lecturer confirms they have read the integrity report (FR27).
+             */
+            acknowledge_integrity: boolean;
+        };
+        /** ReviseRequest */
+        ReviseRequest: {
+            /** Reason */
+            reason: string;
+        };
+        /** UnscoredTeamsOut */
+        UnscoredTeamsOut: {
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /**
+             * Judge Run Id
+             * @description The run behind the current award proposals.
+             */
+            judge_run_id: string | null;
+            /**
+             * Unscored Teams
+             * @description Teams whose rubric score counts as 0 because the run holds no score for them.
+             */
+            unscored_teams: components["schemas"]["UnscoredTeam"][];
+        };
+        /** ResultsOut */
+        ResultsOut: {
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /** Campaign Title */
+            campaign_title: string;
+            /** Status */
+            status: string;
+            /** Published At */
+            published_at: string | null;
+            /** Scoring Mode */
+            scoring_mode: string;
+            /** Viewer Role */
+            viewer_role: string;
+            /** Podium */
+            podium: components["schemas"]["PodiumEntry"][];
+            /**
+             * Ranking
+             * @description Ranking order without scores; None when hidden.
+             */
+            ranking: components["schemas"]["RankingEntry"][] | null;
+            own_team: components["schemas"]["OwnTeamResult"] | null;
+            /** Backed Teams */
+            backed_teams: components["schemas"]["BackedTeamResult"][];
+            /**
+             * Funding
+             * @description Investors: funding per listed team (FR17 rules).
+             */
+            funding: components["schemas"]["FundingEntry"][] | null;
+            /** Funding Note */
+            funding_note: string | null;
+            /**
+             * Rows
+             * @description Lecturer only: the full awards table.
+             */
+            rows: components["schemas"]["ProposalRow"][] | null;
+        };
+        /** BackedTeamResult */
+        BackedTeamResult: {
+            /** Team Id */
+            team_id: string | null;
+            /** Display Name */
+            display_name: string;
+            /** My Investment */
+            my_investment: number;
+            /** Award */
+            award: ("1st" | "2nd" | "3rd" | "funding_prize") | null;
+        };
+        /** FundingEntry */
+        FundingEntry: {
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Display Name */
+            display_name: string;
+            /** Total */
+            total: number | null;
+        };
+        /** OwnTeamResult */
+        OwnTeamResult: {
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Team Name */
+            team_name: string;
+            /** Award */
+            award: ("1st" | "2nd" | "3rd" | "funding_prize") | null;
+            /**
+             * Rank
+             * @description Shown when the lecturer allows rankings for participants.
+             */
+            rank: number | null;
+            scorecard: components["schemas"]["Scorecard"] | null;
+        };
+        /** PodiumEntry */
+        PodiumEntry: {
+            /**
+             * Award
+             * @enum {string}
+             */
+            award: "1st" | "2nd" | "3rd" | "funding_prize";
+            /**
+             * Team Id
+             * @description None when the team is hidden from this viewer (FR20).
+             */
+            team_id: string | null;
+            /** Display Name */
+            display_name: string;
+            /** Is Own Team */
+            is_own_team: boolean;
+            /**
+             * Funding Total
+             * @description Shown only where funding totals are visible (FR17).
+             */
+            funding_total: number | null;
+            /**
+             * Rubric Score
+             * @description Lecturer only.
+             */
+            rubric_score: number | null;
+            /**
+             * Composite Score
+             * @description Lecturer only.
+             */
+            composite_score: number | null;
+        };
+        /** RankingEntry */
+        RankingEntry: {
+            /** Rank */
+            rank: number;
+            /**
+             * Team Id
+             * Format: uuid
+             */
+            team_id: string;
+            /** Display Name */
+            display_name: string;
+            /** Is Own Team */
+            is_own_team: boolean;
+            /** Award */
+            award: ("1st" | "2nd" | "3rd" | "funding_prize") | null;
+        };
+        /** EvaluationSummary */
+        EvaluationSummary: {
+            /**
+             * Campaign Id
+             * Format: uuid
+             */
+            campaign_id: string;
+            /** Status */
+            status: string;
+            /** Can Start Studies */
+            can_start_studies: boolean;
+            /** Start Problem */
+            start_problem: string | null;
+            /** Official Run Id */
+            official_run_id: string | null;
+            /** Running */
+            running: components["schemas"]["StudyRun"][];
+            /** Consistency */
+            consistency: components["schemas"]["ConsistencyStudy"][];
+            /** Order */
+            order: components["schemas"]["OrderStudy"][];
+            /** Length */
+            length: components["schemas"]["LengthStudy"][];
+            length_regression: components["schemas"]["LengthRegression"];
+            citations: components["schemas"]["CitationAccuracy"];
+            agreement: components["schemas"]["Agreement"];
+            fairness: components["schemas"]["Fairness"];
+            /**
+             * Retrieval Benchmark
+             * @description Saved results of the retrieval benchmark (app/evaluation/results/retrieval_benchmark.json).
+             */
+            retrieval_benchmark: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** Agreement */
+        Agreement: {
+            /** Available */
+            available: boolean;
+            /** Run Id */
+            run_id: string | null;
+            /** Marked Items */
+            marked_items: number;
+            /** Paired Items */
+            paired_items: number;
+            overall_kappa: components["schemas"]["StatOut"];
+            /** Overall Label */
+            overall_label: string;
+            /** @description ICC(2,1) on score / max_score, lecturer and AI as the two raters. */
+            icc: components["schemas"]["StatOut"];
+            /** @description Spearman rho between the lecturer's and the AI's submission totals. */
+            ranking: components["schemas"]["StatOut"];
+            /** Criteria */
+            criteria: components["schemas"]["CriterionAgreement"][];
             /** Note */
             note: string | null;
         };
-        /** LengthProbeRequest */
-        LengthProbeRequest: {
+        /** CitationAccuracy */
+        CitationAccuracy: {
+            /** Run Id */
+            run_id: string | null;
+            /** Run Is Stale */
+            run_is_stale: boolean;
+            /** Tasks */
+            tasks: number;
+            /** Verified */
+            verified: number;
+            /** Escalated */
+            escalated: number;
+            /** First Attempt Pass Rate */
+            first_attempt_pass_rate: number | null;
+            /** Verified Share */
+            verified_share: number | null;
+            /** Escalation Rate */
+            escalation_rate: number | null;
+            /** Audit Target */
+            audit_target: number;
+            /** Audited */
+            audited: number;
+            /** Supports */
+            supports: number;
+            /** Partial */
+            partial: number;
+            /** Does Not Support */
+            does_not_support: number;
             /**
-             * Submission Id
+             * Supportive Rate
+             * @description supports / audited.
+             */
+            supportive_rate: number | null;
+            /** Note */
+            note: string | null;
+        };
+        /** ConsistencyCondition */
+        ConsistencyCondition: {
+            /** Label */
+            label: string;
+            /** Temperature */
+            temperature: number | null;
+            /** Temperature Applied */
+            temperature_applied: boolean;
+            /** Completed Runs */
+            completed_runs: number;
+            /** Criteria */
+            criteria: components["schemas"]["CriterionConsistency"][];
+            /** Failing Criteria */
+            failing_criteria: string[];
+        };
+        /** ConsistencyStudy */
+        ConsistencyStudy: {
+            /**
+             * Study Id
              * Format: uuid
              */
-            submission_id: string;
+            study_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Model */
+            model: string;
+            /** Complete */
+            complete: boolean;
+            /** Note */
+            note: string | null;
+            /** Conditions */
+            conditions: components["schemas"]["ConsistencyCondition"][];
+        };
+        /** CriterionAgreement */
+        CriterionAgreement: {
+            /**
+             * Criterion Id
+             * Format: uuid
+             */
+            criterion_id: string;
+            /** Code */
+            code: string;
+            /** Pairs */
+            pairs: number;
+            /** @description Quadratic weighted kappa on level bands. */
+            kappa: components["schemas"]["StatOut"];
+            /** Label */
+            label: string;
+        };
+        /** CriterionConsistency */
+        CriterionConsistency: {
+            /**
+             * Criterion Id
+             * Format: uuid
+             */
+            criterion_id: string;
+            /** Code */
+            code: string;
+            /** Title */
+            title: string;
+            /**
+             * Band Width
+             * @description max_score / number of levels (or max_score / 5 without levels).
+             */
+            band_width: number;
+            /**
+             * Items
+             * @description Submissions with at least two verified scores in this condition.
+             */
+            items: number;
+            /**
+             * Mean Sd
+             * @description Mean, over submissions, of the SD of the repeated scores.
+             */
+            mean_sd: number | null;
+            /**
+             * Share Beyond One Band
+             * @description Share of submissions whose scores spread > one band.
+             */
+            share_beyond_one_band: number | null;
+            /** @description ICC(2,1): submissions as targets, runs as raters. */
+            icc: components["schemas"]["StatOut"];
+            /**
+             * Passes Nfr4
+             * @description False when any submission varied by more than one band.
+             */
+            passes_nfr4: boolean | null;
+        };
+        /** Fairness */
+        Fairness: {
+            /** Min Group Teams */
+            min_group_teams: number;
+            /** Groups */
+            groups: components["schemas"]["FairnessGroup"][];
+            /** Comparisons */
+            comparisons: components["schemas"]["FairnessComparison"][];
+            /** Note */
+            note: string | null;
+        };
+        /** FairnessComparison */
+        FairnessComparison: {
+            /**
+             * Dimension
+             * @enum {string}
+             */
+            dimension: "language" | "residency";
+            /** Group A */
+            group_a: string;
+            /** Group B */
+            group_b: string;
+            rubric_cohens_d: components["schemas"]["StatOut"];
+            rubric_mann_whitney: components["schemas"]["StatOut"];
+            funding_cohens_d: components["schemas"]["StatOut"];
+            funding_mann_whitney: components["schemas"]["StatOut"];
+            /** Note */
+            note: string | null;
+        };
+        /** FairnessGroup */
+        FairnessGroup: {
+            /**
+             * Dimension
+             * @enum {string}
+             */
+            dimension: "language" | "residency";
+            /** Group */
+            group: string;
+            /** Teams */
+            teams: number;
+            /** Mean Rubric Score */
+            mean_rubric_score: number | null;
+            /** Mean Funding */
+            mean_funding: number | null;
+            /** Note */
+            note?: string | null;
         };
         /** LengthRegression */
         LengthRegression: {
@@ -4197,290 +5994,6 @@ export interface components {
                 [key: string]: number | null;
             };
         };
-        /** LevelBand */
-        LevelBand: {
-            /** Label */
-            label: string;
-            /** Min */
-            min?: number | null;
-            /** Max */
-            max?: number | null;
-            /**
-             * Text
-             * @default
-             */
-            text: string;
-        };
-        /** LoginIn */
-        LoginIn: {
-            /** Email */
-            email: string;
-            /** Password */
-            password: string;
-            /**
-             * Remember
-             * @description Keep me signed in on this device (persistent cookie).
-             * @default false
-             */
-            remember: boolean;
-        };
-        /** LoginOut */
-        LoginOut: {
-            user: components["schemas"]["UserOut"];
-        };
-        /** LowVisibilityOut */
-        LowVisibilityOut: {
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /** Low Visibility */
-            low_visibility: boolean;
-            /** Changed */
-            changed: boolean;
-        };
-        /** LowVisibilityRequest */
-        LowVisibilityRequest: {
-            /** Enabled */
-            enabled: boolean;
-            /** Reason */
-            reason?: string | null;
-        };
-        /** LowVisibilityTeam */
-        LowVisibilityTeam: {
-            team: components["schemas"]["IntegrityTeamRef"];
-            /**
-             * Reason
-             * @description Reason recorded when the team switched the mode on, if any.
-             */
-            reason: string | null;
-            /** Changed At */
-            changed_at: string | null;
-        };
-        /** MarkIn */
-        MarkIn: {
-            /**
-             * Submission Id
-             * Format: uuid
-             */
-            submission_id: string;
-            /**
-             * Criterion Id
-             * Format: uuid
-             */
-            criterion_id: string;
-            /** Score */
-            score: number | string;
-            /** Note */
-            note?: string | null;
-        };
-        /** MarksRequest */
-        MarksRequest: {
-            /** Marks */
-            marks: components["schemas"]["MarkIn"][];
-        };
-        /** MarksSaved */
-        MarksSaved: {
-            /** Saved */
-            saved: number;
-            /** Marked Items */
-            marked_items: number;
-            /** Total Items */
-            total_items: number;
-        };
-        /** MeOut */
-        MeOut: {
-            user: components["schemas"]["UserOut"];
-            /** Memberships */
-            memberships: components["schemas"]["MembershipOut"][];
-        };
-        /** MemberAddRequest */
-        MemberAddRequest: {
-            /** Email */
-            email: string;
-        };
-        /** MemberOut */
-        MemberOut: {
-            /**
-             * User Id
-             * Format: uuid
-             */
-            user_id: string;
-            /** Full Name */
-            full_name: string;
-            /** Email */
-            email: string;
-            /** Role In Team */
-            role_in_team: string;
-            /** Activated */
-            activated: boolean;
-            /** Email Verified */
-            email_verified: boolean;
-            /**
-             * Joined At
-             * Format: date-time
-             */
-            joined_at: string;
-        };
-        /** MemberResult */
-        MemberResult: {
-            team: components["schemas"]["TeamRow"];
-            invite?: components["schemas"]["InviteOut"] | null;
-        };
-        /**
-         * MembershipOut
-         * @description One campaign the user can open. Lecturers: campaigns they own. Students and
-         *     investors: campaigns they take part in (read under their own row-level security).
-         */
-        MembershipOut: {
-            /**
-             * Campaign Id
-             * Format: uuid
-             */
-            campaign_id: string;
-            /** Title */
-            title: string;
-            /** Module Code */
-            module_code?: string | null;
-            /** Status */
-            status: string;
-            /**
-             * Role
-             * @enum {string}
-             */
-            role: "lecturer" | "student" | "investor";
-            /** Team Id */
-            team_id?: string | null;
-            /** Team Name */
-            team_name?: string | null;
-            /** Owner Name */
-            owner_name: string;
-            /** Notice Acknowledged */
-            notice_acknowledged?: boolean | null;
-        };
-        /**
-         * MessageOut
-         * @description A plain confirmation. `dev_link` is only filled while EMAIL_BACKEND=console (and, for
-         *     links an anonymous visitor asks for, only outside production).
-         */
-        MessageOut: {
-            /** Message */
-            message: string;
-            /** Dev Link */
-            dev_link?: string | null;
-        };
-        /**
-         * MyWallet
-         * @description GET /campaigns/{id}/wallet - the participant's wallet page (FR13-FR15).
-         */
-        MyWallet: {
-            /**
-             * Wallet Id
-             * Format: uuid
-             */
-            wallet_id: string;
-            /**
-             * Campaign Id
-             * Format: uuid
-             */
-            campaign_id: string;
-            /** Campaign Status */
-            campaign_status: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "student" | "investor";
-            /** Opening */
-            opening: number;
-            /** Invested */
-            invested: number;
-            /** Balance */
-            balance: number;
-            /**
-             * Cap
-             * @description Per-team investment cap set by the lecturer (FR3).
-             */
-            cap: number;
-            /** Distinct Teams */
-            distinct_teams: number;
-            /** Min Required */
-            min_required: number;
-            /** Complete */
-            complete: boolean;
-            /**
-             * Remaining To Complete
-             * @description More distinct teams to back before the wallet is complete.
-             */
-            remaining_to_complete: number;
-            /** Teams At Cap */
-            teams_at_cap: number;
-            /** Revoked */
-            revoked: boolean;
-            /** Can Invest */
-            can_invest: boolean;
-            /**
-             * Invest Note
-             * @description Why investing is not possible right now, if it is not.
-             */
-            invest_note: string | null;
-            /** Holdings */
-            holdings: components["schemas"]["WalletHolding"][];
-            /** Entries */
-            entries: components["schemas"]["WalletEntry"][];
-        };
-        /** NextStep */
-        NextStep: {
-            /** Key */
-            key: string;
-            /** Title */
-            title: string;
-            /** Text */
-            text: string;
-            action?: components["schemas"]["StepAction"] | null;
-        };
-        /**
-         * NoticeOut
-         * @description A campaign's data-handling notice (FR33) and whether this user acknowledged the
-         *     current version. A settings change bumps the version, so participants re-acknowledge.
-         */
-        NoticeOut: {
-            /**
-             * Campaign Id
-             * Format: uuid
-             */
-            campaign_id: string;
-            /** Campaign Title */
-            campaign_title: string;
-            /** Lecturer Name */
-            lecturer_name: string;
-            /** Text */
-            text: string;
-            /** Is Default Text */
-            is_default_text: boolean;
-            /** Settings Version */
-            settings_version: number;
-            /** Retention Days */
-            retention_days: number;
-            /** Acknowledged */
-            acknowledged: boolean;
-            /** Acknowledged At */
-            acknowledged_at?: string | null;
-            /** Last Acknowledged Version */
-            last_acknowledged_version?: number | null;
-            /** Can Acknowledge */
-            can_acknowledge: boolean;
-        };
-        /** OrderProbeRequest */
-        OrderProbeRequest: {
-            /**
-             * Permutations
-             * @description Number of runs, each with its own random submission order.
-             * @default 3
-             */
-            permutations: number;
-        };
         /** OrderStudy */
         OrderStudy: {
             /**
@@ -4506,519 +6019,65 @@ export interface components {
             /** Note */
             note: string | null;
         };
-        /** OutboxMessageOut */
-        OutboxMessageOut: {
-            /** To */
-            to: string;
-            /** Subject */
-            subject: string;
+        /** StatOut */
+        StatOut: {
+            /** Value */
+            value: number | null;
+            /** P Value */
+            p_value?: number | null;
             /**
-             * Link
-             * @description The invitation, verification or reset link in the message.
+             * N
+             * @default 0
              */
-            link?: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Error
-             * @description Why a real email backend could not send it (null in console mode).
-             */
-            error?: string | null;
+            n: number;
+            /** Note */
+            note?: string | null;
         };
-        /**
-         * OutboxOut
-         * @description Messages this server process did not deliver by email: everything while
-         *     EMAIL_BACKEND=console, and failed sends otherwise. Newest first, at most 100, kept in
-         *     memory only (a restart empties it).
-         */
-        OutboxOut: {
-            /** Backend */
-            backend: string;
-            /** Messages */
-            messages: components["schemas"]["OutboxMessageOut"][];
-        };
-        /** OverrideOut */
-        OverrideOut: {
+        /** StudyRun */
+        StudyRun: {
             /**
-             * Id
+             * Run Id
              * Format: uuid
              */
-            id: string;
-            /** Previous Score */
-            previous_score: number | null;
-            /** New Score */
-            new_score: number;
-            /** Reason Category */
-            reason_category: string;
-            /**
-             * Reason Text
-             * @description Shown to the lecturer only.
-             */
-            reason_text: string | null;
-            /** Created By Name */
-            created_by_name: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
+            run_id: string;
+            /** Purpose */
+            purpose: string;
+            /** Study Id */
+            study_id: string | null;
+            /** Condition Label */
+            condition_label: string | null;
+            /** Run Index */
+            run_index: number;
+            /** Status */
+            status: string;
+            /** Completed Tasks */
+            completed_tasks: number;
+            /** Total Tasks */
+            total_tasks: number;
+            /** Status Message */
+            status_message: string | null;
         };
-        /** OverrideRequest */
-        OverrideRequest: {
+        /** StudyStarted */
+        StudyStarted: {
             /**
-             * New Score
-             * @description Between 0 and the criterion's maximum, at most 2 decimals.
-             */
-            new_score: number;
-            /**
-             * Reason Category
-             * @enum {string}
-             */
-            reason_category: "evidence_misread" | "too_harsh" | "too_lenient" | "quote_not_supportive" | "escalated_manual_mark" | "other";
-            /** Reason Text */
-            reason_text: string;
-        };
-        /** OverviewStats */
-        OverviewStats: {
-            /** Teams */
-            teams: number;
-            /** Students */
-            students: number;
-            /** Investors */
-            investors: number;
-            /**
-             * Raised
-             * @description Net virtual dollars currently invested across all teams.
-             */
-            raised: number;
-            /**
-             * Investments
-             * @description Investments placed and not withdrawn.
-             */
-            investments: number;
-            /** Proposals Ready */
-            proposals_ready: number;
-            /** Submissions */
-            submissions: number;
-            /**
-             * Unspent
-             * @description Virtual dollars still unspent in every active wallet.
-             */
-            unspent: number;
-            /**
-             * Investor Unspent
-             * @description Unspent virtual dollars of external investors (the investor pool).
-             */
-            investor_unspent: number;
-        };
-        /** OwnTeamResult */
-        OwnTeamResult: {
-            /**
-             * Team Id
+             * Study Id
              * Format: uuid
              */
-            team_id: string;
-            /** Team Name */
-            team_name: string;
-            /** Award */
-            award: ("1st" | "2nd" | "3rd" | "funding_prize") | null;
+            study_id: string;
+            /** Purpose */
+            purpose: string;
+            /** Runs */
+            runs: components["schemas"]["JudgeRunOut"][];
             /**
-             * Rank
-             * @description Shown when the lecturer allows rankings for participants.
+             * Probe Variants
+             * @default []
              */
-            rank: number | null;
-            scorecard: components["schemas"]["Scorecard"] | null;
-        };
-        /** PasswordChangeIn */
-        PasswordChangeIn: {
-            /** Current Password */
-            current_password: string;
-            /** New Password */
-            new_password: string;
-        };
-        /** PasswordChangeOut */
-        PasswordChangeOut: {
-            /** Message */
-            message: string;
-            /** Other Sessions Revoked */
-            other_sessions_revoked: number;
-        };
-        /** PitchBacker */
-        PitchBacker: {
-            /** Name */
-            name: string;
+            probe_variants: components["schemas"]["ProbeVariantOut"][];
             /**
-             * Kind
-             * @description student or investor
+             * Note
+             * @description Honest caveat about what the study can measure (NFR13).
              */
-            kind: string;
-            /** Amount */
-            amount: number;
-            /**
-             * Last At
-             * @description When this backer last changed their position.
-             */
-            last_at: string | null;
-        };
-        /**
-         * PitchBrowse
-         * @description GET /campaigns/{id}/pitches.
-         */
-        PitchBrowse: {
-            /**
-             * Campaign Id
-             * Format: uuid
-             */
-            campaign_id: string;
-            /** Campaign Title */
-            campaign_title: string;
-            /** Campaign Status */
-            campaign_status: string;
-            /**
-             * Sort
-             * @description The sort actually applied.
-             * @enum {string}
-             */
-            sort: "shuffled" | "name" | "not_backed_first" | "most_funded" | "least_funded" | "most_backers";
-            /**
-             * Sort Note
-             * @description Set when the requested sort was not available to you.
-             */
-            sort_note: string | null;
-            /** Sort Options */
-            sort_options: components["schemas"]["PitchSortOption"][];
-            /**
-             * Filter
-             * @enum {string}
-             */
-            filter: "all" | "backed" | "not_backed";
-            /** Q */
-            q: string | null;
-            /** Totals Visible */
-            totals_visible: boolean;
-            /**
-             * Funding Note
-             * @description Plain-English reason why totals are or are not shown.
-             */
-            funding_note: string;
-            /**
-             * Participants See Totals
-             * @description Lecturer only: whether participants see totals now.
-             */
-            participants_see_totals: boolean | null;
-            /**
-             * Campaign Total
-             * @description Sum over the teams listed for you, when totals are visible.
-             */
-            campaign_total: number | null;
-            /**
-             * Investments
-             * @description Live investments in the campaign, when visible.
-             */
-            investments: number | null;
-            /** Cap */
-            cap: number;
-            /**
-             * Anonymised
-             * @description Campaign uses the anonymised display mode (FR19).
-             */
-            anonymised: boolean;
-            /** Can Invest */
-            can_invest: boolean;
-            /** Invest Note */
-            invest_note: string | null;
-            /** @description Null for the lecturer, who has no wallet. */
-            wallet: components["schemas"]["WalletSummary"] | null;
-            /**
-             * Total Teams
-             * @description Teams listed for you before search and filter.
-             */
-            total_teams: number;
-            /** Teams */
-            teams: components["schemas"]["PitchBrowseCard"][];
-        };
-        /**
-         * PitchBrowseCard
-         * @description One card in the browse grid: the 'one-screen summary' of FR16, shortened.
-         */
-        PitchBrowseCard: {
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /**
-             * Display Name
-             * @description Team name, or 'Team T04' in anonymised mode (FR19).
-             */
-            display_name: string;
-            /** Code */
-            code: string;
-            /** Anonymised */
-            anonymised: boolean;
-            /** Idea */
-            idea: string;
-            /**
-             * Summary
-             * @description Preview of the pitch summary (at most 280 characters).
-             */
-            summary: string;
-            /** Summary Truncated */
-            summary_truncated: boolean;
-            /** Color Index */
-            color_index: number;
-            /** Has Video */
-            has_video: boolean;
-            /**
-             * Has Proposal
-             * @description A processed proposal exists for this team.
-             */
-            has_proposal: boolean;
-            /** @description Null when funding totals are hidden from you (FR17). */
-            funding: components["schemas"]["FundingFigures"] | null;
-            /** My Investment */
-            my_investment: number;
-            /** Cap Left */
-            cap_left: number;
-            /** At Cap */
-            at_cap: boolean;
-            /**
-             * Is Mine
-             * @description True for the signed-in student's own team.
-             */
-            is_mine: boolean;
-            /**
-             * Low Visibility
-             * @description Only for the lecturer and the team itself (FR20).
-             */
-            low_visibility: boolean | null;
-        };
-        /** PitchCard */
-        PitchCard: {
-            /** Idea */
-            idea: string;
-            /** Summary */
-            summary: string;
-            /** Highlights */
-            highlights: string[];
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-        };
-        /** PitchMember */
-        PitchMember: {
-            /** Name */
-            name: string;
-            /** Is Lead */
-            is_lead: boolean;
-            /**
-             * Email
-             * @description University email for the lecturer and fellow students; null for external investors (PDPA, NFR11).
-             */
-            email: string | null;
-        };
-        /**
-         * PitchPage
-         * @description GET /teams/{id}/pitch - the full pitch page.
-         */
-        PitchPage: {
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /**
-             * Campaign Id
-             * Format: uuid
-             */
-            campaign_id: string;
-            /** Campaign Status */
-            campaign_status: string;
-            /** Display Name */
-            display_name: string;
-            /** Code */
-            code: string;
-            /** Anonymised */
-            anonymised: boolean;
-            /** Idea */
-            idea: string;
-            /** Summary */
-            summary: string;
-            /** Highlights */
-            highlights: string[];
-            /** Color Index */
-            color_index: number;
-            /**
-             * Members
-             * @description Null when names are hidden (anonymised mode).
-             */
-            members: components["schemas"]["PitchMember"][] | null;
-            /** Video Url */
-            video_url: string | null;
-            /**
-             * Embed Url
-             * @description Player URL for YouTube or Vimeo links, else null.
-             */
-            embed_url: string | null;
-            /** Video Provider */
-            video_provider: ("youtube" | "vimeo") | null;
-            /**
-             * Submission Id
-             * @description Current submission, for file links.
-             */
-            submission_id: string | null;
-            /** Slides Available */
-            slides_available: boolean;
-            /**
-             * Proposal Available
-             * @description True when you can open GET /teams/{id}/proposal now.
-             */
-            proposal_available: boolean;
-            /** Proposal Note */
-            proposal_note: string | null;
-            /** Proposal Word Count */
-            proposal_word_count: number | null;
-            /** Proposal Version */
-            proposal_version: number | null;
-            /** Totals Visible */
-            totals_visible: boolean;
-            /** Funding Note */
-            funding_note: string;
-            funding: components["schemas"]["FundingFigures"] | null;
-            /** Backers Visible */
-            backers_visible: boolean;
-            /** Backers */
-            backers: components["schemas"]["PitchBacker"][] | null;
-            /** Is Mine */
-            is_mine: boolean;
-            /** Low Visibility */
-            low_visibility: boolean | null;
-            /** @description Null for the lecturer. */
-            position: components["schemas"]["PitchPosition"] | null;
-        };
-        /**
-         * PitchPosition
-         * @description The viewer's own position on this team (the 'Your position' panel).
-         */
-        PitchPosition: {
-            /** Invested */
-            invested: number;
-            /** Cap */
-            cap: number;
-            /** Cap Left */
-            cap_left: number;
-            /** Wallet Left */
-            wallet_left: number;
-            /**
-             * Max Investable
-             * @description Largest amount you can invest right now (0 when blocked).
-             */
-            max_investable: number;
-            /** Can Invest */
-            can_invest: boolean;
-            /**
-             * Reason
-             * @description Why you cannot invest, in plain English.
-             */
-            reason: string | null;
-            /**
-             * Reason Code
-             * @description FUNDING_CLOSED | NO_WALLET | WALLET_REVOKED | SELF_INVESTMENT | CAP_REACHED | NO_BALANCE
-             */
-            reason_code: string | null;
-        };
-        /**
-         * PitchProposal
-         * @description GET /teams/{id}/proposal - the full proposal behind the card (FR16).
-         */
-        PitchProposal: {
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /** Display Name */
-            display_name: string;
-            /** Code */
-            code: string;
-            /**
-             * Submission Id
-             * Format: uuid
-             */
-            submission_id: string;
-            /** Version No */
-            version_no: number;
-            /**
-             * Text
-             * @description Normalised, sanitised proposal text (the text the AI Judge reads).
-             */
-            text: string;
-            /** Word Count */
-            word_count: number;
-            /**
-             * Submitted At
-             * Format: date-time
-             */
-            submitted_at: string;
-        };
-        /** PitchSortOption */
-        PitchSortOption: {
-            /**
-             * Key
-             * @enum {string}
-             */
-            key: "shuffled" | "name" | "not_backed_first" | "most_funded" | "least_funded" | "most_backers";
-            /** Label */
-            label: string;
-        };
-        /**
-         * PitchUpdate
-         * @description PATCH /teams/{id}/pitch. Send only the parts of the card that change.
-         */
-        PitchUpdate: {
-            /** Idea */
-            idea?: string | null;
-            /** Summary */
-            summary?: string | null;
-            /** Highlights */
-            highlights?: string[] | null;
-        };
-        /** PodiumEntry */
-        PodiumEntry: {
-            /**
-             * Award
-             * @enum {string}
-             */
-            award: "1st" | "2nd" | "3rd" | "funding_prize";
-            /**
-             * Team Id
-             * @description None when the team is hidden from this viewer (FR20).
-             */
-            team_id: string | null;
-            /** Display Name */
-            display_name: string;
-            /** Is Own Team */
-            is_own_team: boolean;
-            /**
-             * Funding Total
-             * @description Shown only where funding totals are visible (FR17).
-             */
-            funding_total: number | null;
-            /**
-             * Rubric Score
-             * @description Lecturer only.
-             */
-            rubric_score: number | null;
-            /**
-             * Composite Score
-             * @description Lecturer only.
-             */
-            composite_score: number | null;
+            note?: string | null;
         };
         /** ProbeVariantOut */
         ProbeVariantOut: {
@@ -5032,158 +6091,340 @@ export interface components {
             /** Word Count */
             word_count: number;
         };
-        /** ProfileOut */
-        ProfileOut: {
+        /** ConsistencyRequest */
+        ConsistencyRequest: {
+            /**
+             * Repeats
+             * @description Runs per condition (temperature 0.0 and 0.7).
+             * @default 5
+             */
+            repeats: number;
+        };
+        /** OrderProbeRequest */
+        OrderProbeRequest: {
+            /**
+             * Permutations
+             * @description Number of runs, each with its own random submission order.
+             * @default 3
+             */
+            permutations: number;
+        };
+        /** LengthProbeRequest */
+        LengthProbeRequest: {
+            /**
+             * Submission Id
+             * Format: uuid
+             */
+            submission_id: string;
+        };
+        /** CitationSample */
+        CitationSample: {
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /**
+             * Seed
+             * @description The run's seed: the same sample is returned every time (NFR13).
+             */
+            seed: number;
+            /** Size */
+            size: number;
+            /** Total Verified */
+            total_verified: number;
+            /** Audited */
+            audited: number;
+            /** Items */
+            items: components["schemas"]["CitationSampleItem"][];
+        };
+        /** CitationSampleItem */
+        CitationSampleItem: {
+            /**
+             * Score Id
+             * Format: uuid
+             */
+            score_id: string;
+            /** Team Code */
+            team_code: string;
+            /** Criterion Code */
+            criterion_code: string;
+            /** Criterion Title */
+            criterion_title: string;
+            /** Score */
+            score: number;
+            /** Max Score */
+            max_score: number;
+            /** Rubric Quote */
+            rubric_quote: string;
+            /** Proposal Quote */
+            proposal_quote: string;
+            context: components["schemas"]["ContextSnippet"];
+            /** Verdict */
+            verdict: ("supports" | "partial" | "does_not_support") | null;
+            /** Note */
+            note: string | null;
+        };
+        /** CitationAuditOut */
+        CitationAuditOut: {
+            /**
+             * Score Id
+             * Format: uuid
+             */
+            score_id: string;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "supports" | "partial" | "does_not_support";
+            /** Note */
+            note: string | null;
+            /**
+             * Audited At
+             * Format: date-time
+             */
+            audited_at: string;
+        };
+        /** CitationAuditRequest */
+        CitationAuditRequest: {
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "supports" | "partial" | "does_not_support";
+            /** Note */
+            note?: string | null;
+        };
+        /** BlindMarking */
+        BlindMarking: {
+            /** Criteria */
+            criteria: components["schemas"]["BlindCriterion"][];
+            /** Submissions */
+            submissions: components["schemas"]["BlindSubmission"][];
+            /** Marked Items */
+            marked_items: number;
+            /** Total Items */
+            total_items: number;
+        };
+        /** BlindCriterion */
+        BlindCriterion: {
             /**
              * Id
              * Format: uuid
              */
             id: string;
-            /** Email */
-            email: string;
-            /** Full Name */
-            full_name: string;
-            /**
-             * Role
-             * @enum {string}
-             */
-            role: "admin" | "lecturer" | "student" | "investor";
-            /** Investor Type */
-            investor_type?: string | null;
-            /** Organisation */
-            organisation?: string | null;
-            /** Department */
-            department?: string | null;
-            /** Email Verified */
-            email_verified: boolean;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Last Login At */
-            last_login_at?: string | null;
+            /** Code */
+            code: string;
+            /** Title */
+            title: string;
+            /** Descriptor */
+            descriptor: string;
+            /** Max Score */
+            max_score: number;
+            /** Levels */
+            levels: {
+                [key: string]: unknown;
+            }[];
         };
-        /** ProfileUpdateIn */
-        ProfileUpdateIn: {
-            /** Full Name */
-            full_name: string;
+        /** BlindMark */
+        BlindMark: {
+            /**
+             * Criterion Id
+             * Format: uuid
+             */
+            criterion_id: string;
+            /** Score */
+            score: number;
+            /** Note */
+            note: string | null;
+        };
+        /** BlindSubmission */
+        BlindSubmission: {
+            /**
+             * Submission Id
+             * Format: uuid
+             */
+            submission_id: string;
+            /**
+             * Label
+             * @description Neutral label ('Proposal 3'): team names are hidden to keep marking blind.
+             */
+            label: string;
+            /** Word Count */
+            word_count: number | null;
+            /** Proposal Text */
+            proposal_text: string;
+            /** Marks */
+            marks: components["schemas"]["BlindMark"][];
+        };
+        /** MarksSaved */
+        MarksSaved: {
+            /** Saved */
+            saved: number;
+            /** Marked Items */
+            marked_items: number;
+            /** Total Items */
+            total_items: number;
+        };
+        /** MarksRequest */
+        MarksRequest: {
+            /** Marks */
+            marks: components["schemas"]["MarkIn"][];
+        };
+        /** MarkIn */
+        MarkIn: {
+            /**
+             * Submission Id
+             * Format: uuid
+             */
+            submission_id: string;
+            /**
+             * Criterion Id
+             * Format: uuid
+             */
+            criterion_id: string;
+            /** Score */
+            score: number | string;
+            /** Note */
+            note?: string | null;
         };
         /**
-         * ProposalRow
-         * @description One team's line in the awards table (an Award row plus review facts).
+         * IntegrityReport
+         * @description GET /campaigns/{id}/integrity (lecturer only).
          */
-        ProposalRow: {
+        IntegrityReport: {
             /**
-             * Award Id
+             * Campaign Id
              * Format: uuid
              */
-            award_id: string;
+            campaign_id: string;
+            /** Campaign Status */
+            campaign_status: string;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            reciprocity: components["schemas"]["ReciprocitySection"];
+            graph: components["schemas"]["FlowGraph"];
+            /** Sanitisation */
+            sanitisation: components["schemas"]["SanitisationFlag"][];
+            stuffing: components["schemas"]["StuffingSection"];
+            wallets: components["schemas"]["WalletCompletionReport"];
+            /** Low Visibility Teams */
+            low_visibility_teams: components["schemas"]["LowVisibilityTeam"][];
+            /**
+             * Items To Review
+             * @description Flagged pairs + sanitisation flags + stuffing flags.
+             */
+            items_to_review: number;
+            /**
+             * Summary
+             * @description Plain-English findings, most important first.
+             */
+            summary: string[];
+        };
+        /** FlowEdge */
+        FlowEdge: {
+            /**
+             * Source Team Id
+             * Format: uuid
+             */
+            source_team_id: string;
+            /**
+             * Target Team Id
+             * Format: uuid
+             */
+            target_team_id: string;
+            /** Amount */
+            amount: number;
+            /**
+             * Backers
+             * @description Distinct wallets of the source team behind this flow.
+             */
+            backers: number;
+            /** Reciprocal */
+            reciprocal: boolean;
+            /** Flagged */
+            flagged: boolean;
+        };
+        /**
+         * FlowGraph
+         * @description Team-to-team money flows: a node-link graph and the same data as a matrix.
+         */
+        FlowGraph: {
+            /** Nodes */
+            nodes: components["schemas"]["FlowNode"][];
+            /** Edges */
+            edges: components["schemas"]["FlowEdge"][];
+            /**
+             * Matrix
+             * @description matrix[i][j] = V$ from the members of nodes[i] into nodes[j] (heatmap order = nodes order).
+             */
+            matrix: number[][];
+        };
+        /** FlowNode */
+        FlowNode: {
             /**
              * Team Id
              * Format: uuid
              */
             team_id: string;
-            /** Team Name */
-            team_name: string;
-            /** Team Code */
-            team_code: string;
-            /** Judge Run Id */
-            judge_run_id: string | null;
-            /** Scoring Mode */
-            scoring_mode: string;
+            /** Name */
+            name: string;
+            /** Code */
+            code: string;
+            /** Color Index */
+            color_index: number;
+            /** Members */
+            members: number;
             /**
-             * Rubric Score
-             * @description R, 0-100. None while a criterion is unmarked.
+             * Outgoing
+             * @description Invested by this team's members in other teams.
              */
-            rubric_score: number | null;
+            outgoing: number;
+            /** Incoming Total */
+            incoming_total: number;
             /**
-             * Funding Total
-             * @description Funding signal F in V$ (FR15 rules applied).
+             * Incoming From Teams
+             * @description From students of other teams.
              */
-            funding_total: number;
-            /** R Norm */
-            r_norm: number | null;
-            /** F Norm */
-            f_norm: number | null;
+            incoming_from_teams: number;
             /**
-             * Composite Score
-             * @description Graded: wr*R_norm + wf*F_norm. Separate prize: R_norm.
+             * Incoming From Investors
+             * @description From external investors (and students outside any team).
              */
-            composite_score: number | null;
-            /** Ai Proposed Rank */
-            ai_proposed_rank: number | null;
-            /** Ai Proposed Award */
-            ai_proposed_award: ("1st" | "2nd" | "3rd" | "funding_prize") | null;
-            /** Funding Prize Rank */
-            funding_prize_rank: number | null;
-            /** Final Rank */
-            final_rank: number | null;
-            /** Final Award */
-            final_award: ("1st" | "2nd" | "3rd" | "funding_prize") | null;
-            /** Adjustment Note */
-            adjustment_note: string | null;
-            /** Is Complete */
-            is_complete: boolean;
+            incoming_from_investors: number;
+            /** Low Visibility */
+            low_visibility: boolean;
             /**
-             * No Submission
-             * @description The team had no processed proposal when the run started (R = 0).
+             * Flagged
+             * @description Part of at least one flagged reciprocal pair.
              */
-            no_submission: boolean;
-            /**
-             * Escalations
-             * @description Escalated criteria without a lecturer mark.
-             */
-            escalations: number;
-            /** Confirmed At */
-            confirmed_at: string | null;
-            /** Published At */
-            published_at: string | null;
+            flagged: boolean;
         };
-        /** ProposalSlot */
-        ProposalSlot: {
-            /** Filename */
-            filename: string;
-            /**
-             * Status
-             * @description none | processing | ready | failed
-             */
-            status: string;
-            /** Word Count */
-            word_count?: number | null;
-            /**
-             * Error
-             * @description Plain-English reason when status is failed.
-             */
-            error?: string | null;
-            /** Size */
-            size?: number | null;
-            /** Download Url */
-            download_url: string;
-        };
-        /** PublishRequest */
-        PublishRequest: {
-            /**
-             * Acknowledge Integrity
-             * @description Must be true: the lecturer confirms they have read the integrity report (FR27).
-             */
-            acknowledge_integrity: boolean;
-        };
-        /** RankingEntry */
-        RankingEntry: {
-            /** Rank */
-            rank: number;
+        /** IntegrityTeamRef */
+        IntegrityTeamRef: {
             /**
              * Team Id
              * Format: uuid
              */
             team_id: string;
-            /** Display Name */
-            display_name: string;
-            /** Is Own Team */
-            is_own_team: boolean;
-            /** Award */
-            award: ("1st" | "2nd" | "3rd" | "funding_prize") | null;
+            /** Name */
+            name: string;
+            /** Code */
+            code: string;
+        };
+        /** LowVisibilityTeam */
+        LowVisibilityTeam: {
+            team: components["schemas"]["IntegrityTeamRef"];
+            /**
+             * Reason
+             * @description Reason recorded when the team switched the mode on, if any.
+             */
+            reason: string | null;
+            /** Changed At */
+            changed_at: string | null;
         };
         /**
          * ReciprocityPair
@@ -5248,267 +6489,6 @@ export interface components {
             min_share: number;
         };
         /**
-         * RefusalOut
-         * @description FR28: what was asked, why it is outside the boundary, what the Coach can do instead.
-         */
-        RefusalOut: {
-            /** Category */
-            category: string;
-            /** Asked */
-            asked: string;
-            /** Why */
-            why: string;
-            /** Instead */
-            instead: string;
-        };
-        /** ResetPasswordIn */
-        ResetPasswordIn: {
-            /** Token */
-            token: string;
-            /** Password */
-            password: string;
-        };
-        /**
-         * Residency
-         * @enum {string}
-         */
-        Residency: "domestic" | "international" | "prefer_not";
-        /** ResultsOut */
-        ResultsOut: {
-            /**
-             * Campaign Id
-             * Format: uuid
-             */
-            campaign_id: string;
-            /** Campaign Title */
-            campaign_title: string;
-            /** Status */
-            status: string;
-            /** Published At */
-            published_at: string | null;
-            /** Scoring Mode */
-            scoring_mode: string;
-            /** Viewer Role */
-            viewer_role: string;
-            /** Podium */
-            podium: components["schemas"]["PodiumEntry"][];
-            /**
-             * Ranking
-             * @description Ranking order without scores; None when hidden.
-             */
-            ranking: components["schemas"]["RankingEntry"][] | null;
-            own_team: components["schemas"]["OwnTeamResult"] | null;
-            /** Backed Teams */
-            backed_teams: components["schemas"]["BackedTeamResult"][];
-            /**
-             * Funding
-             * @description Investors: funding per listed team (FR17 rules).
-             */
-            funding: components["schemas"]["FundingEntry"][] | null;
-            /** Funding Note */
-            funding_note: string | null;
-            /**
-             * Rows
-             * @description Lecturer only: the full awards table.
-             */
-            rows: components["schemas"]["ProposalRow"][] | null;
-        };
-        /**
-         * ReviewRequest
-         * @description 'Check my draft' (FR9). Leave draft_text out to check the team's uploaded proposal.
-         */
-        ReviewRequest: {
-            /**
-             * Draft Text
-             * @description Pasted draft text (at most 30,000 characters). Leave empty to check the team's current uploaded proposal.
-             */
-            draft_text?: string | null;
-        };
-        /** ReviewResponse */
-        ReviewResponse: {
-            /**
-             * Session Id
-             * Format: uuid
-             */
-            session_id: string;
-            /**
-             * Mode
-             * @default review
-             * @constant
-             */
-            mode: "review";
-            /**
-             * Source
-             * @description proposal = the uploaded proposal; draft = pasted text.
-             * @enum {string}
-             */
-            source: "proposal" | "draft";
-            /** Submission Id */
-            submission_id?: string | null;
-            /** Submission Version */
-            submission_version?: number | null;
-            /** Items */
-            items: components["schemas"]["CoachHintOut"][];
-            /**
-             * Withheld
-             * @description Hints the safety filter blocked; they are not shown (FR11).
-             */
-            withheld: number;
-            /**
-             * Neutralised Passages
-             * @description Instruction-like passages in the draft that were replaced before the Coach read it (NFR7).
-             * @default 0
-             */
-            neutralised_passages: number;
-            /**
-             * Boundary Note
-             * @default The Coach will not draft text for you. It quotes the rubric and tells you what is missing.
-             */
-            boundary_note: string;
-            model: components["schemas"]["CoachModelInfo"];
-            /** Prompt Version */
-            prompt_version: string;
-            /** Latency Ms */
-            latency_ms: number;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            limits: components["schemas"]["CoachLimits"];
-        };
-        /** ReviseRequest */
-        ReviseRequest: {
-            /** Reason */
-            reason: string;
-        };
-        /** RevokedOut */
-        RevokedOut: {
-            /** Message */
-            message: string;
-            /** Sessions Revoked */
-            sessions_revoked: number;
-        };
-        /** RoomCampaign */
-        RoomCampaign: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Title */
-            title: string;
-            /** Status */
-            status: string;
-            /** Status Label */
-            status_label: string;
-            /** Opens At */
-            opens_at: string | null;
-            /** Closes At */
-            closes_at: string | null;
-            /** Days Left */
-            days_left: number | null;
-            /** Lecturer Name */
-            lecturer_name: string;
-            /** Anonymised Display */
-            anonymised_display: boolean;
-            /** External Investors Enabled */
-            external_investors_enabled: boolean;
-        };
-        /** RoomMember */
-        RoomMember: {
-            /**
-             * User Id
-             * Format: uuid
-             */
-            user_id: string;
-            /** Full Name */
-            full_name: string;
-            /** Email */
-            email: string;
-            /** Role In Team */
-            role_in_team: string;
-            /** Is Me */
-            is_me: boolean;
-            /** Activated */
-            activated: boolean;
-        };
-        /** RoomPermissions */
-        RoomPermissions: {
-            /** Can Edit Pitch */
-            can_edit_pitch: boolean;
-            /** Can Set Low Visibility */
-            can_set_low_visibility: boolean;
-            /** Can Upload */
-            can_upload: boolean;
-            /** Can Use Coach */
-            can_use_coach: boolean;
-            /** Can Manage Team */
-            can_manage_team: boolean;
-        };
-        /** RubricOut */
-        RubricOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Version No */
-            version_no: number;
-            /** Is Current */
-            is_current: boolean;
-            /**
-             * Status
-             * @description parsed (waiting for review) | confirmed
-             */
-            status: string;
-            /** Parse Method */
-            parse_method: string;
-            /** Source Filename */
-            source_filename: string | null;
-            /**
-             * Uploaded At
-             * Format: date-time
-             */
-            uploaded_at: string;
-            /** Confirmed At */
-            confirmed_at: string | null;
-            /** Criteria */
-            criteria: components["schemas"]["CriterionOut"][];
-            /**
-             * Quality Report
-             * @description Lecturer only.
-             */
-            quality_report?: {
-                [key: string]: unknown;
-            } | null;
-            /**
-             * Source Text
-             * @description Extracted upload text (lecturer only).
-             */
-            source_text?: string | null;
-            /** Canonical Text */
-            canonical_text?: string | null;
-            /** Download Url */
-            download_url?: string | null;
-        };
-        /** RubricView */
-        RubricView: {
-            /**
-             * Campaign Id
-             * Format: uuid
-             */
-            campaign_id: string;
-            /** Campaign Status */
-            campaign_status: string;
-            /**
-             * Can Edit
-             * @description The lecturer may upload/edit the rubric (draft or open campaigns).
-             */
-            can_edit: boolean;
-            rubric: components["schemas"]["RubricOut"] | null;
-        };
-        /**
          * SanitisationFlag
          * @description A current submission from which text was neutralised or dropped before any model read it (NFR7).
          */
@@ -5550,257 +6530,6 @@ export interface components {
             flags: string[];
             /** Explanation */
             explanation: string;
-        };
-        /**
-         * SanitisationSummary
-         * @description What the safety checks removed from the proposal (NFR7). Counts for everyone; the
-         *     removed text itself only for the lecturer.
-         */
-        SanitisationSummary: {
-            /**
-             * Hidden Text Removed
-             * @description Invisible characters dropped (white, tiny, off-page, hidden).
-             */
-            hidden_text_removed: number;
-            /**
-             * Instruction Like Removed
-             * @description Instruction-like passages replaced with a placeholder.
-             */
-            instruction_like_removed: number;
-            /**
-             * Flags
-             * @description Rule ids that fired.
-             */
-            flags?: string[];
-            /**
-             * Hidden Samples
-             * @description Lecturer only.
-             */
-            hidden_samples?: {
-                [key: string]: unknown;
-            }[] | null;
-            /**
-             * Injection Spans
-             * @description Lecturer only.
-             */
-            injection_spans?: {
-                [key: string]: unknown;
-            }[] | null;
-        };
-        /** Scorecard */
-        Scorecard: {
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /** Team Name */
-            team_name: string;
-            /** Team Code */
-            team_code: string;
-            /** Run Id */
-            run_id: string | null;
-            /** Run Is Stale */
-            run_is_stale: boolean;
-            /** Submission Id */
-            submission_id: string | null;
-            /** Submission Version */
-            submission_version: number | null;
-            /** Rubric Score */
-            rubric_score: number | null;
-            /** Is Complete */
-            is_complete: boolean;
-            /** Criteria */
-            criteria: components["schemas"]["ScorecardCriterion"][];
-        };
-        /** ScorecardCriterion */
-        ScorecardCriterion: {
-            /** Score Id */
-            score_id: string | null;
-            /**
-             * Criterion Id
-             * Format: uuid
-             */
-            criterion_id: string;
-            /** Code */
-            code: string;
-            /** Title */
-            title: string;
-            /** Max Score */
-            max_score: number;
-            /** Weight */
-            weight: number;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "verified" | "escalated" | "not_scored";
-            /** Ai Score */
-            ai_score: number | null;
-            /**
-             * Effective Score
-             * @description Latest override, else the verified score (FR30).
-             */
-            effective_score: number | null;
-            /** Overridden */
-            overridden: boolean;
-            /** Rubric Quote */
-            rubric_quote: string | null;
-            /** Rubric Char Start */
-            rubric_char_start: number | null;
-            /** Rubric Char End */
-            rubric_char_end: number | null;
-            /** Proposal Quote */
-            proposal_quote: string | null;
-            /** Char Start */
-            char_start: number | null;
-            /** Char End */
-            char_end: number | null;
-            context: components["schemas"]["ContextSnippet"] | null;
-            /** Attempts */
-            attempts: number;
-            /** Failure Log */
-            failure_log: components["schemas"]["FailureEntry"][];
-            /** Flags */
-            flags: string[];
-            /** Overrides */
-            overrides: components["schemas"]["OverrideOut"][];
-        };
-        /**
-         * ScoringMode
-         * @enum {string}
-         */
-        ScoringMode: "graded" | "separate_prize";
-        /**
-         * SessionOut
-         * @description One signed-in browser. The token itself is never returned.
-         */
-        SessionOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Last Seen At */
-            last_seen_at?: string | null;
-            /**
-             * Expires At
-             * Format: date-time
-             */
-            expires_at: string;
-            /** Ip */
-            ip?: string | null;
-            /** User Agent */
-            user_agent?: string | null;
-            /** Current */
-            current: boolean;
-        };
-        /** SessionsOut */
-        SessionsOut: {
-            /** Sessions */
-            sessions: components["schemas"]["SessionOut"][];
-        };
-        /** SignupIn */
-        SignupIn: {
-            /** Full Name */
-            full_name: string;
-            /** Email */
-            email: string;
-            /** Password */
-            password: string;
-        };
-        /** SignupOut */
-        SignupOut: {
-            /** Email */
-            email: string;
-            /** Message */
-            message: string;
-            /** Dev Link */
-            dev_link?: string | null;
-        };
-        /** SlidesSlot */
-        SlidesSlot: {
-            /** Filename */
-            filename: string;
-            /** Size */
-            size?: number | null;
-            /** Download Url */
-            download_url: string;
-        };
-        /** StatOut */
-        StatOut: {
-            /** Value */
-            value: number | null;
-            /** P Value */
-            p_value?: number | null;
-            /**
-             * N
-             * @default 0
-             */
-            n: number;
-            /** Note */
-            note?: string | null;
-        };
-        /** StepAction */
-        StepAction: {
-            /** Label */
-            label: string;
-            /**
-             * Target
-             * @description Where the interface should take the lecturer, e.g. rubric, teams, controls.
-             */
-            target: string;
-        };
-        /** StudyRun */
-        StudyRun: {
-            /**
-             * Run Id
-             * Format: uuid
-             */
-            run_id: string;
-            /** Purpose */
-            purpose: string;
-            /** Study Id */
-            study_id: string | null;
-            /** Condition Label */
-            condition_label: string | null;
-            /** Run Index */
-            run_index: number;
-            /** Status */
-            status: string;
-            /** Completed Tasks */
-            completed_tasks: number;
-            /** Total Tasks */
-            total_tasks: number;
-            /** Status Message */
-            status_message: string | null;
-        };
-        /** StudyStarted */
-        StudyStarted: {
-            /**
-             * Study Id
-             * Format: uuid
-             */
-            study_id: string;
-            /** Purpose */
-            purpose: string;
-            /** Runs */
-            runs: components["schemas"]["JudgeRunOut"][];
-            /**
-             * Probe Variants
-             * @default []
-             */
-            probe_variants: components["schemas"]["ProbeVariantOut"][];
-            /**
-             * Note
-             * @description Honest caveat about what the study can measure (NFR13).
-             */
-            note?: string | null;
         };
         /**
          * StuffingFlag
@@ -5849,514 +6578,6 @@ export interface components {
             /** Explanation */
             explanation: string;
         };
-        /**
-         * SubmissionStatus
-         * @description What the team has handed in, read from its current submission version (FR7, FR8).
-         */
-        SubmissionStatus: {
-            /**
-             * Submission Id
-             * Format: uuid
-             */
-            submission_id: string;
-            /** Version No */
-            version_no: number;
-            /** Proposal */
-            proposal: boolean;
-            /** Proposal Filename */
-            proposal_filename: string | null;
-            /** Proposal Status */
-            proposal_status: string;
-            /** Proposal Word Count */
-            proposal_word_count: number | null;
-            /** Slides */
-            slides: boolean;
-            /** Slides Filename */
-            slides_filename: string | null;
-            /** Video */
-            video: boolean;
-            /**
-             * Submitted At
-             * Format: date-time
-             */
-            submitted_at: string;
-        };
-        /** SubmissionVersion */
-        SubmissionVersion: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Version No */
-            version_no: number;
-            /** Is Current */
-            is_current: boolean;
-            /** Change Summary */
-            change_summary: string;
-            /** Submitted By */
-            submitted_by: string | null;
-            /** Submitted By Name */
-            submitted_by_name: string | null;
-            /**
-             * Submitted At
-             * Format: date-time
-             */
-            submitted_at: string;
-            proposal: components["schemas"]["ProposalSlot"] | null;
-            slides: components["schemas"]["SlidesSlot"] | null;
-            video: components["schemas"]["VideoSlot"] | null;
-            sanitisation: components["schemas"]["SanitisationSummary"] | null;
-        };
-        /** SubmissionView */
-        SubmissionView: {
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /**
-             * Campaign Id
-             * Format: uuid
-             */
-            campaign_id: string;
-            /** Campaign Status */
-            campaign_status: string;
-            /**
-             * Can Upload
-             * @description True for team members while the campaign is open or funding.
-             */
-            can_upload: boolean;
-            limits: components["schemas"]["UploadLimits"];
-            current: components["schemas"]["SubmissionVersion"] | null;
-            /**
-             * History
-             * @description Every version, newest first.
-             */
-            history: components["schemas"]["SubmissionVersion"][];
-        };
-        /** SystemStatusOut */
-        SystemStatusOut: {
-            /** Environment */
-            environment: string;
-            /** Python Version */
-            python_version: string;
-            ai: components["schemas"]["AIConfigOut"];
-            database: components["schemas"]["DatabaseOut"];
-            storage: components["schemas"]["ComponentOut"];
-            email: components["schemas"]["ComponentOut"];
-            embeddings: components["schemas"]["EmbeddingsOut"];
-            events: components["schemas"]["EventsOut"];
-            /** Jobs */
-            jobs: {
-                [key: string]: number;
-            };
-            /** Users */
-            users: {
-                [key: string]: number;
-            };
-            /** Campaigns */
-            campaigns: number;
-            /** Live Campaigns */
-            live_campaigns: number;
-            /** Sdk Versions */
-            sdk_versions: {
-                [key: string]: string | null;
-            };
-            /**
-             * Warnings
-             * @description Deployment settings that are unsafe for a real cohort.
-             */
-            warnings: string[];
-            /**
-             * Checked At
-             * Format: date-time
-             */
-            checked_at: string;
-        };
-        /**
-         * TeamCoachUsage
-         * @description Counts and times only: never what was asked or answered (formative privacy, FR6).
-         */
-        TeamCoachUsage: {
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /** Team Code */
-            team_code: string;
-            /** Team Name */
-            team_name: string;
-            /** Sessions */
-            sessions: number;
-            /** Reviews */
-            reviews: number;
-            /** Asks */
-            asks: number;
-            /** Refused */
-            refused: number;
-            /** Failed */
-            failed: number;
-            /** Withheld Hints */
-            withheld_hints: number;
-            /** First Used At */
-            first_used_at?: string | null;
-            /** Last Used At */
-            last_used_at?: string | null;
-        };
-        /** TeamFormRequest */
-        TeamFormRequest: {
-            /** Name */
-            name: string;
-            /**
-             * Member Emails
-             * @description University emails; the first is the team lead (1-10).
-             */
-            member_emails: string[];
-            /**
-             * Idea
-             * @description One line, at most 160 characters.
-             * @default
-             */
-            idea: string;
-        };
-        /** TeamFormResult */
-        TeamFormResult: {
-            team: components["schemas"]["TeamRow"];
-            /** Invites */
-            invites: components["schemas"]["InviteOut"][];
-        };
-        /**
-         * TeamFunding
-         * @description FR21: listed alphabetically with no rank or medal, even for the lecturer.
-         */
-        TeamFunding: {
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /** Name */
-            name: string;
-            /** Code */
-            code: string;
-            /** Color Index */
-            color_index: number;
-            /** Low Visibility */
-            low_visibility: boolean;
-            /** Total */
-            total: number;
-            /** Backers */
-            backers: number;
-            /** Investments */
-            investments: number;
-        };
-        /** TeamFundingOut */
-        TeamFundingOut: {
-            /** Total */
-            total: number | null;
-            /** Backers */
-            backers: number | null;
-            /** Investments */
-            investments: number;
-        };
-        /**
-         * TeamFundingSnapshot
-         * @description A team's funding as the CALLER may see it, returned after investing or withdrawing.
-         */
-        TeamFundingSnapshot: {
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /** Display Name */
-            display_name: string;
-            /**
-             * Total
-             * @description Team total, or null when hidden from you (FR17).
-             */
-            total: number | null;
-            /** Backers */
-            backers: number | null;
-            /** Totals Visible */
-            totals_visible: boolean;
-            /** My Investment */
-            my_investment: number;
-            /** Cap Left */
-            cap_left: number;
-        };
-        /** TeamList */
-        TeamList: {
-            /**
-             * Campaign Id
-             * Format: uuid
-             */
-            campaign_id: string;
-            /** Status */
-            status: string;
-            /** Can Edit */
-            can_edit: boolean;
-            /** Teams */
-            teams: components["schemas"]["TeamRow"][];
-        };
-        /** TeamRemoveResult */
-        TeamRemoveResult: {
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /** Name */
-            name: string;
-            /** Refunded Investments */
-            refunded_investments: number;
-            /** Refunded Amount */
-            refunded_amount: number;
-            /** Members Removed */
-            members_removed: number;
-        };
-        /** TeamRenameRequest */
-        TeamRenameRequest: {
-            /** Name */
-            name: string;
-        };
-        /**
-         * TeamRoom
-         * @description GET /teams/{id}/room: the private project room header (FR6), members and lecturer only.
-         */
-        TeamRoom: {
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /** Name */
-            name: string;
-            /** Code */
-            code: string;
-            /** Join Code */
-            join_code: string;
-            /** Color Index */
-            color_index: number;
-            /** Low Visibility */
-            low_visibility: boolean;
-            /** Viewer Role */
-            viewer_role: string;
-            pitch: components["schemas"]["PitchCard"];
-            /** Members */
-            members: components["schemas"]["RoomMember"][];
-            campaign: components["schemas"]["RoomCampaign"];
-            submission?: components["schemas"]["SubmissionStatus"] | null;
-            permissions: components["schemas"]["RoomPermissions"];
-        };
-        /**
-         * TeamRow
-         * @description One row of the lecturer's team table.
-         */
-        TeamRow: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Name */
-            name: string;
-            /** Code */
-            code: string;
-            /** Join Code */
-            join_code: string;
-            /** Idea */
-            idea: string;
-            /** Color Index */
-            color_index: number;
-            /** Low Visibility */
-            low_visibility: boolean;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Removed At */
-            removed_at?: string | null;
-            /** Members */
-            members: components["schemas"]["MemberOut"][];
-            submission?: components["schemas"]["SubmissionStatus"] | null;
-            funding: components["schemas"]["TeamFundingOut"];
-        };
-        /** TokenIn */
-        TokenIn: {
-            /** Token */
-            token: string;
-        };
-        /**
-         * TransitionOption
-         * @description One lifecycle move the lecturer can make from the current state, with the reasons
-         *     it is blocked right now (so the interface can explain a disabled button).
-         */
-        TransitionOption: {
-            to: components["schemas"]["CampaignStatus"];
-            /** Label */
-            label: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "advance" | "reopen" | "archive";
-            /** Allowed */
-            allowed: boolean;
-            /** Requires Reason */
-            requires_reason: boolean;
-            /** Problems */
-            problems?: string[];
-            /** Warnings */
-            warnings?: string[];
-        };
-        /** TransitionRequest */
-        TransitionRequest: {
-            to: components["schemas"]["CampaignStatus"];
-            /** Reason */
-            reason?: string | null;
-        };
-        /** TransitionResult */
-        TransitionResult: {
-            campaign: components["schemas"]["CampaignDetail"];
-            from_status: components["schemas"]["CampaignStatus"];
-            to_status: components["schemas"]["CampaignStatus"];
-            /** Warnings */
-            warnings?: string[];
-            /**
-             * Stale Judge Runs
-             * @default 0
-             */
-            stale_judge_runs: number;
-        };
-        /**
-         * TrustChecks
-         * @description Evidence-gate statistics of the run the proposals come from (FR23, FR24).
-         */
-        TrustChecks: {
-            /**
-             * Run Id
-             * Format: uuid
-             */
-            run_id: string;
-            /**
-             * First Attempt Pass Rate
-             * @description Share of criteria whose first answer passed the evidence gate, 0..1.
-             */
-            first_attempt_pass_rate: number | null;
-            /** Verified */
-            verified: number;
-            /** Escalated */
-            escalated: number;
-            /**
-             * Unresolved Escalations
-             * @description Escalated criteria the lecturer has not marked yet.
-             */
-            unresolved_escalations: number;
-            /**
-             * Citations Checked
-             * @description Quotations re-checked character for character by the database (two per verified score).
-             */
-            citations_checked: number;
-            /** Total Attempts */
-            total_attempts: number;
-        };
-        /** UploadLimits */
-        UploadLimits: {
-            /** Proposal Mb */
-            proposal_mb: number;
-            /** Slides Mb */
-            slides_mb: number;
-            /** Proposal Types */
-            proposal_types: string[];
-            /** Slides Types */
-            slides_types: string[];
-        };
-        /**
-         * UserOut
-         * @description The signed-in account, as every page header needs it.
-         */
-        UserOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Email */
-            email: string;
-            /** Full Name */
-            full_name: string;
-            /**
-             * Role
-             * @enum {string}
-             */
-            role: "admin" | "lecturer" | "student" | "investor";
-            /** Investor Type */
-            investor_type?: string | null;
-            /** Email Verified */
-            email_verified: boolean;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-        };
-        /** ValidationError */
-        ValidationError: {
-            /** Location */
-            loc: (string | number)[];
-            /** Message */
-            msg: string;
-            /** Error Type */
-            type: string;
-            /** Input */
-            input?: unknown;
-            /** Context */
-            ctx?: Record<string, never>;
-        };
-        /** VerifyEmailOut */
-        VerifyEmailOut: {
-            /** Email */
-            email: string;
-            /** Verified */
-            verified: boolean;
-            /** Already Verified */
-            already_verified: boolean;
-        };
-        /** VideoRequest */
-        VideoRequest: {
-            /**
-             * Url
-             * @description An https:// link (YouTube, Vimeo, Google Drive, ...).
-             */
-            url: string;
-        };
-        /** VideoSlot */
-        VideoSlot: {
-            /** Url */
-            url: string;
-            /**
-             * Provider
-             * @description youtube | vimeo | drive | onedrive | link
-             */
-            provider: string;
-        };
-        /** WalletCompletion */
-        WalletCompletion: {
-            /** Total */
-            total: number;
-            /** Complete */
-            complete: number;
-            /** Percent */
-            percent: number;
-            /** Min Required */
-            min_required: number;
-            students: components["schemas"]["KindCompletion"];
-            investors: components["schemas"]["KindCompletion"];
-        };
         /** WalletCompletionReport */
         WalletCompletionReport: {
             /** Min Distinct Allocations */
@@ -6375,104 +6596,6 @@ export interface components {
             /** Explanation */
             explanation: string;
         };
-        /**
-         * WalletEntry
-         * @description One ledger row of the signed-in participant (newest first in lists).
-         */
-        WalletEntry: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /** Display Name */
-            display_name: string;
-            /** Code */
-            code: string;
-            /** Idea */
-            idea: string;
-            /**
-             * Entry Type
-             * @enum {string}
-             */
-            entry_type: "INVEST" | "REVERSAL";
-            /** Amount */
-            amount: number;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Reversal Of
-             * @description For a REVERSAL: the investment it cancels.
-             */
-            reversal_of: string | null;
-            /**
-             * Reversed
-             * @description For an INVEST: true once it has been withdrawn or refunded.
-             */
-            reversed: boolean;
-            /**
-             * Can Withdraw
-             * @description True when this investment can be withdrawn right now.
-             */
-            can_withdraw: boolean;
-            /**
-             * Note
-             * @description Set on refunds, e.g. when the lecturer removed the team.
-             */
-            note: string | null;
-            /**
-             * Listed
-             * @description False when the pitch is no longer shown to you (removed or low-visibility).
-             */
-            listed: boolean;
-        };
-        /**
-         * WalletHolding
-         * @description One team the wallet currently backs (net amount > 0).
-         */
-        WalletHolding: {
-            /**
-             * Team Id
-             * Format: uuid
-             */
-            team_id: string;
-            /**
-             * Display Name
-             * @description Team name, or 'Team T04' in anonymised mode (FR19).
-             */
-            display_name: string;
-            /** Code */
-            code: string;
-            /** Idea */
-            idea: string;
-            /** Color Index */
-            color_index: number;
-            /**
-             * Amount
-             * @description Your net investment in this team.
-             */
-            amount: number;
-            /**
-             * Cap Left
-             * @description How much more you may add before reaching the per-team cap.
-             */
-            cap_left: number;
-            /** At Cap */
-            at_cap: boolean;
-            /**
-             * Listed
-             * @description False when the pitch is no longer shown to you (removed or low-visibility).
-             */
-            listed: boolean;
-        };
         /** WalletKindStats */
         WalletKindStats: {
             /** Wallets */
@@ -6489,56 +6612,133 @@ export interface components {
              */
             min_required: number;
         };
+        /** AuditPage */
+        AuditPage: {
+            /** Entries */
+            entries: components["schemas"]["AuditEntryOut"][];
+            /** Has More */
+            has_more: boolean;
+            /**
+             * Next Before Id
+             * @description Pass as before_id to load the next (older) page.
+             */
+            next_before_id?: number | null;
+        };
         /**
-         * WalletSummary
-         * @description Compact wallet state shown next to the pitch list and after every investment.
+         * AuditEntryOut
+         * @description One hash-chained audit entry. `summary` is a plain-English sentence for the timeline;
+         *     `payload` keeps the exact data that was hashed.
          */
-        WalletSummary: {
+        AuditEntryOut: {
+            /** Id */
+            id: number;
             /**
-             * Wallet Id
-             * Format: uuid
+             * Created At
+             * Format: date-time
              */
-            wallet_id: string;
+            created_at: string;
+            /** Action */
+            action: string;
+            /** Summary */
+            summary: string;
+            /** Actor User Id */
+            actor_user_id: string | null;
+            /** Actor Name */
+            actor_name: string | null;
+            /** Actor Role */
+            actor_role: string | null;
+            /** Entity Type */
+            entity_type: string | null;
+            /** Entity Id */
+            entity_id: string | null;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Prev Hash */
+            prev_hash: string;
+            /** Hash */
+            hash: string;
+        };
+        /**
+         * AuditVerifyOut
+         * @description Result of recomputing every hash in the lecturer's chain. The chain covers all of the
+         *     lecturer's campaigns, so one edited row anywhere is detected.
+         */
+        AuditVerifyOut: {
+            /** Intact */
+            intact: boolean;
+            /** Checked */
+            checked: number;
+            /** First Broken Id */
+            first_broken_id: number | null;
+            /** Campaign Entries */
+            campaign_entries: number;
             /**
-             * Kind
-             * @enum {string}
+             * Checked At
+             * Format: date-time
              */
-            kind: "student" | "investor";
+            checked_at: string;
+            /** Message */
+            message: string;
+        };
+        /**
+         * PulseOut
+         * @description Poll every few seconds; refetch a view when the counter of its kind moved.
+         *
+         *     `types` holds only the kinds of change this viewer may follow: `funding` (only while
+         *     funding totals are visible to you, FR17), `lifecycle`, `settings`, `results`, and for the
+         *     lecturer and team members `submission` (students: their own team's uploads only, FR6);
+         *     `judge_progress` for the lecturer. A counter never carries an amount or a name.
+         */
+        PulseOut: {
             /**
-             * Opening
-             * @description Opening balance given by the lecturer.
+             * Seq
+             * @description Changes this viewer can follow so far: refetch something when it moves.
              */
-            opening: number;
+            seq: number;
             /**
-             * Invested
-             * @description Net virtual dollars currently placed in teams.
+             * Types
+             * @description One counter per kind of change you may follow.
              */
-            invested: number;
+            types: {
+                [key: string]: number;
+            };
             /**
-             * Balance
-             * @description Virtual dollars still available to invest.
+             * Ts
+             * Format: date-time
+             * @description Server time of this answer (UTC).
              */
-            balance: number;
+            ts: string;
+        };
+        /**
+         * ErrorResponse
+         * @description Every error response: 4xx and 5xx, including 422 VALIDATION_ERROR.
+         */
+        ErrorResponse: {
+            error: components["schemas"]["ErrorDetail"];
+        };
+        /** ErrorDetail */
+        ErrorDetail: {
             /**
-             * Distinct Teams
-             * @description Number of different teams currently backed (FR15).
+             * Code
+             * @description Stable, machine-readable code the frontend switches on, e.g. CAP_EXCEEDED.
              */
-            distinct_teams: number;
+            code: string;
             /**
-             * Min Required
-             * @description Distinct teams needed before the wallet counts as complete (FR15).
+             * Message
+             * @description Plain English that can be shown to the user as it is.
              */
-            min_required: number;
+            message: string;
             /**
-             * Complete
-             * @description True once distinct_teams >= min_required.
+             * Field
+             * @description The form field at fault, e.g. 'amount' or 'member_emails.1'.
              */
-            complete: boolean;
-            /**
-             * Revoked
-             * @description True when the lecturer withdrew this wallet.
-             */
-            revoked: boolean;
+            field?: string | null;
+            /** Details */
+            details?: {
+                [key: string]: unknown;
+            };
         };
     };
     responses: never;
@@ -6558,7 +6758,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6580,7 +6780,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6604,7 +6804,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6619,7 +6819,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -6633,7 +6833,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6653,7 +6853,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6677,7 +6877,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description Created */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6692,7 +6892,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -6710,7 +6910,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6725,7 +6925,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -6739,7 +6939,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6761,7 +6961,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6776,7 +6976,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -6796,7 +6996,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6811,7 +7011,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -6829,7 +7029,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6844,7 +7044,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -6862,7 +7062,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6877,7 +7077,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -6895,7 +7095,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6910,7 +7110,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -6924,7 +7124,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6948,7 +7148,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6963,7 +7163,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -6981,7 +7181,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6996,7 +7196,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7010,7 +7210,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7030,7 +7230,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7050,7 +7250,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7074,7 +7274,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7089,7 +7289,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7103,7 +7303,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7125,7 +7325,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7140,7 +7340,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7156,7 +7356,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7171,7 +7371,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7190,7 +7390,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7205,7 +7405,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7223,7 +7423,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description Created */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7238,7 +7438,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7258,7 +7458,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7273,7 +7473,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7289,7 +7489,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7304,7 +7504,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7320,7 +7520,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7335,7 +7535,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7349,7 +7549,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7371,7 +7571,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7386,7 +7586,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7404,7 +7604,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7419,7 +7619,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7433,7 +7633,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7457,7 +7657,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description Created */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7472,7 +7672,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7488,7 +7688,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7503,7 +7703,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7523,7 +7723,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7538,7 +7738,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7558,7 +7758,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7573,7 +7773,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7593,7 +7793,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description Created */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7608,7 +7808,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7624,7 +7824,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7639,7 +7839,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7655,7 +7855,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7670,7 +7870,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7690,7 +7890,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7705,7 +7905,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7725,7 +7925,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7740,7 +7940,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7756,7 +7956,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7771,7 +7971,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7787,7 +7987,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7802,7 +8002,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7818,7 +8018,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7833,7 +8033,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7853,7 +8053,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7868,7 +8068,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7887,7 +8087,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7902,7 +8102,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7922,7 +8122,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description Created */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -7937,7 +8137,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7953,7 +8153,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7968,7 +8168,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -7988,7 +8188,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8003,7 +8203,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8023,7 +8223,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description Created */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8038,7 +8238,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8055,7 +8255,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8070,7 +8270,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8086,7 +8286,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8101,7 +8301,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8117,7 +8317,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8132,7 +8332,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8148,7 +8348,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8163,7 +8363,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8183,7 +8383,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8198,7 +8398,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8218,7 +8418,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8233,7 +8433,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8249,7 +8449,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8264,7 +8464,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8284,7 +8484,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8299,7 +8499,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8319,7 +8519,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8334,7 +8534,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8354,7 +8554,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8369,7 +8569,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8386,7 +8586,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8401,7 +8601,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8417,7 +8617,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8432,7 +8632,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8452,7 +8652,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description Created */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8467,7 +8667,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8483,7 +8683,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description Created */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8498,7 +8698,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8514,7 +8714,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8529,7 +8729,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8556,7 +8756,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8571,7 +8771,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8602,7 +8802,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8625,7 +8825,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8640,7 +8840,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8656,7 +8856,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8671,7 +8871,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8687,7 +8887,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8702,7 +8902,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8722,7 +8922,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description Created */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -8737,7 +8937,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8754,7 +8954,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8769,7 +8969,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8789,7 +8989,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8804,7 +9004,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8824,7 +9024,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8839,7 +9039,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8858,7 +9058,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8873,7 +9073,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8889,7 +9089,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8904,7 +9104,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8920,7 +9120,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8935,7 +9135,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8951,7 +9151,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8966,7 +9166,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -8982,7 +9182,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description Accepted */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -8997,7 +9197,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9013,7 +9213,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9028,7 +9228,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9044,7 +9244,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9059,7 +9259,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9075,7 +9275,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9090,7 +9290,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9110,7 +9310,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9125,7 +9325,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9145,7 +9345,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9160,7 +9360,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9181,7 +9381,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9196,7 +9396,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9216,7 +9416,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9231,7 +9431,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9251,7 +9451,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9266,7 +9466,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    unscored_teams_api_campaigns__campaign_id__awards_unscored_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campaign_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnscoredTeamsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9282,7 +9513,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9297,7 +9528,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9313,7 +9544,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9328,7 +9559,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9348,7 +9579,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description Accepted */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -9363,7 +9594,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9383,7 +9614,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description Accepted */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -9398,7 +9629,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9418,7 +9649,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description Accepted */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -9433,7 +9664,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9451,7 +9682,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9466,7 +9697,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9486,7 +9717,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9501,7 +9732,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9517,7 +9748,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9532,7 +9763,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9552,7 +9783,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9567,7 +9798,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9598,7 +9829,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9614,7 +9845,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9629,7 +9860,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9652,7 +9883,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9667,7 +9898,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9683,7 +9914,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9698,7 +9929,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9732,12 +9963,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
     };
-    campaign_events_api_campaigns__campaign_id__events_get: {
+    campaign_pulse_api_campaigns__campaign_id__pulse_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -9748,13 +9979,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description An endless text/event-stream. First `event: hello` (LiveHello), then `funding` (LiveFunding), `lifecycle`, `settings`, `submission`, `results` and `judge_progress` events filtered for you, a comment ping every 15 seconds, and `goodbye` if you lose access. */
+            /** @description OK */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/event-stream": string;
+                    "application/json": components["schemas"]["PulseOut"];
                 };
             };
             /** @description Validation Error */
@@ -9763,7 +9994,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9794,7 +10025,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9825,7 +10056,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -9857,7 +10088,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

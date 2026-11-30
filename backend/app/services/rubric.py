@@ -20,15 +20,15 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import UploadFile
 from sqlalchemy import select
 
 from app.ai.base import ProviderError, get_ai_config
 from app.ai.providers import get_client
-from app.api.deps import CurrentUser, Scope
 from app.config import settings
 from app.core import audit
+from app.core.context import CurrentUser, Scope
 from app.core.errors import AppError, Conflict, NotFound
+from app.core.uploads import UploadedFile
 from app.db.enums import CampaignStatus, ParseMethod, RubricStatus
 from app.db.models import Brief, Campaign, Rubric, RubricCriterion
 from app.db.session import user_session
@@ -167,7 +167,7 @@ async def _audit(s: Scope, campaign: Campaign, action: str, entity_type: str, en
     )
 
 
-async def upload_rubric(s: Scope, campaign_id: uuid.UUID, file: UploadFile) -> RubricView:
+async def upload_rubric(s: Scope, campaign_id: uuid.UUID, file: UploadedFile) -> RubricView:
     campaign = await _lecturer_campaign(s, campaign_id, "change the rubric", RUBRIC_EDIT_STATES)
     data, filename, mime = await read_upload(file, max_mb=settings.max_upload_mb_document, allowed=DOCUMENT_EXTS, what="rubric")
     rubric = await ingest.ingest_rubric_upload(
@@ -320,7 +320,7 @@ async def brief_view(s: Scope, campaign_id: uuid.UUID) -> BriefView:
     return BriefView(campaign_id=campaign.id, can_edit=can_edit, brief=_brief_out(brief) if brief else None)
 
 
-async def upload_brief(s: Scope, campaign_id: uuid.UUID, file: UploadFile) -> BriefView:
+async def upload_brief(s: Scope, campaign_id: uuid.UUID, file: UploadedFile) -> BriefView:
     campaign = await _lecturer_campaign(s, campaign_id, "replace the brief", BRIEF_EDIT_STATES)
     data, filename, mime = await read_upload(file, max_mb=settings.max_upload_mb_document, allowed=DOCUMENT_EXTS, what="brief")
     brief = await ingest.ingest_brief_upload(

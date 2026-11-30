@@ -9,11 +9,9 @@ test_teams, test_investors, test_audit_api import them from here)."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import uuid
-from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -24,7 +22,7 @@ import pytest
 
 from app.config import settings
 from app.core.storage import get_storage, make_key
-from tests.conftest import TEST_DSN, login
+from tests.conftest import login
 
 LECTURER_NAME = "Dr Aisha Rahman"
 
@@ -253,33 +251,23 @@ async def balance_of(owner_db: asyncpg.Connection, wallet_id: uuid.UUID) -> int:
     return int(await owner_db.fetchval("SELECT balance FROM wallet_balances WHERE wallet_id = $1", wallet_id))
 
 
-@asynccontextmanager
-async def sse_events() -> AsyncIterator[list[dict[str, Any]]]:
-    """Collect the live events (pg_notify on channel pf_events) published while inside."""
-    conn = await asyncpg.connect(TEST_DSN)
-    received: list[dict[str, Any]] = []
-
-    def on_notify(_conn: object, _pid: int, _channel: str, payload: str) -> None:
-        received.append(json.loads(payload))
-
-    await conn.add_listener("pf_events", on_notify)
-    try:
-        yield received
-    finally:
-        await conn.remove_listener("pf_events", on_notify)
-        await conn.close()
+ACTIVITY_COUNTERS = ("seq", "funding_seq", "funding_listed_seq", "lifecycle_seq", "submission_seq", "judge_seq",
+                     "results_seq", "settings_seq")
 
 
-async def wait_for_event(received: list[dict[str, Any]], event_type: str, timeout: float = 3.0) -> dict[str, Any]:
-    """NOTIFY is delivered after COMMIT and asynchronously; poll briefly for it."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    while loop.time() < deadline:
-        for event in received:
-            if event["type"] == event_type:
-                return event
-        await asyncio.sleep(0.02)
-    raise AssertionError(f"no {event_type!r} event received; got {[e['type'] for e in received]}")
+async def activity(owner_db: asyncpg.Connection, campaign_id: uuid.UUID) -> dict[str, Any]:
+    """The campaign's live-update counters (table campaign_activity, read as the owner);
+    all 0 before its first change. `team_submission_seq` maps team id -> uploads."""
+    row = await owner_db.fetchrow("SELECT * FROM campaign_activity WHERE campaign_id = $1", campaign_id)
+    counters: dict[str, Any] = {name: int(row[name]) if row else 0 for name in ACTIVITY_COUNTERS}
+    raw = row["team_submission_seq"] if row else None
+    counters["team_submission_seq"] = (json.loads(raw) if isinstance(raw, str) else raw) or {}
+    return counters
+
+
+def moved(before: dict[str, Any], after: dict[str, Any]) -> dict[str, int]:
+    """Which counters moved between two activity() readings, and by how much."""
+    return {name: after[name] - before[name] for name in ACTIVITY_COUNTERS if after[name] != before[name]}
 
 
 # =============================================================================
@@ -608,14 +596,14 @@ async def test_settings_change_after_draft_needs_a_reason_and_notifies_viewers(c
     error_of(blank, 422, "REASON_REQUIRED", "reason")
     assert await owner_db.fetchval("SELECT settings_version FROM campaigns") == 1
 
-    async with sse_events() as received:
-        response = await client.patch(
-            f"/api/campaigns/{campaign}", json={"anonymised_display": True, "reason": "Students raised equity concerns"}
-        )
-        assert response.status_code == 200, response.text
-        event = await wait_for_event(received, "settings")
-    assert event["campaign_id"] == str(campaign)
-    assert event["data"] == {"settings_version": 2, "fields": ["anonymised_display"]}
+    before = await activity(owner_db, campaign)
+    response = await client.patch(
+        f"/api/campaigns/{campaign}", json={"anonymised_display": True, "reason": "Students raised equity concerns"}
+    )
+    assert response.status_code == 200, response.text
+    # Open pages see the change on their next pulse (the settings counter moved at commit).
+    assert moved(before, await activity(owner_db, campaign)) == {"seq": 1, "settings_seq": 1}
+    assert await owner_db.fetchval("SELECT settings_version FROM campaigns WHERE id = $1", campaign) == 2
     [entry] = await audit_rows(owner_db, campaign, "campaign.settings_changed")
     assert entry["payload"]["reason"] == "Students raised equity concerns"
     assert entry["payload"]["changes"] == {"anonymised_display": [False, True]}

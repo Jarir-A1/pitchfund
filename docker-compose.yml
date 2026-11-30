@@ -5,10 +5,21 @@
 #   2. docker compose up -d --build
 #   3. open http://localhost:3000 and sign in with BOOTSTRAP_ADMIN_EMAIL / _PASSWORD
 #
-# On a server (AWS EC2, Azure VM, Hostinger VPS, ...) with a domain name, add automatic HTTPS:
+# On a rented Linux server (Azure VM, Hostinger VPS, ...) with a domain name, add automatic HTTPS:
 #   set DOMAIN, PUBLIC_BASE_URL=https://<domain>, COOKIE_SECURE=true and WEB_BIND=127.0.0.1 in .env,
 #   point the domain's DNS A record at the server, then:
 #   docker compose --profile https up -d --build
+#
+# On AWS use deploy/aws/ instead: the same images, built once and pulled from Amazon ECR.
+
+name: pitchfund
+
+# Rotate container logs so they can never fill the disk.
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
 
 services:
   db:
@@ -25,27 +36,59 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+    logging: *logging
 
+  # The Flask API (gunicorn). It applies database migrations when it starts.
   backend:
     build: ./backend
+    image: pitchfund-backend:local
+    command: ["api"]
     restart: unless-stopped
     # Every value in .env reaches the API (AI keys, email, storage, BOOTSTRAP_ADMIN_*, ...).
     env_file:
       - path: .env
         required: false
     # These few are set here because the containers need them in a fixed form.
-    environment:
+    environment: &backend-env
       DATABASE_URL: postgresql+asyncpg://pitchfund:${POSTGRES_PASSWORD:-pitchfund-local-password}@db:5432/pitchfund
       ENVIRONMENT: ${ENVIRONMENT:-production}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
       ALLOWED_ORIGINS: ${PUBLIC_BASE_URL:-http://localhost:3000}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       LOG_JSON: "true"
+      RUN_WORKER_IN_PROCESS: "false"
     volumes:
       - uploads:/app/data/uploads
     depends_on:
       db:
         condition: service_healthy
+    logging: *logging
+
+  # The background worker: reads uploaded proposals, runs the Pitch Coach and the AI Judge,
+  # sends emails. Same image as the API, started in its "worker" role.
+  worker:
+    build: ./backend
+    image: pitchfund-backend:local
+    command: ["worker"]
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *backend-env
+    volumes:
+      - uploads:/app/data/uploads
+    healthcheck:
+      # The worker touches this file every few seconds while its loop is alive.
+      test: ["CMD-SHELL", "find /tmp/pf-worker-alive -mmin -2 | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    depends_on:
+      backend:
+        condition: service_healthy
+    logging: *logging
 
   frontend:
     # Angular app served by Caddy; it forwards /api to the backend below.
@@ -57,7 +100,9 @@ services:
       # WEB_BIND=127.0.0.1 keeps port 3000 private when the HTTPS proxy below is in front.
       - "${WEB_BIND:-0.0.0.0}:${WEB_PORT:-3000}:3000"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    logging: *logging
 
   # Optional HTTPS reverse proxy with automatic Let's Encrypt certificates.
   caddy:
@@ -76,6 +121,7 @@ services:
       - caddy_config:/config
     depends_on:
       - frontend
+    logging: *logging
 
 volumes:
   pgdata:

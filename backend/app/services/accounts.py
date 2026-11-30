@@ -33,9 +33,9 @@ from typing import Any
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Scope
 from app.config import settings
 from app.core import audit
+from app.core.context import Scope
 from app.core.email import OutgoingEmail, app_link, console_mode, queue_email
 from app.core.errors import AppError, Conflict
 from app.core.security import hash_token, new_token

@@ -21,16 +21,23 @@ Use `tenant_session(ctx)` for every unit of work:
     async with tenant_session(ctx) as session:
         ...   # one transaction; commits on success, rolls back on exception
 
-Connection pools (SC4)
-----------------------
-A request holds ONE connection of the main pool for its transaction. It must never wait
-for a second connection of the same pool: with every connection held by requests that
-each wait for another one, nothing can move until `db_pool_timeout` expires (about 20
-parallel team joins did exactly that). Privileged steps therefore run AFTER the request's
-own transaction has ended (services/auth.join_team), and the few writes that must commit
-on their own while a request transaction is open (rate-limit hits, core/ratelimit.py) use
-`independent_session()`: a second, tiny pool whose connections are held for a few
-milliseconds and never wait for the main pool, so the two pools can never block each other.
+Connections: NullPool by default, a pool only in the worker
+-----------------------------------------------------------
+Flask runs every `async def` view in its own short-lived event loop, and AWS Lambda runs
+every invocation the same way. An asyncpg connection belongs to the event loop that opened
+it, so a connection kept in a pool and reused by the next request's loop would fail. The
+default engine therefore uses NullPool: each transaction opens its own connection and
+closes it at the end, so nothing is ever shared between event loops. This is also what a
+Lambda function needs (no connections left open between invocations).
+
+A long-running process with ONE event loop (the background worker, `python -m app.worker`)
+calls `use_connection_pool()` once at start and gets a small pool (DB_POOL_SIZE +
+DB_MAX_OVERFLOW, DB_POOL_TIMEOUT). In that mode a request-like unit must never wait for a
+second connection of the same pool while holding one (about 20 parallel team joins once
+exhausted a pool that way): privileged steps run AFTER the caller's own transaction ended
+(services/auth.join_team), and the few writes that must commit on their own while another
+transaction is open (rate-limit hits, core/ratelimit.py) use `independent_session()`, which
+has its own tiny pool when pooling is on.
 """
 
 from __future__ import annotations
@@ -42,43 +49,94 @@ from dataclasses import dataclass, field
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.config import settings
 
 ANONYMOUS = "anonymous"
 SYSTEM = "system"
 
-# The independent pool: at most 1 + 2 connections per API process, each held only for one
-# short statement batch (see "Connection pools" above).
+# With pooling on, the independent pool holds at most 1 + 2 connections, each for one short
+# statement batch (see the module docstring).
 INDEPENDENT_POOL_SIZE = 1
 INDEPENDENT_MAX_OVERFLOW = 2
 
 
-def _make_engine(*, pool_size: int, max_overflow: int, application_name: str) -> AsyncEngine:
+def _make_engine(*, pooled: bool, application_name: str, pool_size: int = 1, max_overflow: int = 0) -> AsyncEngine:
+    connect_args = {
+        "statement_cache_size": settings.db_statement_cache_size,
+        "server_settings": {"application_name": application_name},
+    }
+    if not pooled:
+        return create_async_engine(settings.database_url, poolclass=NullPool, connect_args=connect_args)
     return create_async_engine(
         settings.database_url,
         pool_size=pool_size,
         max_overflow=max_overflow,
-        # Fail a request after this many seconds without a free connection, instead of
-        # letting it hang until the CDN gives up (SC4).
+        # Fail after this many seconds without a free connection instead of hanging (SC4).
         pool_timeout=settings.db_pool_timeout,
         pool_pre_ping=True,
         pool_recycle=1800,
-        connect_args={
-            "statement_cache_size": settings.db_statement_cache_size,
-            "server_settings": {"application_name": application_name},
-        },
+        connect_args=connect_args,
     )
 
 
-engine: AsyncEngine = _make_engine(
-    pool_size=settings.db_pool_size, max_overflow=settings.db_max_overflow, application_name="pitchfund-api"
-)
-SessionFactory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession, autoflush=True)
+class _Engines:
+    """The engines of this process, created on first use."""
 
-# Created on first use, so processes that never need it (the worker, the CLI) open nothing.
-_independent_engine: AsyncEngine | None = None
-_independent_factory: async_sessionmaker[AsyncSession] | None = None
+    def __init__(self) -> None:
+        self.pooled = False
+        self.main: AsyncEngine | None = None
+        self.sessions: async_sessionmaker[AsyncSession] | None = None
+        self.independent: AsyncEngine | None = None
+        self.independent_sessions: async_sessionmaker[AsyncSession] | None = None
+
+    def main_sessions(self) -> async_sessionmaker[AsyncSession]:
+        if self.sessions is None:
+            self.main = _make_engine(
+                pooled=self.pooled,
+                application_name="pitchfund-worker" if self.pooled else "pitchfund-api",
+                pool_size=settings.db_pool_size,
+                max_overflow=settings.db_max_overflow,
+            )
+            self.sessions = async_sessionmaker(self.main, expire_on_commit=False, class_=AsyncSession, autoflush=True)
+        return self.sessions
+
+    def side_sessions(self) -> async_sessionmaker[AsyncSession]:
+        if not self.pooled:
+            # Without a pool there is nothing to exhaust: a separate connection per use.
+            return self.main_sessions()
+        if self.independent_sessions is None:
+            self.independent = _make_engine(
+                pooled=True,
+                application_name="pitchfund-independent",
+                pool_size=INDEPENDENT_POOL_SIZE,
+                max_overflow=INDEPENDENT_MAX_OVERFLOW,
+            )
+            self.independent_sessions = async_sessionmaker(self.independent, expire_on_commit=False, class_=AsyncSession)
+        return self.independent_sessions
+
+
+_engines = _Engines()
+
+
+def use_connection_pool() -> None:
+    """Switch THIS process to a connection pool. Only for a process that keeps one event
+    loop for its whole life (the background worker); call it before the first query."""
+    if _engines.main is not None and not _engines.pooled:
+        raise RuntimeError("use_connection_pool() must be called before the first database access")
+    _engines.pooled = True
+
+
+def get_engine() -> AsyncEngine:
+    _engines.main_sessions()
+    assert _engines.main is not None
+    return _engines.main
+
+
+def SessionFactory() -> AsyncSession:  # noqa: N802 - kept the name every caller already knows
+    """A new AsyncSession on this process's engine."""
+    return _engines.main_sessions()()
 
 
 @dataclass(frozen=True)
@@ -166,26 +224,14 @@ async def tenant_session(ctx: SecurityContext) -> AsyncIterator[AsyncSession]:
             yield session
 
 
-def _independent_sessions() -> async_sessionmaker[AsyncSession]:
-    global _independent_engine, _independent_factory
-    if _independent_factory is None:
-        _independent_engine = _make_engine(
-            pool_size=INDEPENDENT_POOL_SIZE,
-            max_overflow=INDEPENDENT_MAX_OVERFLOW,
-            application_name="pitchfund-api-independent",
-        )
-        _independent_factory = async_sessionmaker(_independent_engine, expire_on_commit=False, class_=AsyncSession)
-    return _independent_factory
-
-
 @asynccontextmanager
 async def independent_session(ctx: SecurityContext | None = None) -> AsyncIterator[AsyncSession]:
     """A short transaction that commits ON ITS OWN, even while the caller's request
     transaction is still open and may later roll back (a failed sign-in must still count
-    against the rate limit, SC1). It runs on the small independent pool, so the caller never
-    waits for a second connection of the main pool (see "Connection pools" above). Keep the
-    work inside it to a few quick statements."""
-    async with _independent_sessions()() as session:
+    against the rate limit, SC1). It uses its own connection (with pooling on: the small
+    independent pool, so the caller never waits for a second connection of the main pool).
+    Keep the work inside it to a few quick statements."""
+    async with _engines.side_sessions()() as session:
         async with session.begin():
             await apply_security_context(session, ctx or SecurityContext.anonymous())
             yield session
@@ -222,8 +268,10 @@ async def user_session(user_id: uuid.UUID, role: str) -> AsyncIterator[tuple[Asy
 
 
 async def dispose_engine() -> None:
-    global _independent_engine, _independent_factory
-    await engine.dispose()
-    if _independent_engine is not None:
-        side_engine, _independent_engine, _independent_factory = _independent_engine, None, None
-        await side_engine.dispose()
+    """Close this process's engines (pooled connections). Safe to call more than once."""
+    for engine in (_engines.main, _engines.independent):
+        if engine is not None:
+            await engine.dispose()
+    pooled = _engines.pooled
+    _engines.__init__()
+    _engines.pooled = pooled

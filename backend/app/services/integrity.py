@@ -28,7 +28,7 @@ from typing import Any
 
 from sqlalchemy import select, text
 
-from app.api.deps import Scope
+from app.core.context import Scope
 from app.db.enums import RunPurpose, RunStatus
 from app.db.models import Campaign, JudgeRun, JudgeScore, RubricCriterion, Submission, Team
 from app.schemas.integrity import (

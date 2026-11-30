@@ -14,14 +14,14 @@ import pytest
 
 from tests.conftest import login, outbox
 from tests.test_campaigns import (
+    activity,
     audit_rows,
     balance_of,
     error_of,
     invest,
     make_lecturer,
+    moved,
     seed_submission,
-    sse_events,
-    wait_for_event,
     withdraw,
 )
 
@@ -240,10 +240,9 @@ async def test_removing_a_team_refunds_every_live_investment_into_it(client, fac
     await invest(owner_db, wallet=w1, team=survivor, campaign=campaign, owner=lecturer["id"], amount=150)
     await login(client, lecturer["email"])
 
-    async with sse_events() as received:
-        response = await client.delete(f"/api/teams/{doomed}")
-        assert response.status_code == 200, response.text
-        event = await wait_for_event(received, "funding")
+    before = await activity(owner_db, campaign)
+    response = await client.delete(f"/api/teams/{doomed}")
+    assert response.status_code == 200, response.text
 
     assert response.json() == {
         "team_id": str(doomed), "name": "Doomed", "refunded_investments": 2, "refunded_amount": 500, "members_removed": 1,
@@ -261,7 +260,7 @@ async def test_removing_a_team_refunds_every_live_investment_into_it(client, fac
     assert team_row["removed_at"] is not None and membership["removed_at"] is not None
     # Former members keep their wallet (FR13) and can join another team later.
     assert await owner_db.fetchval("SELECT revoked_at FROM wallets WHERE id = $1", w1) is None
-    assert event["data"]["team_id"] == str(doomed) and event["data"]["change"] == "team_removed"
+    assert moved(before, await activity(owner_db, campaign)) == {"seq": 1, "funding_seq": 1, "funding_listed_seq": 1}
     [entry] = await audit_rows(owner_db, campaign, "team.removed")
     assert entry["payload"]["refunded_investments"] == 2 and entry["payload"]["refunded_amount"] == 500
 

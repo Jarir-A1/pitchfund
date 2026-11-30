@@ -17,8 +17,8 @@ from datetime import UTC, datetime
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Scope
 from app.core import audit
+from app.core.context import Scope
 from app.core.errors import AppError, Conflict, InvalidState, NotFound
 from app.db.enums import Role, WalletKind
 from app.db.models import Campaign, LedgerEntry, Team, User, Wallet

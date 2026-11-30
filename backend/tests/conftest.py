@@ -10,7 +10,7 @@
 
 Fixtures
   owner_db   asyncpg connection as the database owner (bypasses RLS) - for test setup only
-  client     httpx.AsyncClient bound to the FastAPI app (sends the CSRF header)
+  client     httpx.AsyncClient bound to the Flask app through WsgiToAsgi (sends the CSRF header)
   factory    helpers that insert users, campaigns, teams, wallets directly
 """
 
@@ -111,12 +111,33 @@ async def _clean_database(owner_db: asyncpg.Connection) -> Any:
     yield
 
 
+_ASGI_APP: Any = None
+
+
+def asgi_app() -> Any:
+    """The Flask app (built once per test session) behind a WSGI-to-ASGI adapter, so the
+    tests call the real HTTP API through httpx exactly as browsers do."""
+    global _ASGI_APP
+    if _ASGI_APP is None:
+        from asgiref.wsgi import WsgiToAsgi
+
+        from app import create_app
+
+        _ASGI_APP = WsgiToAsgi(create_app())
+    return _ASGI_APP
+
+
+def api_client(**options: Any) -> httpx.AsyncClient:
+    """A new browser-like client of the API (its own cookie jar). Sends the CSRF header."""
+    headers = {"X-PF-Request": "1", **options.pop("headers", {})}
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=asgi_app()), base_url="http://testserver", headers=headers, **options
+    )
+
+
 @pytest_asyncio.fixture
 async def client() -> Any:
-    from app.main import app
-
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers={"X-PF-Request": "1"}) as c:
+    async with api_client() as c:
         yield c
 
 

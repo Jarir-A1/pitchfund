@@ -13,7 +13,7 @@ export type CampaignEvent = {
 /** What GET /api/campaigns/{id}/pulse returns: change counters only, never amounts or names. */
 type Pulse = {
   seq: number;
-  types?: Partial<Record<'funding' | 'lifecycle' | 'submission' | 'judge' | 'results' | 'settings', number>>;
+  types?: Partial<Record<'funding' | 'lifecycle' | 'submission' | 'judge_progress' | 'results' | 'settings', number>>;
   ts?: string;
 };
 
@@ -72,7 +72,7 @@ export function injectCampaignEvents(
         case 'submission':
           add(['submission'], ['campaign', cid], ['room']);
           break;
-        case 'judge':
+        case 'judge_progress':
           // Only queries on screen refetch; the others are just marked stale.
           add(['judging', cid], ['campaign', cid], ['integrity', cid], ['evaluation', cid]);
           break;
@@ -83,7 +83,7 @@ export function injectCampaignEvents(
     }
     for (const queryKey of keys.values()) void qc.invalidateQueries({ queryKey });
     for (const type of moved) {
-      onEvent?.({ type: type === 'judge' ? 'judge_progress' : type, campaign_id: cid, data: {} });
+      onEvent?.({ type, campaign_id: cid, data: {} });
     }
   };
 

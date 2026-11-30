@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
-import app.main  # noqa: F401 - applies the TeamMember.user mapper fix in services/auth.py
 from app.db.models import Brief, Campaign, DocumentChunk, Rubric, RubricCriterion, Submission
 from app.db.session import SecurityContext, tenant_session
 from app.rag import ingest

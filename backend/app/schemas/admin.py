@@ -120,8 +120,13 @@ class EmbeddingsOut(BaseModel):
 
 
 class EventsOut(BaseModel):
+    """Live updates. Since the Flask port browsers poll GET /campaigns/{id}/pulse, so there
+    is no listener or open connection any more: `listening` is always true and
+    `subscribers` always 0 (kept so older clients keep working)."""
+
     listening: bool
     subscribers: int
+    mode: str = Field("polling", description="How browsers receive live updates: 'polling' (the pulse endpoint).")
 
 
 class SystemStatusOut(BaseModel):

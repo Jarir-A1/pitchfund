@@ -76,8 +76,8 @@ from app.ai.schemas import (
     parse_output,
     schema_for,
 )
-from app.api.deps import CurrentUser, Scope
 from app.config import settings
+from app.core.context import CurrentUser, Scope
 from app.core.errors import AppError, Conflict, InvalidState, NotFound, RateLimited, ServiceUnavailable
 from app.db.enums import CoachMode, CoachStatus, ProcessingStatus
 from app.db.models import Campaign, CoachHint, CoachSession, DocumentChunk, RubricCriterion, Team
