@@ -70,8 +70,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    # A hard ceiling: a runaway request restarts the API, not the whole server.
-    mem_limit: 400m
+    # A hard ceiling: a runaway request restarts the API, not the whole server. Measured peak
+    # in a full test journey: 365 MiB (one gunicorn process with the embedding model loaded).
+    mem_limit: 480m
     logging: *logging
 
   # The background worker (same image): proposals, the Pitch Coach, the AI Judge, emails.
