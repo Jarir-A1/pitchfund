@@ -15,7 +15,12 @@ program can check exactly.
    descriptor span of the canonical rubric (FR23). Quoting another criterion's level
    line is a different failure ("outside_criterion") from misquoting, because the retry
    instruction that fixes it is different.
-4. The proposal quotation must appear character for character in the submission's
+4. When the criterion has level bands ("Good (14-20): ...") and the rubric quotation lies
+   on a level's line, the score must lie inside that level's mark range (FR23: the quoted
+   rubric wording must JUSTIFY the score). A score in the gap between two bands (14.5
+   between 0-14 and 15-20) may quote either neighbouring band. Quoting general descriptor
+   wording that is not a level line is not checked.
+5. The proposal quotation must appear character for character in the submission's
    proposal text (FR23), be long enough to be evidence and short enough to be ONE
    decisive passage. When the passage occurs more than once, the occurrence inside a
    retrieved chunk wins, because that is the text the model was shown.
@@ -44,7 +49,14 @@ from typing import Any
 
 from app.ai.schemas import JudgeOutput
 from app.config import settings
-from app.rag.text import QuoteCheck, QuoteMatch, locate_quote, overlap_ratio, token_set
+from app.rag.text import (
+    QuoteCheck,
+    QuoteMatch,
+    find_quote_occurrences,
+    locate_quote,
+    overlap_ratio,
+    token_set,
+)
 
 # --------------------------------------------------------------------------- reason codes
 NO_EVIDENCE = "no_evidence"
@@ -55,6 +67,7 @@ RUBRIC_QUOTE_TOO_SHORT = "rubric_quote_too_short"
 RUBRIC_QUOTE_TOO_LONG = "rubric_quote_too_long"
 RUBRIC_QUOTE_NOT_FOUND = "rubric_quote_not_found"
 RUBRIC_QUOTE_OUTSIDE_CRITERION = "rubric_quote_outside_criterion"
+SCORE_OUTSIDE_LEVEL = "score_outside_quoted_level"
 PROPOSAL_QUOTE_MISSING = "proposal_quote_missing"
 PROPOSAL_QUOTE_ELIDED = "proposal_quote_elided"
 PROPOSAL_QUOTE_TOO_SHORT = "proposal_quote_too_short"
@@ -72,6 +85,7 @@ GATE_REASONS: tuple[str, ...] = (
     RUBRIC_QUOTE_TOO_LONG,
     RUBRIC_QUOTE_NOT_FOUND,
     RUBRIC_QUOTE_OUTSIDE_CRITERION,
+    SCORE_OUTSIDE_LEVEL,
     PROPOSAL_QUOTE_MISSING,
     PROPOSAL_QUOTE_ELIDED,
     PROPOSAL_QUOTE_TOO_SHORT,
@@ -106,6 +120,7 @@ _MESSAGES: Mapping[str, str] = {
     RUBRIC_QUOTE_TOO_LONG: "The Judge's rubric quotation was longer than one level line.",
     RUBRIC_QUOTE_NOT_FOUND: "The Judge's rubric quotation does not appear word for word in the rubric.",
     RUBRIC_QUOTE_OUTSIDE_CRITERION: "The Judge quoted a different criterion's part of the rubric.",
+    SCORE_OUTSIDE_LEVEL: "The Judge's score is outside the mark range of the rubric level it quoted.",
     PROPOSAL_QUOTE_MISSING: "The Judge did not quote the proposal.",
     PROPOSAL_QUOTE_ELIDED: "The Judge's proposal quotation skipped words with an ellipsis.",
     PROPOSAL_QUOTE_TOO_SHORT: "The Judge's proposal quotation was too short to count as evidence.",
@@ -233,6 +248,82 @@ def _quote_failure(check: QuoteCheck, codes: Mapping[str, str], missing_code: st
 
 
 # =============================================================================
+# Level bands (check 4)
+# =============================================================================
+@dataclass(frozen=True)
+class LevelSpan:
+    """One level band of a criterion and the LINE of rubric text that states it."""
+
+    start: int
+    end: int
+    low: float
+    high: float
+    label: str
+
+
+def _limit(value: Any) -> float | None:
+    number = _as_decimal(value) if value is not None and not isinstance(value, bool) else None
+    return None if number is None else float(number)
+
+
+def _line_span(text: str, lo: int, hi: int, hit: QuoteMatch) -> tuple[int, int]:
+    """The line of text[lo:hi] that holds `hit`."""
+    start = max(lo, text.rfind("\n", lo, hit.start) + 1)
+    end = text.find("\n", hit.end, hi)
+    return start, hi if end == -1 else end
+
+
+def level_spans(
+    text: str, levels: Sequence[Mapping[str, Any]] | None, within: tuple[int, int] | None = None
+) -> list[LevelSpan]:
+    """Where each level band's wording sits in `text` (the canonical rubric, limited to the
+    criterion's descriptor span `within`). A level counts only when it has numeric limits
+    and its wording is found verbatim; its span is the whole line, so quoting the label
+    ("Good (14-20)") belongs to the level too. Lowest band first."""
+    lo, hi = within if within is not None else (0, len(text))
+    found: list[LevelSpan] = []
+    for level in levels or ():
+        low, high, wording = _limit(level.get("min")), _limit(level.get("max")), str(level.get("text") or "")
+        label = str(level.get("label") or "")
+        if low is None or high is None or not wording.strip():
+            continue
+        hits = [h for h in find_quote_occurrences(text, wording) if h.start >= lo and h.end <= hi]
+        if not hits:
+            continue
+        # A short wording may also occur in the general description: prefer the line that
+        # names the level's label as well.
+        named = [h for h in hits if label and label.casefold() in text[slice(*_line_span(text, lo, hi, h))].casefold()]
+        start, end = _line_span(text, lo, hi, (named or hits)[0])
+        found.append(LevelSpan(start, end, min(low, high), max(low, high), label))
+    return sorted(found, key=lambda span: (span.low, span.high, span.start))
+
+
+def score_fits_level(score: float, level: LevelSpan, levels: Sequence[LevelSpan]) -> bool:
+    """Inside the band, or in the gap between this band and its neighbour (a 2-dp score
+    such as 14.5 between bands 0-14 and 15-20 may quote either of them)."""
+    if level.low <= score <= level.high:
+        return True
+    below = [other.high for other in levels if other.high < level.low]
+    above = [other.low for other in levels if other.low > level.high]
+    in_gap_below = bool(below) and max(below) < score < level.low
+    in_gap_above = bool(above) and level.high < score < min(above)
+    return in_gap_below or in_gap_above
+
+
+def _quoted_levels(match: QuoteMatch, levels: Sequence[LevelSpan]) -> list[LevelSpan]:
+    return [level for level in levels if match.start < level.end and match.end > level.start]
+
+
+def _band_problem(score: float, match: QuoteMatch, levels: Sequence[LevelSpan]) -> str | None:
+    """None when the score agrees with the quoted level(s), else an explanation."""
+    quoted = _quoted_levels(match, levels)
+    if not quoted or any(score_fits_level(score, level, levels) for level in quoted):
+        return None
+    ranges = ", ".join(f"{level.label or 'level'} {_number(level.low)}-{_number(level.high)}" for level in quoted)
+    return f"{_MESSAGES[SCORE_OUTSIDE_LEVEL]} Score {_number(score)}; quoted level: {ranges}."
+
+
+# =============================================================================
 # The gate
 # =============================================================================
 def check_judge_output(
@@ -245,6 +336,7 @@ def check_judge_output(
     criterion_descriptor: str,
     retrieved_spans: Sequence[tuple[int, int]] | None = None,
     neutralised_spans: Sequence[Any] | None = None,
+    levels: Sequence[Mapping[str, Any]] | None = None,
 ) -> GateResult:
     """Apply the evidence gate to one Judge answer (IR 3.7.4, FR23, SPEC 4.9).
 
@@ -254,12 +346,15 @@ def check_judge_output(
     retrieved_spans     (start, end) of the chunks shown to the model, preferred when the
                         quoted passage occurs more than once
     neutralised_spans   spans the sanitiser replaced, as (start, end) or {"start", "end"}
+    levels              the criterion's level bands ({label, min, max, text}); when given,
+                        the score must agree with the level line the rubric quote is from
     """
     if not output.evidence_found:
         # The model says it found nothing: escalate at once (SPEC 4.9), no retry.
         return GateResult(False, NO_EVIDENCE, _MESSAGES[NO_EVIDENCE], problems=(NO_EVIDENCE,))
 
     problems: list[str] = []
+    band_message: str | None = None
 
     score = _check_score(output.score, max_score)
     if score is None:
@@ -277,6 +372,12 @@ def check_judge_output(
         rubric_match = rubric.match
     else:
         problems.append(_quote_failure(rubric, _RUBRIC_CODES, RUBRIC_QUOTE_MISSING))
+
+    if score is not None and rubric_match is not None and levels:
+        bands = level_spans(rubric_canonical_text, levels, within=criterion_span)
+        band_message = _band_problem(score, rubric_match, bands)
+        if band_message is not None:
+            problems.append(SCORE_OUTSIDE_LEVEL)
 
     proposal_match: QuoteMatch | None = None
     proposal = locate_quote(
@@ -300,7 +401,8 @@ def check_judge_output(
 
     if problems:
         reason = problems[0]
-        return GateResult(False, reason, _MESSAGES[reason], score, rubric_match, proposal_match, flags, tuple(problems))
+        message = band_message if reason == SCORE_OUTSIDE_LEVEL and band_message else _MESSAGES[reason]
+        return GateResult(False, reason, message, score, rubric_match, proposal_match, flags, tuple(problems))
     return GateResult(
         True, None, "Both quotations were verified and the score is in range.", score, rubric_match, proposal_match, flags
     )
@@ -342,6 +444,8 @@ def stricter_instruction(reason: str, *, max_score: float | None = None) -> str:
         f"character for character ({exact}).",
         RUBRIC_QUOTE_OUTSIDE_CRITERION: "Your rubric_quote came from a different criterion; quote only from the "
         "kind=rubric block of THIS criterion in the message.",
+        SCORE_OUTSIDE_LEVEL: "Your score was outside the mark range of the level line you quoted; quote the level "
+        "line whose mark range contains your score, or give a score inside the range of the level you quoted.",
         PROPOSAL_QUOTE_MISSING: f"Fill proposal_quote with one continuous passage of at least {proposal_words} words "
         "copied exactly from one proposal excerpt.",
         PROPOSAL_QUOTE_ELIDED: "Your proposal_quote skipped words with an ellipsis; copy ONE continuous passage from "
@@ -376,10 +480,14 @@ __all__ = [
     "RUBRIC_QUOTE_OUTSIDE_CRITERION",
     "RUBRIC_QUOTE_TOO_LONG",
     "RUBRIC_QUOTE_TOO_SHORT",
+    "SCORE_OUTSIDE_LEVEL",
     "GateResult",
+    "LevelSpan",
     "check_judge_output",
     "is_keyword_stuffing",
+    "level_spans",
     "near_neutralised",
     "round_score",
+    "score_fits_level",
     "stricter_instruction",
 ]

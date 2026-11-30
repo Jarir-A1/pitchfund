@@ -30,9 +30,15 @@ def _split_csv(value: object) -> object:
     return value
 
 
+# Settings files, later ones win: pitchfund/.env (shared with Docker Compose: AI keys, admin,
+# site address) and then backend/.env (laptop-only values such as the local DATABASE_URL).
 # The test suite sets PITCHFUND_IGNORE_ENV_FILE=1 so a developer's own .env (API keys, other
 # secrets, local URLs) can never change what the tests see.
-_ENV_FILES = None if os.environ.get("PITCHFUND_IGNORE_ENV_FILE") == "1" else (BACKEND_DIR / ".env", ".env")
+_ENV_FILES = (
+    None
+    if os.environ.get("PITCHFUND_IGNORE_ENV_FILE") == "1"
+    else (BACKEND_DIR.parent / ".env", BACKEND_DIR / ".env")
+)
 
 
 class Settings(BaseSettings):
@@ -59,10 +65,23 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5433/pitchfund"
     # Non-owner role every request switches to (SET LOCAL ROLE) so row-level security applies.
     db_app_role: str = "pitchfund_app"
-    db_pool_size: int = 10
-    db_max_overflow: int = 10
+    # Connections per API process: pool + overflow (+1 for the live-events listener). Small by
+    # default so several API servers fit inside a small database's connection limit (RDS).
+    db_pool_size: int = 5
+    db_max_overflow: int = 5
+    # Seconds a request waits for a free connection before it fails.
+    db_pool_timeout: float = 10.0
     # Set to 0 when connecting through a transaction-mode pooler (PgBouncer / Supavisor).
     db_statement_cache_size: int = 100
+
+    # --------------------------------------------------------------------- http
+    # Largest request body the API accepts, in MB. Each upload type also has its own limit below.
+    max_request_mb: int = 30
+    # Interactive API documentation at /api/docs. None = on, except in production.
+    api_docs_enabled: bool | None = None
+    # Where rate-limit counters live. "database" works across several API servers (AWS ECS);
+    # "memory" keeps them inside one process (used by the test suite).
+    rate_limit_backend: Literal["database", "memory"] = "database"
 
     # ------------------------------------------------------------- auth / cookies
     session_cookie_name: str = "pf_session"
@@ -106,6 +125,9 @@ class Settings(BaseSettings):
     smtp_password: str | None = None
     smtp_starttls: bool = True
     resend_api_key: str | None = None
+    # Console mode keeps unsent messages in the database outbox for this many days, so the
+    # administrator can pass links on even after a restart or a new deployment.
+    email_outbox_days: int = 7
 
     # ------------------------------------------------------------------- AI
     # auto: per role, the first provider whose key is set (Coach: OpenAI -> Gemini -> offline,
@@ -126,7 +148,23 @@ class Settings(BaseSettings):
     ai_judge_concurrency: int | None = None
     # NFR3 requires different model families for the Coach and the Judge.
     ai_allow_same_family: bool = False
+    # Background calls (Judge, studies) may take longer than interactive ones (Coach, Test
+    # connection, rubric re-parse), which must answer before the CDN's 60-second limit.
     ai_request_timeout_s: float = 90.0
+    ai_interactive_timeout_s: float = 45.0
+    # Longest answer (reasoning included) each role may ask for. Free tiers count the requested
+    # maximum against their tokens-per-minute budget (Groq free: 8,000 TPM), so keep these modest.
+    ai_coach_max_tokens: int = 4000
+    ai_judge_max_tokens: int = 3000
+    # Client-side pacing per role: requests and tokens per minute (0 = use the preset's value,
+    # which is 0 = unlimited except for free tiers with published limits).
+    ai_coach_rpm: int = 0
+    ai_coach_tpm: int = 0
+    ai_judge_rpm: int = 0
+    ai_judge_tpm: int = 0
+    # How long a judge run keeps waiting for a rate-limited or unavailable provider before it is
+    # marked failed (NFR14: queue, do not fail, but never wait for ever).
+    ai_wait_budget_hours: float = 48.0
 
     openai_api_key: str | None = None
     openai_base_url: str | None = None
@@ -134,6 +172,10 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = None
     groq_api_key: str | None = None
     groq_base_url: str = "https://api.groq.com/openai/v1"
+    # Amazon Bedrock (AI_PRESET=bedrock, or AI_COACH_PROVIDER / AI_JUDGE_PROVIDER = bedrock).
+    # No API key: boto3 uses the server's IAM role (EC2 instance profile or Lambda role), or the
+    # developer's `aws login` session on a laptop. Region: this value, else S3_REGION, else AWS_REGION.
+    bedrock_region: str | None = None
 
     # -------------------------------------------------------------- retrieval
     # Local sentence-transformer embeddings via ONNX (IR 2.4.6). Student text never leaves
@@ -155,11 +197,17 @@ class Settings(BaseSettings):
     judge_min_proposal_quote_words: int = 6
     judge_min_rubric_quote_words: int = 4
     judge_max_quote_chars: int = 900
+    # When the Judge finds no evidence in the top-k excerpts, it looks once more with this many
+    # excerpts before escalating the criterion to the lecturer.
+    judge_wide_top_k: int = 8
 
     # ------------------------------------------------------------------ worker
     run_worker_in_process: bool = True
     worker_poll_interval_s: float = 1.0
-    worker_stale_lock_minutes: int = 15
+    # A running job refreshes its lock every heartbeat; a lock older than the stale limit
+    # means the worker died, and the job is handed to another worker.
+    worker_heartbeat_s: float = 30.0
+    worker_stale_lock_minutes: int = 5
 
     @field_validator("allowed_origins", "student_email_domains", mode="before")
     @classmethod
@@ -173,6 +221,7 @@ class Settings(BaseSettings):
         "ai_coach_provider", "ai_coach_model", "ai_coach_fallback_model", "ai_coach_effort",
         "ai_judge_provider", "ai_judge_model", "ai_judge_fallback_model", "ai_judge_effort", "ai_judge_concurrency",
         "openai_api_key", "openai_base_url", "anthropic_api_key", "gemini_api_key", "groq_api_key",
+        "bedrock_region",
         mode="before",
     )
     @classmethod

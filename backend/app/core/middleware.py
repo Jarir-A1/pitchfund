@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 import uuid
 
@@ -20,12 +21,29 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 log = logging.getLogger("pitchfund.http")
 
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+# A client-chosen X-Request-ID is echoed in the response and written to every log line,
+# so only short ids made of safe characters are kept; anything else gets a fresh id (B7).
+MAX_REQUEST_ID_LENGTH = 64
+_REQUEST_ID_RE = re.compile(rf"^[A-Za-z0-9._:-]{{1,{MAX_REQUEST_ID_LENGTH}}}$")
 _SECURITY_HEADERS = [
     (b"x-content-type-options", b"nosniff"),
     (b"x-frame-options", b"DENY"),
     (b"referrer-policy", b"strict-origin-when-cross-origin"),
     (b"cache-control", b"no-store"),
 ]
+
+
+def decode_headers(raw: list[tuple[bytes, bytes]]) -> dict[str, str]:
+    """HTTP header bytes as text. latin-1 maps every byte to a character, so a client that
+    sends a non-UTF-8 byte gets a normal answer instead of a 500 (B7); headers this
+    middleware reads (X-PF-Request, X-Request-ID) are plain ASCII anyway."""
+    return {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in raw}
+
+
+def request_id_from(value: str | None) -> str:
+    """The client's X-Request-ID when it is short and safe, otherwise a fresh one."""
+    candidate = (value or "").strip()
+    return candidate if _REQUEST_ID_RE.match(candidate) else uuid.uuid4().hex[:16]
 
 
 class RequestContextMiddleware:
@@ -39,8 +57,8 @@ class RequestContextMiddleware:
 
         path: str = scope.get("path", "")
         method: str = scope.get("method", "GET")
-        headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
-        request_id = headers.get("x-request-id") or uuid.uuid4().hex[:16]
+        headers = decode_headers(scope.get("headers", []))
+        request_id = request_id_from(headers.get("x-request-id"))
         scope.setdefault("state", {})["request_id"] = request_id
 
         if path.startswith("/api/") and method not in _SAFE_METHODS and headers.get("x-pf-request") != "1":

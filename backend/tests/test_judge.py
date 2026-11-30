@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from app.ai.base import LLMResponse, ProviderUnavailable, get_ai_config
+from app.config import settings
 from app.db.models import Campaign, Submission
 from app.db.session import SecurityContext, tenant_session
 from app.rag import ingest
@@ -156,6 +157,8 @@ async def test_fabricated_quotes_are_retried_then_escalated(client, factory, own
 
 async def test_provider_outage_waits_then_resumes_without_rescoring(client, factory, owner_db, monkeypatch):
     world = await judged_campaign(factory)
+    # No second, wider look after "no evidence" here: each answered call stores one task.
+    monkeypatch.setattr(settings, "judge_wide_top_k", settings.retrieval_top_k)
     monkeypatch.setattr(judge_service, "get_client", lambda spec: FakeJudge("down", ok_calls=2))
     await login(client, world["lecturer"]["email"])
     run = await start(client, world)

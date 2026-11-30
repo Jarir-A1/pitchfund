@@ -24,7 +24,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from fastapi import Depends, Request
+from fastapi import Depends, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,8 +50,10 @@ class Scope:
     ctx: SecurityContext
     user: CurrentUser
     ip: str | None
-    # Coroutines to run only after the transaction COMMITS (e.g. sending emails), so a
-    # rolled-back action never sends a message about something that did not happen.
+    # Coroutines to run only after the transaction COMMITS (e.g. the live funding event of an
+    # investment), so a rolled-back action never announces something that did not happen.
+    # Emails do not need this: they are written to the durable outbox inside the
+    # transaction itself (app/core/email.py).
     after_commit: list[Callable[[], Awaitable[object]]] = field(default_factory=list)
 
     def on_commit(self, fn: Callable[[], Awaitable[object]]) -> None:
@@ -71,6 +73,28 @@ def client_ip(request: Request) -> str | None:
     if forwarded:
         return forwarded.split(",")[0].strip()[:64]
     return request.client.host if request.client else None
+
+
+def set_session_cookie(response: Response, *, token: str, persistent: bool) -> None:
+    """httpOnly: page scripts (and injected scripts) cannot read it. SameSite=Lax: other
+    sites cannot make the browser send it with a cross-site POST. Secure in production.
+    `persistent` ("remember me") keeps it for REMEMBER_ME_DAYS; otherwise it ends with the
+    browser session (the server still ends the session after SESSION_HOURS)."""
+    response.set_cookie(
+        key=settings.session_cookie_name,
+        value=token,
+        max_age=settings.remember_me_days * 24 * 3600 if persistent else None,
+        path="/",
+        secure=settings.cookie_secure,
+        httponly=True,
+        samesite="lax",
+    )
+
+
+def clear_session_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=settings.session_cookie_name, path="/", secure=settings.cookie_secure, httponly=True, samesite="lax"
+    )
 
 
 async def _user_from_token(token: str) -> CurrentUser | None:

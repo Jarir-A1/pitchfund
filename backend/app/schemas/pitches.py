@@ -125,7 +125,9 @@ class PitchPage(BaseModel):
     video_url: str | None
     embed_url: str | None = Field(description="Player URL for YouTube or Vimeo links, else null.")
     video_provider: Literal["youtube", "vimeo"] | None
-    submission_id: uuid.UUID | None = Field(description="Current submission, for file links.")
+    submission_id: uuid.UUID | None = Field(
+        description="Current submission, for file links. Null unless you may download its proposal or slides now."
+    )
     slides_available: bool
     proposal_available: bool = Field(description="True when you can open GET /teams/{id}/proposal now.")
     proposal_note: str | None

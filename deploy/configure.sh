@@ -18,18 +18,25 @@ if [ -f .env ]; then
   read -r -p ".env already exists. Replace it? A backup is kept. [y/N] " answer
   case "$answer" in [yY]*) ;; *) echo "Nothing changed."; exit 0 ;; esac
   cp .env ".env.backup-$(date +%Y%m%d-%H%M%S)"
-  if docker volume ls -q 2>/dev/null | grep -q "_pgdata$"; then
+  # Only this project's database volume counts (docker-compose.yml sets name: pitchfund).
+  if docker volume ls -q 2>/dev/null | grep -qx "pitchfund_pgdata"; then
     echo "Note: the database already exists. It keeps the POSTGRES_PASSWORD it was created with,"
     echo "so this script copies the old password instead of making a new one."
-    old_db_password=$(grep -E '^POSTGRES_PASSWORD=' .env | head -1 | cut -d= -f2- | sed "s/^'//; s/'$//")
+    # '|| true': under 'set -e' a grep that finds nothing must not end the script silently.
+    old_db_password=$(grep -E '^POSTGRES_PASSWORD=' .env | head -1 | cut -d= -f2- | sed "s/^'//; s/'$//" || true)
   fi
 fi
 cp .env.example .env
 chmod 600 .env
 
 # set_env KEY VALUE: replace the KEY= line (or add it). Values are single-quoted so Docker
-# Compose takes them literally (no $ expansion).
+# Compose takes them literally (no $ expansion); a single quote inside a value is therefore
+# not allowed and is refused here (for example a name such as O'Brien: type OBrien).
 set_env() {
+  if [[ "$2" == *"'"* ]]; then
+    echo "The value for $1 may not contain the ' character. Please run the script again." >&2
+    exit 1
+  fi
   KEY="$1" VALUE="'$2'" awk '
     BEGIN { done = 0 }
     $0 ~ "^" ENVIRON["KEY"] "=" { print ENVIRON["KEY"] "=" ENVIRON["VALUE"]; done = 1; next }

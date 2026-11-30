@@ -39,6 +39,12 @@ else
 fi
 $SUDO systemctl enable --now docker
 
+# Rotate container logs so they can never fill the disk.
+if [ ! -f /etc/docker/daemon.json ]; then
+  echo '{"log-driver": "local", "log-opts": {"max-size": "10m", "max-file": "3"}}' | $SUDO tee /etc/docker/daemon.json >/dev/null
+  $SUDO systemctl restart docker
+fi
+
 memory_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
 if [ "$memory_mb" -lt 3800 ] && ! swapon --show | grep -q .; then
   echo "==> Adding 2 GB of swap (this server has ${memory_mb} MB of memory)"
@@ -49,10 +55,12 @@ if [ "$memory_mb" -lt 3800 ] && ! swapon --show | grep -q .; then
   grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' | $SUDO tee -a /etc/fstab >/dev/null
 fi
 
-if [ -n "$SUDO" ] && ! id -nG "$USER" | grep -qw docker; then
-  $SUDO usermod -aG docker "$USER"
+# $USER is not set when the script runs from cloud-init / user data, so ask the system instead.
+me=$(id -un)
+if [ -n "$SUDO" ] && ! id -nG "$me" | grep -qw docker; then
+  $SUDO usermod -aG docker "$me"
   echo
-  echo "==> Added $USER to the docker group. Log out and log in again before the next step."
+  echo "==> Added $me to the docker group. Log out and log in again before the next step."
 fi
 
 echo

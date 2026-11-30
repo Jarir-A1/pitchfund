@@ -30,12 +30,14 @@ from app.ai.base import (
 )
 from app.ai.providers import get_client
 from app.api.deps import Scope
-from app.config import Settings, settings
+from app.config import settings
 from app.core import audit
+from app.core.email import StoredEmail, purge_expired, recent_messages
 from app.core.errors import AppError, Conflict, NotFound
 from app.core.events import broker
+from app.core.startup import MIN_SECRET_KEY_LENGTH, weak_secret_key
 from app.core.storage import get_storage
-from app.db.enums import JobStatus, Role, TokenPurpose
+from app.db.enums import EmailKind, EmailStatus, JobStatus, Role, TokenPurpose
 from app.db.models import EmailToken, User
 from app.schemas.admin import (
     AIConfigOut,
@@ -181,7 +183,8 @@ async def invite_lecturer(s: Scope, data: LecturerInviteIn) -> LecturerInviteOut
             status_code=422,
         )
     user, created = await ensure_user(
-        s, email=data.email, role=Role.LECTURER.value, full_name=data.full_name, department=data.department
+        s, email=data.email, role=Role.LECTURER.value, via="lecturer.invited",
+        full_name=data.full_name, department=data.department,
     )
     if not created:
         if not user.is_active:
@@ -290,23 +293,10 @@ _SDK_PACKAGES = (
 )
 
 
-MIN_SECRET_KEY_LENGTH = 32
-
-
-def weak_secret_key(value: str) -> bool:
-    """The built-in default, a placeholder copied from an example file ("change-me ..."), or
-    simply too short to be a real random secret."""
-    lowered = value.lower()
-    return (
-        value == Settings.model_fields["secret_key"].default
-        or "change-me" in lowered
-        or "change_me" in lowered
-        or len(value) < MIN_SECRET_KEY_LENGTH
-    )
-
-
 def deployment_warnings() -> list[str]:
-    """Settings that are fine on a laptop but unsafe for a real cohort on the internet."""
+    """Settings that are fine on a laptop but unsafe for a real cohort on the internet.
+    A production server refuses to START with the worst of them (core/startup.py); the
+    System page lists them all. `weak_secret_key` lives in core/startup.py."""
     if not settings.is_production:
         return []
     warnings: list[str] = []
@@ -361,29 +351,77 @@ def _email_info() -> ComponentOut:
     return ComponentOut(
         backend=backend,
         ok=True,
-        detail="Emails are not sent. Staff see invitation links on screen; every link is also written to the "
-        "server log and listed in the Email outbox below.",
+        detail=f"Emails are not sent. Staff see invitation links on screen, and every message is kept for "
+        f"{settings.email_outbox_days} days in the Email outbox below (staff password-reset links excepted).",
+    )
+
+
+# ----------------------------------------------------------------------------- email outbox (S4)
+# Messages the administrator may see: never delivered (console), waiting for the email
+# worker, or given up after the last attempt. Delivered messages are not listed.
+OUTBOX_STATUSES = (EmailStatus.CONSOLE.value, EmailStatus.QUEUED.value, EmailStatus.FAILED.value)
+STAFF_ROLES = (Role.LECTURER.value, Role.ADMIN.value)
+WITHHELD_NOTE = (
+    "Password-reset links of staff accounts are never shown here, so an administrator cannot take "
+    "over a lecturer's account. Set up an email service (EMAIL_BACKEND=smtp or resend) so staff can "
+    "reset their own password."
+)
+
+
+def link_withheld(message: StoredEmail) -> bool:
+    """S4: with console email, an administrator who could read a lecturer's reset link could
+    sign in as that lecturer and see their whole cohort. Students' links stay visible: the
+    administrator passes those on while no email service is set up."""
+    return message.kind == EmailKind.RESET_PASSWORD and message.recipient_role in STAFF_ROLES
+
+
+def _outbox_row(message: StoredEmail) -> OutboxMessageOut:
+    withheld = link_withheld(message)
+    note: str | None = None
+    if withheld:
+        note = WITHHELD_NOTE
+    elif message.status == EmailStatus.QUEUED:
+        note = f"Waiting for the email worker ({message.attempts} attempt{'s' if message.attempts != 1 else ''} so far)."
+    elif message.status == EmailStatus.FAILED:
+        note = "The email service refused this message. Pass the link on yourself, or fix the email settings."
+    # A queued message is still on its way by email, so its link is not needed here.
+    shown = not withheld and message.status in (EmailStatus.CONSOLE, EmailStatus.FAILED)
+    return OutboxMessageOut(
+        to=message.to,
+        subject=message.subject,
+        kind=message.kind,  # type: ignore[arg-type]
+        status=message.status,  # type: ignore[arg-type]
+        link=message.link if shown else None,
+        link_withheld=withheld,
+        note=note,
+        attempts=message.attempts,
+        created_at=message.created_at,
+        error=message.error,
     )
 
 
 async def email_outbox(s: Scope, *, limit: int = 50) -> OutboxOut:
-    """Recent messages that did not go out by email (console mode, or a failed send).
+    """Recent messages that did not go out by email (console mode, waiting or failed sends).
 
     Without an email service, students cannot open their own verification or reset links on
     a production server (they are never shown to anonymous visitors). The administrator can
     read them here and pass them on, which makes a test deployment usable before SMTP is
-    set up. Reading the outbox is audited (NFR12), because it shows other people's links."""
-    from app.core.email import OUTBOX
-
-    messages = [
-        OutboxMessageOut(to=m.to, subject=m.subject, link=m.link, created_at=m.created_at, error=m.error)
-        for m in reversed(list(OUTBOX))
-    ][: max(1, min(limit, 100))]
+    set up. Messages are kept in the database for EMAIL_OUTBOX_DAYS days (older ones are
+    deleted here), encrypted at rest. Reading the outbox is audited (NFR12), because it shows
+    other people's links; staff password-reset links are never shown (S4)."""
+    await purge_expired(s.session)
+    stored = await recent_messages(s.session, statuses=OUTBOX_STATUSES, limit=max(1, min(limit, 100)))
+    messages = [_outbox_row(message) for message in stored]
     await audit.record(
         s.session, s.ctx, "admin.outbox_viewed", owner_lecturer_id=None, entity_type="user", entity_id=s.user.id,
-        payload={"messages": len(messages), "backend": settings.email_backend}, ip=s.ip,
+        payload={
+            "messages": len(messages),
+            "links_withheld": sum(1 for m in messages if m.link_withheld),
+            "backend": settings.email_backend,
+        },
+        ip=s.ip,
     )
-    return OutboxOut(backend=settings.email_backend, messages=messages)
+    return OutboxOut(backend=settings.email_backend, retention_days=settings.email_outbox_days, messages=messages)
 
 
 def _embedding_info() -> EmbeddingsOut:
@@ -474,7 +512,8 @@ async def check_ai_connection(role: str) -> AIConnectionTestOut:
         return int((time.perf_counter() - started) * 1000)
 
     try:
-        client = get_client(spec)
+        # Interactive: answers within the CDN time limit (one retry, short timeout).
+        client = get_client(spec, interactive=True)
         if client is None:  # only offline specs have no client, and they returned above
             raise ProviderConfigError(f"No client is available for the provider '{spec.provider}'.")
         response = await asyncio.wait_for(

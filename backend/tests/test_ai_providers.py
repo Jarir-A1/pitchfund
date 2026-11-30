@@ -13,7 +13,9 @@ from app.ai.base import (
     OFFLINE_COACH,
     LLMResponse,
     ProviderConfigError,
+    ProviderModelNotFound,
     ProviderOutputError,
+    ProviderUnavailable,
     resolve_ai_config,
 )
 from app.config import Settings
@@ -23,11 +25,13 @@ OVERRIDES = (
     "ai_coach_provider", "ai_coach_model", "ai_coach_fallback_model", "ai_coach_effort",
     "ai_judge_provider", "ai_judge_model", "ai_judge_fallback_model", "ai_judge_effort", "ai_judge_concurrency",
 )
+PACING = ("ai_coach_rpm", "ai_coach_tpm", "ai_judge_rpm", "ai_judge_tpm")
 
 
 def _settings(preset: str, **values: Any) -> Settings:
     """Settings isolated from .env files and the environment (explicit values win)."""
     base: dict[str, Any] = dict.fromkeys(KEYS + OVERRIDES)
+    base.update(dict.fromkeys(PACING, 0))
     base.update(ai_preset=preset, ai_allow_same_family=False)
     base.update(values)
     return Settings(_env_file=None, **base)
@@ -97,6 +101,40 @@ def test_overrides_replace_model_provider_and_concurrency() -> None:
 def test_unknown_provider_is_a_configuration_error() -> None:
     config = resolve_ai_config(_settings("custom", ai_judge_provider="acme", ai_judge_model="m1"))
     assert config.judge_blocked and "Unknown AI provider 'acme'" in config.judge_blocked
+
+
+def test_auto_preset_with_only_a_groq_key_runs_both_roles_on_groq() -> None:
+    """One free Groq key: Alibaba's Qwen coaches and OpenAI's gpt-oss judges (NFR3), and no
+    student text goes to a free tier that trains on it (no Gemini warning)."""
+    config = resolve_ai_config(_settings("auto", groq_api_key="gsk-fake"))
+    assert (config.coach.provider, config.coach.model) == ("groq", "qwen/qwen3.8-27b")
+    assert (config.judge.provider, config.judge.model) == ("groq", "openai/gpt-oss-120b")
+    assert (config.coach.family, config.judge.family) == ("alibaba", "openai")
+    assert not config.errors and not any("Gemini" in w for w in config.warnings)
+    # Gemini stays the free Coach whenever its key is set.
+    both = resolve_ai_config(_settings("auto", groq_api_key="gsk-fake", gemini_api_key="g-fake"))
+    assert both.coach.provider == "gemini" and both.judge.provider == "groq"
+
+
+def test_free_presets_carry_their_published_rate_limits_and_settings_override_them() -> None:
+    config = resolve_ai_config(_settings("free", gemini_api_key="g-fake", groq_api_key="gsk-fake"))
+    assert (config.judge.rpm, config.judge.tpm, config.judge.concurrency) == (30, 8000, 1)
+    assert (config.coach.rpm, config.coach.tpm) == (10, 0)
+    paid = resolve_ai_config(_settings("paid", openai_api_key="sk-fake", anthropic_api_key="sk-ant-fake"))
+    assert (paid.judge.rpm, paid.judge.tpm, paid.coach.rpm) == (0, 0, 0)  # 0 = unlimited
+    tuned = resolve_ai_config(
+        _settings("free", gemini_api_key="g-fake", groq_api_key="gsk-fake", ai_judge_tpm=6000, ai_coach_rpm=5)
+    )
+    assert (tuned.judge.rpm, tuned.judge.tpm, tuned.coach.rpm) == (30, 6000, 5)
+    assert tuned.as_dict()["judge"]["tpm"] == 6000
+
+
+def test_nfr3_also_checks_the_fallback_models() -> None:
+    """A fallback answers when the primary model is retired, so its family counts too."""
+    config = resolve_ai_config(
+        _settings("paid", openai_api_key="sk-fake", anthropic_api_key="sk-ant-fake", ai_judge_fallback_model="gpt-6-mini")
+    )
+    assert config.same_family and config.judge_blocked and "fallback" in config.judge_blocked
 
 
 # =============================================================================
@@ -172,13 +210,31 @@ class _Scripted:
 
 
 async def test_fallback_client_switches_when_the_model_is_retired() -> None:
-    primary = _Scripted("gpt-old", ProviderConfigError("OpenAI does not know the model 'gpt-old'."))
+    primary = _Scripted("gpt-old", ProviderModelNotFound("OpenAI does not know the model 'gpt-old'."))
     fallback = _Scripted("gpt-new")
     client = providers.FallbackClient(primary, fallback)
-    assert (await client.generate_json(system="s", user="u", schema={}, schema_name="t")).model == "gpt-new"
+    response = await client.generate_json(system="s", user="u", schema={}, schema_name="t")
+    assert response.model == "gpt-new" and response.applied["fallback_used"] is True  # NFR13: who answered
     await client.generate_json(system="s", user="u", schema={}, schema_name="t")
     assert primary.calls == 1 and fallback.calls == 2  # stays on the fallback
     assert client.model == "gpt-new"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ProviderUnavailable("Request too large for model openai/gpt-oss-120b on tokens per minute"),
+        ProviderOutputError("This model's maximum context length is 131072 tokens."),
+        ProviderConfigError("groq rejected the request: the model field is malformed"),
+    ],
+)
+async def test_fallback_client_keeps_the_model_for_other_errors(error: Exception) -> None:
+    """Only a missing/retired model switches: "model" in an error text is not enough."""
+    primary, fallback = _Scripted("gpt-x", error), _Scripted("gpt-y")
+    client = providers.FallbackClient(primary, fallback)
+    with pytest.raises(type(error)):
+        await client.generate_json(system="s", user="u", schema={}, schema_name="t")
+    assert fallback.calls == 0 and client.model == "gpt-x"
 
 
 async def test_fallback_client_does_not_hide_a_bad_key() -> None:

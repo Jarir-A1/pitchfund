@@ -12,8 +12,7 @@ import uuid
 
 import pytest
 
-from app.core.email import OUTBOX
-from tests.conftest import login
+from tests.conftest import login, outbox
 from tests.test_campaigns import (
     audit_rows,
     balance_of,
@@ -78,8 +77,9 @@ async def test_forming_a_team_creates_accounts_wallets_and_invitations(client, f
     wallets = await owner_db.fetch("SELECT kind, opening_balance, revoked_at FROM wallets WHERE campaign_id = $1", campaign)
     assert [(w["kind"], w["opening_balance"], w["revoked_at"]) for w in wallets] == [("student", 1200, None)] * 3
 
-    assert sorted(mail.to for mail in OUTBOX) == [uni(70001), uni(70002), uni(70003)]
-    for mail in OUTBOX:
+    mails = await outbox(owner_db)
+    assert sorted(mail.to for mail in mails) == [uni(70001), uni(70002), uni(70003)]
+    for mail in mails:
         assert mail.subject == "You are in team Bubble Tea Bros - ENT302 Venture Lab"
         assert '"Bubble Tea Bros" (T01)' in mail.text and "ENT302 Venture Lab" in mail.text
     [entry] = await audit_rows(owner_db, campaign, "team.formed")
@@ -121,7 +121,7 @@ async def test_forming_a_team_validates_member_emails(client, factory, owner_db,
     assert error_of(response, 422, code, field)["message"]
     assert await owner_db.fetchval("SELECT count(*) FROM teams") == 0
     assert await owner_db.fetchval("SELECT count(*) FROM users WHERE role = 'student'") == 0
-    assert list(OUTBOX) == []
+    assert await outbox(owner_db) == []
 
 
 async def test_forming_a_team_validates_name_and_account_roles(client, factory, owner_db):
@@ -143,7 +143,7 @@ async def test_a_student_already_in_a_team_is_refused_with_the_team_name(client,
     lecturer, campaign = await _lecturer_with_campaign(factory, client, status="open")
     student = await factory.user("student", email=uni(5))
     assert (await _form(client, campaign, "Alpha", [student["email"]])).status_code == 201
-    OUTBOX.clear()
+    await owner_db.execute("DELETE FROM email_outbox")
 
     response = await _form(client, campaign, "Beta", [uni(6), student["email"]])
 
@@ -152,7 +152,7 @@ async def test_a_student_already_in_a_team_is_refused_with_the_team_name(client,
     # Nothing from the refused request survives: no team, no new account, no email.
     assert await owner_db.fetchval("SELECT count(*) FROM teams WHERE name = 'Beta'") == 0
     assert await owner_db.fetchval("SELECT count(*) FROM users WHERE email = $1", uni(6)) == 0
-    assert list(OUTBOX) == []
+    assert await outbox(owner_db) == []
 
     # One team per campaign: the same student may join a team in another campaign (FR5).
     other = await factory.campaign(lecturer["id"], title="Another module")
@@ -280,13 +280,13 @@ async def test_lecturer_adds_and_removes_members(client, factory, owner_db):
     team = (await _form(client, campaign, "Alpha", [uni(1), uni(2)])).json()["team"]
     other = (await _form(client, campaign, "Beta", [uni(9)])).json()["team"]
     url = f"/api/teams/{team['id']}/members"
-    OUTBOX.clear()
+    await owner_db.execute("DELETE FROM email_outbox")
 
     added = await client.post(url, json={"email": uni(3).upper()})
     assert added.status_code == 201, added.text
     assert [m["email"] for m in added.json()["team"]["members"]] == [uni(1), uni(2), uni(3)]
     assert added.json()["invite"]["created"] is True and "/invite/" in added.json()["invite"]["dev_link"]
-    assert [mail.to for mail in OUTBOX] == [uni(3)]
+    assert [mail.to for mail in await outbox(owner_db)] == [uni(3)]
     error_of(await client.post(url, json={"email": uni(3)}), 409, "ALREADY_MEMBER", "email")
     already = error_of(await client.post(url, json={"email": uni(9)}), 409, "ALREADY_IN_TEAM", "email")
     assert "'Beta'" in already["message"]

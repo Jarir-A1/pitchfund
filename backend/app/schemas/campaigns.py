@@ -286,6 +286,9 @@ class TransitionResult(BaseModel):
     to_status: CampaignStatus
     warnings: list[str] = Field(default_factory=list)
     stale_judge_runs: int = 0
+    cancelled_judge_runs: int = Field(
+        0, description="Queued, running or waiting judging runs cancelled by a reopen or an archive."
+    )
 
 
 class CloneCopied(BaseModel):

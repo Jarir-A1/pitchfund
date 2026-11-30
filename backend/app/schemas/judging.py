@@ -16,6 +16,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.db.enums import OverrideReason
+from app.schemas.awards import UnscoredTeam
 
 AwardLabel = Literal["1st", "2nd", "3rd", "funding_prize"]
 OverrideCategory = Literal[
@@ -39,6 +40,18 @@ def _clean_text(value: Any) -> Any:
 # =============================================================================
 # Judge runs
 # =============================================================================
+class ExcludedTeam(BaseModel):
+    """A team the run could not judge, and why (FR22): it gets no criterion scores."""
+
+    team_id: uuid.UUID
+    team_code: str
+    team_name: str
+    reason: str = Field(
+        description="no_submission | no_proposal | proposal_failed | proposal_processing (study runs only)."
+    )
+    message: str = Field(description="Plain-English explanation for the lecturer.")
+
+
 class JudgeRunOut(BaseModel):
     """One judging run with everything needed to reproduce it (NFR13) and its progress."""
 
@@ -77,6 +90,15 @@ class JudgeRunOut(BaseModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    excluded_teams: list[ExcludedTeam] = Field(
+        default_factory=list,
+        description="Active teams this run did not judge (no processed proposal), with the reason (FR22).",
+    )
+    models_used: list[str] = Field(
+        default_factory=list,
+        description="Models that actually answered, most used first (NFR13; a fallback model shows here). "
+        "Filled when the run completes.",
+    )
 
 
 class TrustChecks(BaseModel):
@@ -141,6 +163,11 @@ class JudgingOverview(BaseModel):
     trust: TrustChecks | None
     can_publish: bool
     publish_problems: list[str]
+    unscored_teams: list[UnscoredTeam] = Field(
+        default_factory=list,
+        description="Teams with no score in the proposals' run (their rubric score counts as 0), with the reason. "
+        "Informational: it does not block publishing.",
+    )
 
 
 # =============================================================================
@@ -271,6 +298,10 @@ class AwardsOut(BaseModel):
     campaign_status: str
     published_at: datetime | None
     rows: list[ProposalRow]
+    unscored_teams: list[UnscoredTeam] = Field(
+        default_factory=list,
+        description="Teams with no score in the proposals' run (rubric score 0), with the reason (informational).",
+    )
 
 
 # =============================================================================

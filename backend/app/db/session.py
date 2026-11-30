@@ -20,6 +20,17 @@ Use `tenant_session(ctx)` for every unit of work:
 
     async with tenant_session(ctx) as session:
         ...   # one transaction; commits on success, rolls back on exception
+
+Connection pools (SC4)
+----------------------
+A request holds ONE connection of the main pool for its transaction. It must never wait
+for a second connection of the same pool: with every connection held by requests that
+each wait for another one, nothing can move until `db_pool_timeout` expires (about 20
+parallel team joins did exactly that). Privileged steps therefore run AFTER the request's
+own transaction has ended (services/auth.join_team), and the few writes that must commit
+on their own while a request transaction is open (rate-limit hits, core/ratelimit.py) use
+`independent_session()`: a second, tiny pool whose connections are held for a few
+milliseconds and never wait for the main pool, so the two pools can never block each other.
 """
 
 from __future__ import annotations
@@ -37,23 +48,37 @@ from app.config import settings
 ANONYMOUS = "anonymous"
 SYSTEM = "system"
 
+# The independent pool: at most 1 + 2 connections per API process, each held only for one
+# short statement batch (see "Connection pools" above).
+INDEPENDENT_POOL_SIZE = 1
+INDEPENDENT_MAX_OVERFLOW = 2
 
-def _make_engine() -> AsyncEngine:
+
+def _make_engine(*, pool_size: int, max_overflow: int, application_name: str) -> AsyncEngine:
     return create_async_engine(
         settings.database_url,
-        pool_size=settings.db_pool_size,
-        max_overflow=settings.db_max_overflow,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
+        # Fail a request after this many seconds without a free connection, instead of
+        # letting it hang until the CDN gives up (SC4).
+        pool_timeout=settings.db_pool_timeout,
         pool_pre_ping=True,
         pool_recycle=1800,
         connect_args={
             "statement_cache_size": settings.db_statement_cache_size,
-            "server_settings": {"application_name": "pitchfund-api"},
+            "server_settings": {"application_name": application_name},
         },
     )
 
 
-engine: AsyncEngine = _make_engine()
+engine: AsyncEngine = _make_engine(
+    pool_size=settings.db_pool_size, max_overflow=settings.db_max_overflow, application_name="pitchfund-api"
+)
 SessionFactory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession, autoflush=True)
+
+# Created on first use, so processes that never need it (the worker, the CLI) open nothing.
+_independent_engine: AsyncEngine | None = None
+_independent_factory: async_sessionmaker[AsyncSession] | None = None
 
 
 @dataclass(frozen=True)
@@ -141,6 +166,31 @@ async def tenant_session(ctx: SecurityContext) -> AsyncIterator[AsyncSession]:
             yield session
 
 
+def _independent_sessions() -> async_sessionmaker[AsyncSession]:
+    global _independent_engine, _independent_factory
+    if _independent_factory is None:
+        _independent_engine = _make_engine(
+            pool_size=INDEPENDENT_POOL_SIZE,
+            max_overflow=INDEPENDENT_MAX_OVERFLOW,
+            application_name="pitchfund-api-independent",
+        )
+        _independent_factory = async_sessionmaker(_independent_engine, expire_on_commit=False, class_=AsyncSession)
+    return _independent_factory
+
+
+@asynccontextmanager
+async def independent_session(ctx: SecurityContext | None = None) -> AsyncIterator[AsyncSession]:
+    """A short transaction that commits ON ITS OWN, even while the caller's request
+    transaction is still open and may later roll back (a failed sign-in must still count
+    against the rate limit, SC1). It runs on the small independent pool, so the caller never
+    waits for a second connection of the main pool (see "Connection pools" above). Keep the
+    work inside it to a few quick statements."""
+    async with _independent_sessions()() as session:
+        async with session.begin():
+            await apply_security_context(session, ctx or SecurityContext.anonymous())
+            yield session
+
+
 async def resolve_context(session: AsyncSession, user_id: uuid.UUID, role: str) -> SecurityContext:
     """Build the full security context for a signed-in user.
 
@@ -172,4 +222,8 @@ async def user_session(user_id: uuid.UUID, role: str) -> AsyncIterator[tuple[Asy
 
 
 async def dispose_engine() -> None:
+    global _independent_engine, _independent_factory
     await engine.dispose()
+    if _independent_engine is not None:
+        side_engine, _independent_engine, _independent_factory = _independent_engine, None, None
+        await side_engine.dispose()

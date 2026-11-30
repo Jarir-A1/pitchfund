@@ -14,13 +14,12 @@ from argon2 import PasswordHasher
 
 from app.config import settings
 from app.core import ratelimit
-from app.core.email import OUTBOX
 from app.core.errors import RateLimited
 from app.core.ratelimit import SlidingWindowLimiter
 from app.core.security import hash_token
 from app.schemas.teams import MAX_TEAM_SIZE
 from app.services import auth as auth_service
-from tests.conftest import login
+from tests.conftest import login, outbox
 from tests.test_campaigns import invest, withdraw
 
 COOKIE = settings.session_cookie_name
@@ -168,22 +167,24 @@ async def test_successful_login_clears_the_failure_counter(client, factory):
         assert r.status_code == 401  # the earlier failures no longer count
 
 
-def test_sliding_window_limiter_unit():
+async def test_sliding_window_limiter_unit():
     now = [1000.0]
-    limiter = SlidingWindowLimiter("unit", limit=2, window_s=60, message="Wait {wait}.", clock=lambda: now[0], max_keys=3)
-    limiter.hit("a")
+    limiter = SlidingWindowLimiter(
+        "unit", limit=2, window_s=60, message="Wait {wait}.", clock=lambda: now[0], max_keys=3, backend="memory"
+    )
+    await limiter.hit("a")
     now[0] += 10
-    limiter.hit("a")
+    await limiter.hit("a")
     with pytest.raises(RateLimited) as refused:
-        limiter.hit("a")
+        await limiter.hit("a")
     assert refused.value.details["retry_after_seconds"] == 50 and refused.value.message == "Wait 50 seconds."
-    assert limiter.try_hit("a") is False
+    assert await limiter.try_hit("a") is False
     now[0] += 50.5  # the first attempt left the window
-    assert limiter.retry_after("a") == 0 and limiter.try_hit("a") is True
-    limiter.reset("a")
-    limiter.check("a")  # no error
+    assert await limiter.retry_after("a") == 0 and await limiter.try_hit("a") is True
+    await limiter.reset("a")
+    await limiter.check("a")  # no error
     for key in ("k1", "k2", "k3", "k4"):
-        limiter.hit(key)
+        await limiter.hit(key)
     assert len(limiter) <= 3  # least recently used keys are evicted
     assert ratelimit.human_wait(1) == "1 second" and ratelimit.human_wait(61) == "2 minutes"
 
@@ -302,7 +303,8 @@ async def test_signup_creates_an_unverified_student_and_sends_a_verification_lin
     assert body["email"] == "tp090001@mail.apu.edu.my" and body["dev_link"]
     row = await owner_db.fetchrow("SELECT * FROM users WHERE email = 'tp090001@mail.apu.edu.my'")
     assert row["role"] == "student" and row["full_name"] == "Siti Aminah" and row["email_verified_at"] is None
-    assert OUTBOX[-1].to == "tp090001@mail.apu.edu.my" and OUTBOX[-1].link == body["dev_link"]
+    mail = (await outbox(owner_db))[-1]
+    assert mail.to == "tp090001@mail.apu.edu.my" and mail.link == body["dev_link"] and mail.kind == "verify_email"
     assert COOKIE not in client.cookies  # sign-up does not sign in (it must not reveal existing accounts)
 
     signed_in = await login(client, "tp090001@mail.apu.edu.my", "Kopi4Life")
@@ -365,12 +367,13 @@ async def test_signup_with_a_registered_email_reveals_nothing(client, factory, o
     assert taken.json()["message"] == fresh.json()["message"].replace("tp090004@mail.apu.edu.my", student["email"])
     assert taken.json()["dev_link"] is None
     assert await owner_db.fetchval("SELECT password_hash FROM users WHERE id = $1", student["id"]) == before
-    assert OUTBOX[-1].to == student["email"] and "already have" in OUTBOX[-1].subject
+    mail = (await outbox(owner_db))[-1]
+    assert mail.to == student["email"] and "already have" in mail.subject
 
     # An invited (not yet activated) account gets a fresh invitation, never a password.
     await client.post("/api/auth/signup", json={"full_name": "X", "email": invited["email"], "password": "Kopi4Life"})
     assert await owner_db.fetchval("SELECT password_hash FROM users WHERE id = $1", invited["id"]) is None
-    assert "/invite/" in OUTBOX[-1].link
+    assert "/invite/" in (await outbox(owner_db))[-1].link
 
 
 async def test_signup_is_rate_limited_per_network(client, monkeypatch):
@@ -423,7 +426,7 @@ async def test_invitation_flow_end_to_end(client, factory, owner_db):
         "/api/admin/lecturers", json={"full_name": "Dr Chong", "email": "chong.mw@apu.edu.my", "department": "SoB"}
     )
     assert invited.status_code == 201
-    email = OUTBOX[-1]
+    email = (await outbox(owner_db))[-1]
     assert email.to == "chong.mw@apu.edu.my" and email.link == invited.json()["invite"]["dev_link"]
     token = link_token(email.link)
 
@@ -511,7 +514,7 @@ async def test_accepting_an_invitation_validates_the_password_and_the_account(cl
 # =============================================================================
 # Forgotten password
 # =============================================================================
-async def test_forgot_password_never_reveals_whether_an_account_exists(client, factory):
+async def test_forgot_password_never_reveals_whether_an_account_exists(client, factory, owner_db):
     student = await factory.user("student")
     unknown = await client.post("/api/auth/forgot-password", json={"email": "ghost@mail.apu.edu.my"})
     known = await client.post("/api/auth/forgot-password", json={"email": student["email"]})
@@ -520,7 +523,7 @@ async def test_forgot_password_never_reveals_whether_an_account_exists(client, f
         student["email"], "X"
     )
     assert unknown.json()["dev_link"] is None
-    assert [m.to for m in OUTBOX] == [student["email"]]
+    assert [m.to for m in await outbox(owner_db)] == [student["email"]]
 
 
 async def test_password_reset_end_to_end_revokes_every_other_session(client, factory, owner_db):
@@ -529,7 +532,7 @@ async def test_password_reset_end_to_end_revokes_every_other_session(client, fac
         await login(laptop, student["email"])
         sent = await client.post("/api/auth/forgot-password", json={"email": student["email"]})
         token = link_token(sent.json()["dev_link"])
-        assert OUTBOX[-1].link == sent.json()["dev_link"]
+        assert (await outbox(owner_db))[-1].link == sent.json()["dev_link"]
 
         reset = await client.post("/api/auth/reset-password", json={"token": token, "password": "NewKopi2026"})
         assert reset.status_code == 200 and reset.json()["user"]["id"] == str(student["id"])
@@ -560,27 +563,27 @@ async def test_reset_link_errors(client, factory, owner_db):
 async def test_forgot_password_for_an_unactivated_account_sends_an_invitation(client, factory, owner_db):
     invited = await factory.user("lecturer", password=None)
     response = await client.post("/api/auth/forgot-password", json={"email": invited["email"]})
-    assert response.status_code == 200 and "/invite/" in OUTBOX[-1].link
+    assert response.status_code == 200 and "/invite/" in (await outbox(owner_db))[-1].link
     assert await owner_db.fetchval("SELECT count(*) FROM email_tokens WHERE purpose = 'reset_password'") == 0
 
 
-async def test_forgot_password_stops_emailing_one_address_silently(client, factory, monkeypatch):
+async def test_forgot_password_stops_emailing_one_address_silently(client, factory, monkeypatch, owner_db):
     student = await factory.user("student")
     monkeypatch.setattr(auth_service.INBOX_LIMITER, "limit", 1)
     first = await client.post("/api/auth/forgot-password", json={"email": student["email"]})
     second = await client.post("/api/auth/forgot-password", json={"email": student["email"]})
     assert first.status_code == second.status_code == 200
-    assert len(OUTBOX) == 1 and second.json()["dev_link"] is None
+    assert len(await outbox(owner_db)) == 1 and second.json()["dev_link"] is None
 
 
-async def test_self_service_links_are_never_returned_in_production(client, factory, monkeypatch):
+async def test_self_service_links_are_never_returned_in_production(client, factory, monkeypatch, owner_db):
     """With EMAIL_BACKEND=console in production, returning the link would let anyone reset
     anyone's password, so the link stays in the server log only."""
     student = await factory.user("student")
     monkeypatch.setattr(settings, "environment", "production")
     response = await client.post("/api/auth/forgot-password", json={"email": student["email"]})
     assert response.status_code == 200 and response.json()["dev_link"] is None
-    assert OUTBOX[-1].to == student["email"]  # the email itself is still produced
+    assert (await outbox(owner_db))[-1].to == student["email"]  # the email itself is still produced
 
 
 # =============================================================================

@@ -104,10 +104,12 @@ async def _investor_account(s: Scope, body: InvestorInviteRequest) -> tuple[User
             status_code=422,
         )
     try:
+        # An existing account whose address was never verified is reset first (S1).
         user, created = await ensure_user(
             s,
             email=body.email,
             role=Role.INVESTOR.value,
+            via="investor.invited",
             full_name=body.full_name,
             investor_type=body.investor_type.value,
             organisation=body.organisation,

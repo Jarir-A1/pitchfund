@@ -20,12 +20,11 @@ from app.ai.base import (
     ProviderUnavailable,
 )
 from app.api.routes import admin as admin_routes
-from app.config import settings
+from app.config import Settings, settings
 from app.core import audit, ratelimit
-from app.core.email import OUTBOX
 from app.db.session import user_session
 from app.services import admin as admin_service
-from tests.conftest import login
+from tests.conftest import login, outbox
 from tests.test_auth import _raw_invite, browser, link_token
 
 
@@ -156,8 +155,9 @@ async def test_invite_lecturer_creates_an_invited_account_with_a_copyable_link(c
     assert body["lecturer"]["email"] == "sarah.lim@apu.edu.my" and body["lecturer"]["full_name"] == "Dr Sarah Lim"
     assert body["lecturer"]["status"] == "invited" and body["lecturer"]["department"] == "School of Computing"
     assert body["invite"]["created"] is True and body["invite"]["needs_activation"] is True
-    assert body["invite"]["dev_link"] == OUTBOX[-1].link and OUTBOX[-1].to == "sarah.lim@apu.edu.my"
-    assert "Nurul Huda" in OUTBOX[-1].text
+    mail = (await outbox(owner_db))[-1]
+    assert body["invite"]["dev_link"] == mail.link and mail.to == "sarah.lim@apu.edu.my"
+    assert "Nurul Huda" in mail.text and mail.kind == "invite"
 
     row = await owner_db.fetchrow("SELECT * FROM users WHERE email = 'sarah.lim@apu.edu.my'")
     assert row["role"] == "lecturer" and row["password_hash"] is None
@@ -202,7 +202,7 @@ async def test_invite_validation(client, admin, owner_db, body, status, code, fi
     assert await owner_db.fetchval("SELECT count(*) FROM users WHERE role = 'lecturer'") == 0
 
 
-async def test_invite_conflicts_with_existing_accounts(client, factory, admin):
+async def test_invite_conflicts_with_existing_accounts(client, factory, admin, owner_db):
     active = await factory.user("lecturer")
     deactivated = await factory.user("lecturer", active=False)
     investor = await factory.user("investor", email="tan.wk@alumni.example.com")
@@ -211,7 +211,7 @@ async def test_invite_conflicts_with_existing_accounts(client, factory, admin):
         response = await client.post("/api/admin/lecturers", json={"full_name": "Someone", "email": user["email"]})
         assert response.status_code == 409 and response.json()["error"]["code"] == code
         assert response.json()["error"]["field"] == "email"
-    assert len(OUTBOX) == 0  # nobody was emailed
+    assert await outbox(owner_db) == []  # nobody was emailed
 
 
 # =============================================================================
@@ -275,7 +275,8 @@ async def test_resend_invite_only_for_accounts_that_are_not_activated(client, fa
     pending = await factory.user("lecturer", password=None)
     resent = await client.post(f"/api/admin/lecturers/{pending['id']}/resend-invite")
     assert resent.status_code == 200 and resent.json()["changed"] is True
-    assert OUTBOX[-1].to == pending["email"] and resent.json()["invite"]["dev_link"] == OUTBOX[-1].link
+    mail = (await outbox(owner_db))[-1]
+    assert mail.to == pending["email"] and resent.json()["invite"]["dev_link"] == mail.link
     assert await owner_db.fetchval("SELECT count(*) FROM audit_log WHERE action = 'lecturer.invite_resent'") == 1
 
 
@@ -337,7 +338,7 @@ async def test_system_status_warns_about_unsafe_production_settings(client, fact
 @pytest.mark.parametrize(
     ("secret", "weak"),
     [
-        (admin_service.Settings.model_fields["secret_key"].default, True),  # the built-in default
+        (Settings.model_fields["secret_key"].default, True),  # the built-in default
         ("change-me-to-a-long-random-string", True),  # the .env.example placeholder
         ("dev-only-change-me", True),
         ("short-but-random-7Hq", True),  # under 32 characters
@@ -410,7 +411,7 @@ def online_ai(monkeypatch):
     monkeypatch.setattr(admin_service, "get_ai_config", lambda: config)
 
     def install(fake: FakeClient) -> FakeClient:
-        monkeypatch.setattr(admin_service, "get_client", lambda spec: fake)
+        monkeypatch.setattr(admin_service, "get_client", lambda spec, **_: fake)
         return fake
 
     return install
@@ -476,8 +477,9 @@ async def test_email_outbox_lists_unsent_links_newest_first_and_is_audited(clien
     response = await client.get("/api/admin/email-outbox")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["backend"] == "console"
+    assert body["backend"] == "console" and body["retention_days"] == settings.email_outbox_days
     assert [m["to"] for m in body["messages"][:2]] == [other["email"], student["email"]]  # newest first
+    assert {(m["kind"], m["status"], m["link_withheld"]) for m in body["messages"]} == {("reset_password", "console", False)}
     assert all("/reset-password/" in (m["link"] or "") for m in body["messages"][:2])
     assert body["messages"][0]["error"] is None
     assert await owner_db.fetchval("SELECT count(*) FROM audit_log WHERE action = 'admin.outbox_viewed'") == 1

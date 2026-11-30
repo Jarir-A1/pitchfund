@@ -484,6 +484,10 @@ async def ingest_proposal(
         "injection_spans": sanitised.spans,
         "flags": sanitised.flags,
         "warnings": doc.warnings,
+        # Invisible Unicode removed by normalisation, by kind (format_characters, bidi_controls,
+        # tag_characters, variation_selectors). Bidi controls and tags have no place in a
+        # proposal and are a known way to hide instructions from a reader (NFR7).
+        "invisible_characters": doc.invisible_chars,
     }
     session.add_all(rows)
     await session.flush()

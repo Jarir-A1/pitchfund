@@ -82,6 +82,7 @@ async def transition_campaign(campaign_id: uuid.UUID, body: TransitionRequest, s
         to_status=outcome.to_status,
         warnings=outcome.warnings,
         stale_judge_runs=outcome.stale_judge_runs,
+        cancelled_judge_runs=outcome.cancelled_judge_runs,
     )
 
 

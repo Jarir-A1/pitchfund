@@ -14,12 +14,25 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 
 from app.api.deps import Scope, scoped
+from app.schemas.awards import UnscoredTeamsOut
 from app.schemas.judging import ResultsOut
 from app.services import awards
 
 router = APIRouter(tags=["results"])
 
 ParticipantScope = Annotated[Scope, Depends(scoped("lecturer", "student", "investor"), scope="function")]
+LecturerScope = Annotated[Scope, Depends(scoped("lecturer"), scope="function")]
+
+
+@router.get(
+    "/campaigns/{campaign_id}/awards/unscored",
+    response_model=UnscoredTeamsOut,
+    summary="Teams whose rubric score counts as 0 because the judging run holds no score for them (lecturer)",
+)
+async def unscored_teams(campaign_id: uuid.UUID, s: LecturerScope) -> UnscoredTeamsOut:
+    """B2: shown before publishing, so a 0 in the ranking is never a silent surprise. Each
+    entry says why (no proposal, still processing, unreadable, ready only after the run)."""
+    return await awards.unscored_teams_view(s, campaign_id)
 
 
 @router.get(

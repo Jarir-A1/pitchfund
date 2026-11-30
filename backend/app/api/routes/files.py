@@ -7,7 +7,9 @@ add the application rules on top):
   brief       the owning lecturer (any version); participants: the current brief
   submission  the owning lecturer and the team's members (any version);
               other participants of the campaign: the CURRENT proposal/slides only,
-              and external investors never for a low-visibility team (FR20)
+              external investors never for a low-visibility team (FR20), and the
+              proposal only from the funding window on - the same rule as the pitch
+              page's full proposal (services/pitches.may_read_proposal, IR 3.4.5)
 
 Files are always sent as attachments with `nosniff`, so an uploaded document can never
 be rendered as a web page inside the PitchFund origin (stored XSS).
@@ -34,6 +36,7 @@ from app.services.access import (
     require_lecturer,
     require_participant,
 )
+from app.services.pitches import may_read_proposal, proposal_not_yet_visible
 from app.services.rubric import confirmed_rubric
 from app.services.visibility import team_listed_for, viewer_from_scope
 
@@ -129,13 +132,18 @@ async def submission_file(submission_id: uuid.UUID, slot: FileSlot, s: ReaderSco
     if submission is None:
         raise NotFound("That submission does not exist or you do not have access to it.")
     team = await load_team(s, submission.team_id, include_removed=True)
-    _, owner = await _campaign_reader(s, submission.campaign_id)
+    campaign, owner = await _campaign_reader(s, submission.campaign_id)
     member = s.user.role == "student" and is_team_member(s, team.id)
     if not owner and not member:
         # Other participants see what the team currently pitches, nothing older (FR8),
         # and external investors never see a low-visibility team (FR20).
-        if not submission.is_current or not team_listed_for(viewer_from_scope(s), team):
+        viewer = viewer_from_scope(s)
+        if not submission.is_current or not team_listed_for(viewer, team):
             raise Forbidden("You can only download the current files of teams you can see.")
+        # S2: the full proposal of another team opens with the funding window, exactly as
+        # on the pitch page; before that every team drafts its own idea unseen.
+        if slot == "proposal" and not may_read_proposal(campaign, viewer, team):
+            raise proposal_not_yet_visible(campaign)
     if slot == "proposal":
         data = await _read(submission.proposal_storage_key, "proposal")
         return _attachment(data, submission.proposal_filename or "proposal", submission.proposal_mime)

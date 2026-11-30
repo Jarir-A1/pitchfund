@@ -11,11 +11,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import Scope, scoped
+from app.api.deps import Scope, scoped, set_session_cookie
 from app.core import audit
 from app.core.errors import AppError
 from app.db.enums import CampaignStatus, LanguageBackground, Residency
@@ -83,11 +83,16 @@ async def update_profile(body: ProfileUpdateIn, s: UserWrite) -> ProfileOut:
 
 
 @router.post("/me/password", response_model=PasswordChangeOut, summary="Change my password")
-async def change_password(body: PasswordChangeIn, s: UserWrite) -> PasswordChangeOut:
+async def change_password(body: PasswordChangeIn, request: Request, response: Response, s: UserWrite) -> PasswordChangeOut:
     """Needs the current password. Every OTHER signed-in browser is signed out; this one
-    stays signed in."""
-    revoked = await auth_service.change_password(s, body.current_password, body.new_password)
+    stays signed in with a NEW session cookie, so a token copied before the change stops
+    working too (S8)."""
+    changed = await auth_service.change_password(
+        s, body.current_password, body.new_password, user_agent=request.headers.get("user-agent")
+    )
     await s.session.flush()
+    set_session_cookie(response, token=changed.session.token, persistent=changed.session.persistent)
+    revoked = changed.other_sessions_revoked
     others = f" and signed out {revoked} other session{'s' if revoked != 1 else ''}" if revoked else ""
     return PasswordChangeOut(message=f"Your password has been changed{others}.", other_sessions_revoked=revoked)
 

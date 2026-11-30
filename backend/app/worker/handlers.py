@@ -23,7 +23,7 @@ from app.db.models import Submission
 from app.db.session import tenant_session
 from app.rag.ingest import ingest_proposal
 from app.services import auth as _auth  # noqa: F401 - see below
-from app.services.judge import execute_run
+from app.services.judge import execute_run, fail_run_of_job
 from app.worker.queue import JobContext, JobInfo, JobOutcome, handler, on_failure
 
 log = logging.getLogger("pitchfund.worker.handlers")
@@ -88,7 +88,15 @@ async def judge_run(job: JobInfo, ctx: JobContext) -> JobOutcome:
     return await execute_run(job)
 
 
-__all__ = ["ingest_submission", "judge_run"]
+@on_failure(JobKind.JUDGE_RUN)
+async def judge_run_failed(job: JobInfo, message: str) -> None:
+    """The job failed for good (crashed on every attempt, waited longer than the wait
+    budget, or has no handler): the run must not stay queued, scoring or "waiting for the
+    AI provider" for ever, where it would block new runs and publishing."""
+    await fail_run_of_job(job, message)
+
+
+__all__ = ["ingest_submission", "judge_run", "judge_run_failed"]
 
 
 @on_failure(JobKind.INGEST_SUBMISSION)

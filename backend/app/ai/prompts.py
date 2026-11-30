@@ -33,7 +33,9 @@ from typing import Any
 from app.config import settings
 
 COACH_PROMPT_VERSION = "coach-v1.0"
-JUDGE_PROMPT_VERSION = "judge-v1.0"
+# v1.1: retry wording for a score outside the quoted level band, and for a second look with
+# more excerpts after "no evidence" (judge_gate, services.judge).
+JUDGE_PROMPT_VERSION = "judge-v1.1"
 RUBRIC_PARSE_PROMPT_VERSION = "rubric-parse-v1.0"
 
 # Upper bounds that keep a single request affordable. A typical proposal is 1,500 to
@@ -356,24 +358,33 @@ def judge_prompt(
     excerpts: Sequence[tuple[str, str]],
     attempt: int = 1,
     previous_failure: str | None = None,
+    widened: bool = False,
 ) -> PromptPair:
     """Score one criterion of one submission from its retrieved excerpts (excerpt_id, text).
 
     `previous_failure` is the evidence gate's reason code (e.g. "proposal_quote_not_found",
     expanded with stricter_instruction) or a ready-made instruction text; it is added on
-    retry attempts so the model knows exactly what to fix (FR24).
+    retry attempts so the model knows exactly what to fix (FR24). `widened` marks the
+    second look after "no evidence": more of the proposal is shown, nothing was rejected.
     """
     boundary = new_boundary()
     code = _one_line(criterion.code, 20)
     parts = [f'Score criterion {code} "{_one_line(criterion.title)}": maximum {_format_number(criterion.max_score)} marks.']
     if attempt > 1:
         final = attempt >= settings.judge_max_attempts
-        reason = _retry_text(previous_failure, float(criterion.max_score)) if previous_failure else ""
-        parts.append(
-            f"Attempt {attempt} of {settings.judge_max_attempts}. Your previous answer was rejected by the evidence check. "
-            + reason
-            + (" This is the last attempt: if you cannot meet every rule, return evidence_found false." if final else "")
-        )
+        last = " This is the last attempt: if you cannot meet every rule, return evidence_found false." if final else ""
+        if widened:
+            parts.append(
+                f"Attempt {attempt} of {settings.judge_max_attempts}. You found no evidence in the first excerpts, so "
+                "more of the proposal is shown below. Look again; if no excerpt demonstrates the criterion, return "
+                "evidence_found false." + last
+            )
+        else:
+            reason = _retry_text(previous_failure, float(criterion.max_score)) if previous_failure else ""
+            parts.append(
+                f"Attempt {attempt} of {settings.judge_max_attempts}. Your previous answer was rejected by the evidence "
+                "check. " + reason + last
+            )
     parts.append(f"The data blocks in this message use the boundary {boundary}.")
     rubric = f"Rubric text for {code} (copy rubric_quote from here only):\n" + data_block(
         "rubric", criterion.quotable_text, boundary, criterion=criterion.code

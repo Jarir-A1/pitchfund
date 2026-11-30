@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import select
 
 from app.ai.base import LLMResponse, ModelSpec, ProviderUnavailable
+from app.config import settings
 from app.db.models import Campaign, CoachSession
 from app.db.session import SecurityContext, tenant_session, user_session
 from app.rag import ingest
@@ -57,9 +58,11 @@ class FakeClient:
     def __init__(self, *answers: Any) -> None:
         self.answers = list(answers)
         self.calls = 0
+        self.kwargs: list[dict[str, Any]] = []
 
-    async def generate_json(self, **_: Any) -> LLMResponse:
+    async def generate_json(self, **kwargs: Any) -> LLMResponse:
         self.calls += 1
+        self.kwargs.append(kwargs)
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
@@ -67,10 +70,18 @@ class FakeClient:
                            input_tokens=100, output_tokens=40)
 
 
-def use_model(monkeypatch: Any, client: FakeClient) -> None:
+def use_model(monkeypatch: Any, client: FakeClient) -> list[bool]:
+    """Route the Coach to `client`; returns the `interactive` flag of every get_client call."""
     spec = ModelSpec("coach", "openai", "fake-coach")
+    calls: list[bool] = []
+
+    def fake_get_client(_spec: ModelSpec, *, interactive: bool = False) -> FakeClient:
+        calls.append(interactive)
+        return client
+
     monkeypatch.setattr(coach_service, "get_ai_config", lambda refresh=False: SimpleNamespace(coach=spec))
-    monkeypatch.setattr(coach_service, "get_client", lambda _spec: client)
+    monkeypatch.setattr(coach_service, "get_client", fake_get_client)
+    return calls
 
 
 GOOD_ITEM = {
@@ -147,11 +158,14 @@ async def test_a_drafting_item_from_the_model_is_withheld_and_stored_as_filtered
 async def test_an_answer_that_does_not_fit_the_schema_is_retried_once(client, factory, monkeypatch):
     world = await coach_world(factory)
     fake = FakeClient({"items": "not a list"}, {"items": [GOOD_ITEM]})
-    use_model(monkeypatch, fake)
+    interactive = use_model(monkeypatch, fake)
     await login(client, world.alice["email"])
     response = await client.post(f"/api/teams/{world.team_a}/coach/review", json={"draft_text": WEAK_DRAFT})
     assert response.status_code == 200, response.text
     assert fake.calls == 2 and len(response.json()["items"]) == 1
+    # A student is waiting: the interactive client, and an explicit answer budget (free tiers).
+    assert interactive == [True]
+    assert all(call["max_tokens"] == settings.ai_coach_max_tokens for call in fake.kwargs)
 
 
 async def test_provider_outage_is_a_friendly_503_and_is_not_counted(client, factory, owner_db, monkeypatch):

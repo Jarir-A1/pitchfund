@@ -15,6 +15,7 @@ Action names are dotted verbs, e.g.:
     score.overridden  award.changed  award.published  award.revised
     lecturer.invited  lecturer.deactivated  lecturer.reactivated
     auth.login  auth.password_reset  admin.created  admin.outbox_viewed
+    account.unverified_reset (S1: staff attached an account whose email was never verified)
 """
 
 from __future__ import annotations

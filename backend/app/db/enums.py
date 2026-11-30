@@ -171,6 +171,25 @@ class JobKind(StrEnum):
     INGEST_BRIEF = "ingest_brief"
     JUDGE_RUN = "judge_run"
     PURGE_RETENTION = "purge_retention"
+    SEND_EMAIL = "send_email"  # one message of the email outbox (app/worker/email_jobs.py)
+
+
+class EmailKind(StrEnum):
+    """What a message in the email outbox is for. The administrator's outbox view uses it
+    to withhold staff password-reset links (an admin must never be able to take over a
+    lecturer's account, FR1)."""
+
+    INVITE = "invite"                  # set a password and activate the account
+    VERIFY_EMAIL = "verify_email"      # prove the university address (FR5)
+    RESET_PASSWORD = "reset_password"  # choose a new password
+    NOTICE = "notice"                  # anything else ("you were added to a team", ...)
+
+
+class EmailStatus(StrEnum):
+    CONSOLE = "console"  # EMAIL_BACKEND=console: kept for the administrator, never sent
+    QUEUED = "queued"    # waiting for (or retrying) delivery by the background worker
+    SENT = "sent"        # delivered to the email service; body and link are deleted
+    FAILED = "failed"    # gave up after the last attempt; the administrator can pass the link on
 
 
 class CitationVerdict(StrEnum):

@@ -24,7 +24,8 @@ meant to be clever; they are meant to be explainable in one paragraph each:
   rule the gate flags). Coverage picks a level band and a position inside it; the
   proposal quotation is the best evidence sentence. Seeded noise proportional to the
   temperature lets the consistency study (NFR4) exercise the same code path as a model:
-  temperature None or 0 is fully deterministic.
+  temperature None or 0 is fully deterministic. The noise is seeded per run, per
+  submission and per criterion, so two teams never share the same random offset.
 """
 
 from __future__ import annotations
@@ -41,13 +42,13 @@ from app.ai.coach_filter import (
     RUBRIC_QUOTE_MIN_WORDS,
     classify_request,
 )
-from app.ai.judge_gate import is_keyword_stuffing
+from app.ai.judge_gate import LevelSpan, is_keyword_stuffing, level_spans
 from app.ai.prompts import CriterionContext, weight_labels
 from app.ai.schemas import CoachAskOutput, CoachItem, CoachReviewOutput, JudgeOutput
 from app.config import settings
 from app.rag.chunking import sentence_spans
 from app.rag.sanitize import PLACEHOLDER
-from app.rag.text import locate_quote, normalize_text, token_set, word_count, words
+from app.rag.text import locate_quote, normalize_text, token_set, word_count, word_re, words
 
 # --------------------------------------------------------------------------- tuning
 # Coach status thresholds (see module docstring).
@@ -134,7 +135,7 @@ def _quotable(sentence: str, max_chars: int = QUOTE_MAX_CHARS) -> str:
     characters. Cutting at a word end keeps it an exact substring of the source."""
     pieces = [piece.strip() for piece in _ELLIPSIS.split(sentence)]
     text = max(pieces, key=word_count) if pieces else ""
-    matches = list(re.finditer(r"[A-Za-z0-9]+(?:['\-][A-Za-z0-9]+)*", text))
+    matches = list(word_re().finditer(text))  # the same word definition as word_count
     if len(matches) > MAX_QUOTE_WORDS:
         text = text[: matches[MAX_QUOTE_WORDS - 1].end()]
     while len(text) > max_chars:
@@ -401,18 +402,24 @@ def _excerpt_sentences(excerpt: tuple[str, str, int, int], proposal_text: str) -
     return [proposal_text[s:e] for s, e in sentence_spans(proposal_text, start, end)]
 
 
-def _first_descriptor_sentence(descriptor: str) -> str | None:
+def _first_descriptor_sentence(descriptor: str, avoid: Sequence[LevelSpan] = ()) -> str | None:
+    """The first quotable descriptor sentence that is not another level's line (the gate
+    checks that a quoted level line agrees with the score)."""
     minimum = settings.judge_min_rubric_quote_words
-    for _, _, sentence in _sentences(descriptor):
+    for start, end, sentence in _sentences(descriptor):
+        if any(start < level.end and end > level.start for level in avoid):
+            continue
         quote = _quotable(sentence, settings.judge_max_quote_chars)
         if word_count(quote) >= minimum:
             return quote
     return None
 
 
-def _level_quote(band: _Band | None, descriptor: str) -> str | None:
+def _level_quote(band: _Band | None, criterion: CriterionContext, score: float) -> str | None:
     """The awarded level's line if it is verbatim in the descriptor, else the first
-    descriptor sentence (FR23: the rubric quote must come from this criterion)."""
+    descriptor sentence that does not belong to a level the score is outside of (FR23: the
+    rubric quote must come from this criterion and justify the score)."""
+    descriptor = criterion.descriptor
     if band is not None and band.text:
         check = locate_quote(
             descriptor,
@@ -422,7 +429,9 @@ def _level_quote(band: _Band | None, descriptor: str) -> str | None:
         )
         if check.ok and check.match is not None:
             return check.match.text
-    return _first_descriptor_sentence(descriptor)
+    levels = level_spans(descriptor, criterion.levels)
+    other_levels = [level for level in levels if not (level.low <= score <= level.high)]
+    return _first_descriptor_sentence(descriptor, avoid=other_levels)
 
 
 def _score_from(strength: float, bands: Sequence[_Band], max_score: float) -> float:
@@ -451,12 +460,14 @@ def offline_judge(
     *,
     seed: int,
     temperature: float | None = None,
+    source_id: object = None,
 ) -> JudgeOutput:
     """Score one criterion of one submission from its retrieved excerpts (FR22).
 
     excerpts are (chunk_id, text, char_start, char_end) with offsets into proposal_text.
     The output passes judge_gate.check_judge_output: the proposal quote is a verbatim
     evidence sentence and the rubric quote a verbatim line of this criterion's descriptor.
+    `source_id` (the submission or probe variant) is part of the noise seed.
     """
     terms = set(key_terms(criterion.descriptor))
     minimum_words = settings.judge_min_proposal_quote_words
@@ -484,12 +495,15 @@ def offline_judge(
     bands = _bands(criterion)
     score = _score_from(min(1.0, coverage / JUDGE_FULL_COVERAGE), bands, max_score)
     if temperature:
-        # Seeded per criterion so a run is reproducible from its stored seed (NFR13).
-        rng = random.Random(f"{seed}:{criterion.code}")
+        # Seeded per run, per submission and per criterion: reproducible from the stored
+        # seed (NFR13), and every team gets its own noise - with the criterion alone in the
+        # seed, all teams moved up or down together and the consistency study (NFR4) would
+        # under-state how much the ranking can change.
+        rng = random.Random(f"{seed}:{source_id}:{criterion.code}")
         score += rng.gauss(0.0, float(temperature) * NOISE_FRACTION * max_score)
     score = _round(min(max_score, max(0.0, score)))
 
-    rubric_quote = _level_quote(_band_for(score, bands), criterion.descriptor)
+    rubric_quote = _level_quote(_band_for(score, bands), criterion, score)
     if rubric_quote is None:
         return JudgeOutput(evidence_found=False, score=None, rubric_quote=None, proposal_quote=None)
     return JudgeOutput(evidence_found=True, score=score, rubric_quote=rubric_quote, proposal_quote=best_quote)

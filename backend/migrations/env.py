@@ -1,5 +1,10 @@
 """Alembic environment (async). Migrations run as the database OWNER role, never as
-pitchfund_app, because they create tables, roles, policies and trigger functions."""
+pitchfund_app, because they create tables, roles, policies and trigger functions.
+
+Several API containers may start at the same moment (docker-entrypoint.sh runs
+`alembic upgrade head` in each). The upgrade therefore takes a PostgreSQL advisory lock
+inside its transaction: the second container waits, then finds the database already at
+head and does nothing, instead of running the same migration twice."""
 
 from __future__ import annotations
 
@@ -8,7 +13,7 @@ import os
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool
+from sqlalchemy import pool, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
@@ -23,6 +28,10 @@ if config.config_file_name is not None:
 # Allow tests to point Alembic at a different database.
 config.set_main_option("sqlalchemy.url", os.environ.get("ALEMBIC_DATABASE_URL", settings.database_url))
 target_metadata = Base.metadata
+
+# pg_advisory_xact_lock(namespace, key). Namespaces 4242-4245 are used by the application
+# (audit chain, wallets, funding events, rate limits); 4246 is the migration lock.
+MIGRATION_LOCK = (4246, 1)
 
 
 def run_migrations_offline() -> None:
@@ -39,6 +48,9 @@ def run_migrations_offline() -> None:
 def do_run_migrations(connection: Connection) -> None:
     context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
     with context.begin_transaction():
+        # Taken INSIDE the migration transaction, before Alembic reads alembic_version, and
+        # released automatically when that transaction commits or rolls back (SC3).
+        connection.execute(text("SELECT pg_advisory_xact_lock(:ns, :key)"), {"ns": MIGRATION_LOCK[0], "key": MIGRATION_LOCK[1]})
         context.run_migrations()
 
 
