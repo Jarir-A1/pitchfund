@@ -1,4 +1,4 @@
-import { differenceInCalendarDays, format, formatDistanceToNowStrict, isValid, parseISO } from 'date-fns';
+import { differenceInCalendarDays, format, formatDistanceToNowStrict, isSameDay, isValid, parseISO } from 'date-fns';
 
 /** Virtual dollars. Never real money (IR 1.5.3), so the symbol is V$. */
 export function money(value: number | null | undefined, opts: { compact?: boolean } = {}): string {
@@ -53,6 +53,28 @@ export function relative(value: string | Date | null | undefined): string {
 export function daysLeft(value: string | Date | null | undefined): number | null {
   const d = toDate(value);
   return d ? differenceInCalendarDays(d, new Date()) : null;
+}
+
+/**
+ * How a running campaign's deadline reads to students. The server counts whole days up to the
+ * planned close and then stays at 0 until the lecturer locks the campaign, which would read
+ * "0 days left" for hours (or days). So the day of the deadline and the time after it are spelled out.
+ *  - `serverDays` null: the campaign is not running, nothing to show.
+ *  - after the close time: waiting for the lecturer to lock it.
+ *  - same calendar day, before the close time: "Closes today".
+ *  - otherwise: the number of days.
+ */
+export function closingState(
+  closesAt: string | Date | null | undefined,
+  serverDays: number | null | undefined,
+  now: Date = new Date(),
+): { label: string; value: string } {
+  const days = { label: 'Days left', value: '—' };
+  const close = toDate(closesAt);
+  if (!close || serverDays === null || serverDays === undefined) return days;
+  if (close.getTime() <= now.getTime()) return { label: 'Deadline', value: 'Closed - waiting for the lecturer' };
+  if (isSameDay(close, now)) return { label: 'Deadline', value: 'Closes today' };
+  return { label: 'Days left', value: String(Math.max(1, serverDays)) };
 }
 
 export function score(value: number | null | undefined, max?: number | null): string {

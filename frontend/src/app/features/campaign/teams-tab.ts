@@ -7,6 +7,7 @@ import type { components } from '../../core/api-types';
 import { money } from '../../core/format';
 import { injectRefreshCampaign, injectTeams, type CampaignDetail, type TeamRow } from '../../core/queries/campaign';
 import { ToastService } from '../../core/toast';
+import { pluralize } from '../../core/utils';
 import { Badge, type BadgeTone } from '../../ui/badge';
 import { Button, IconButton } from '../../ui/button';
 import { Card, CardHeader } from '../../ui/card';
@@ -33,8 +34,8 @@ type FormErrors = { name?: string; idea?: string; emails?: string; form?: string
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <pf-dialog
-      [open]="open()"
-      (openChange)="!$event && !m.isPending() && open.set(false)"
+      [(open)]="open"
+      [dismissible]="!m.isPending()"
       title="Form a team"
       description="Members who have no account yet receive an invitation. Everyone gets a wallet."
       size="md"
@@ -397,8 +398,8 @@ export class SubmissionChips {
                       <td pfTd><pf-copy-chip [value]="t.join_code" label="join code" /></td>
                       <td pfTd><pf-submission-chips [s]="t.submission" /></td>
                       <td pfTd numeric>
-                        <div class="font-medium text-funding">{{ money(t.funding.total) }}</div>
-                        <div class="text-[12px] font-normal text-fg-subtle">{{ t.funding.backers }} backers</div>
+                        <div class="font-medium text-funding">{{ money(t.funding.total ?? 0) }}</div>
+                        <div class="text-[12px] font-normal text-fg-subtle">{{ pluralize(t.funding.backers ?? 0, 'backer') }}</div>
                       </td>
                       <td pfTd class="w-10 text-right">
                         <button pfIconButton [label]="'Actions for ' + t.name" size="sm" [cdkMenuTriggerFor]="menu" [cdkMenuPosition]="alignEnd">
@@ -436,6 +437,7 @@ export class TeamsTab {
   private readonly confirm = inject(ConfirmService);
   readonly campaign = input.required<CampaignDetail>();
   protected readonly money = money;
+  protected readonly pluralize = pluralize;
   protected readonly usersIcon = LucideUsers;
   protected readonly alignEnd = MENU_ALIGN_END;
 
@@ -490,7 +492,7 @@ export class TeamsTab {
       message: [
         `The team leaves the campaign and its ${n} ${n === 1 ? 'member' : 'members'} lose access to the room.` +
           (t.funding.investments > 0
-            ? ` ${t.funding.investments} ${t.funding.investments === 1 ? 'investment' : 'investments'} worth ${money(t.funding.total)} will be refunded to the backers' wallets.`
+            ? ` ${t.funding.investments} ${t.funding.investments === 1 ? 'investment' : 'investments'} worth ${money(t.funding.total ?? 0)} will be refunded to the backers' wallets.`
             : ' It has no investments, so nothing is refunded.'),
         'This is saved in the audit trail and cannot be undone.',
       ],

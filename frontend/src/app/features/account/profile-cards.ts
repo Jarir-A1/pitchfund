@@ -12,6 +12,7 @@ import {
   LucideWallet,
 } from '@lucide/angular';
 import { Api, ApiError, errorMessage } from '../../core/api';
+import type { components } from '../../core/api-types';
 import { AuthService, ME_KEY, type Me, type Membership } from '../../core/auth';
 import { date, money, num } from '../../core/format';
 import { accountKeys, type DataNotice, type Demographics, type MyWallet, type Profile } from '../../core/queries/account';
@@ -74,6 +75,7 @@ export class EditNameDialog {
 }
 
 /* ------------------------------------------------------------------ password */
+type PasswordChangeResult = components['schemas']['PasswordChangeOut'];
 type PwErrors = { current?: string; next?: string; again?: string; form?: string };
 
 /** Create only while open, so the fields start empty each time. */
@@ -123,8 +125,8 @@ export class ChangePasswordDialog {
   protected readonly errors = signal<PwErrors>({});
 
   protected readonly change = injectMutation(() => ({
-    mutationFn: () => this.api.post<{ message: string }>('/me/password', { current_password: this.current(), new_password: this.next() }),
-    onSuccess: (r: { message: string }) => {
+    mutationFn: () => this.api.post<PasswordChangeResult>('/me/password', { current_password: this.current(), new_password: this.next() }),
+    onSuccess: (r: PasswordChangeResult) => {
       this.toast.success(r.message);
       this.closed.emit();
     },
@@ -513,6 +515,8 @@ export class SessionCard {
     const r = await this.confirm.ask({ title: 'Sign out?', message: 'You will need to sign in again to continue.', confirmLabel: 'Sign out' });
     if (!r.confirmed) return;
     this.leaving.set(true);
-    await this.auth.signOut();
+    // signOut never rejects: on failure it shows a toast and the person stays signed in.
+    const signedOut = await this.auth.signOut();
+    if (!signedOut) this.leaving.set(false);
   }
 }

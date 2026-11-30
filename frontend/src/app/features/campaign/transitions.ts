@@ -2,18 +2,13 @@ import { inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { injectMutation } from '@tanstack/angular-query';
 import { Api, errorMessage } from '../../core/api';
+import type { components } from '../../core/api-types';
 import { injectRefreshCampaign, type CampaignDetail, type TransitionOption } from '../../core/queries/campaign';
 import { ToastService } from '../../core/toast';
 import { ConfirmService } from '../../ui/dialog';
 import { campaignHref } from './paths';
 
-type TransitionResult = {
-  campaign: CampaignDetail;
-  from_status: string;
-  to_status: string;
-  warnings?: string[];
-  stale_judge_runs: number;
-};
+type TransitionResult = components['schemas']['TransitionResult'];
 
 const COPY: Record<string, { title: string; message: string; done: string }> = {
   open: {

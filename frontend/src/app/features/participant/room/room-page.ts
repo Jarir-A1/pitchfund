@@ -1,8 +1,8 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { LucideArrowRight, LucideUsers } from '@lucide/angular';
 import { errorMessage } from '../../../core/api';
-import { money, num } from '../../../core/format';
+import { closingState, money, num } from '../../../core/format';
 import { injectPitch, injectRoom, injectSubmission, type CampaignDetail, type SubmissionView, type TeamRoom } from '../../../core/queries/participant';
 import { pluralize } from '../../../core/utils';
 import { injectCrumbs } from '../../../shell/shell-state';
@@ -108,7 +108,7 @@ function nextStep(campaign: CampaignDetail, room: TeamRoom, sub: SubmissionView 
             <pf-stat label="Raised" [value]="funding() ? money(funding()!.total) : 'Hidden'" [tone]="funding() ? 'funding' : 'default'" [flashKey]="funding()?.total" />
             <pf-stat label="Backers" [value]="funding() ? num(funding()!.backers) : 'Hidden'" [flashKey]="funding()?.backers" />
             <pf-stat label="Submitted" [value]="slots() + ' of 3'" hint="Proposal, slides, video" />
-            <pf-stat label="Days left" [value]="daysLeft()" [hint]="c.closes_at ? null : 'No closing date'" />
+            <pf-stat [label]="closing().label" [value]="closing().value" [hint]="c.closes_at ? null : 'No closing date'" />
             <pf-stat size="sm" label="Campaign" [hint]="c.lecturer_name + ', ' + members()">
               <span value class="text-[15px]">{{ c.title }}</span>
             </pf-stat>
@@ -164,13 +164,17 @@ export class StudentRoomPage {
     const r = this.room.data();
     return c && r ? nextStep(c, r, this.sub.data()) : { tone: 'neutral' as NoticeTone, title: '', text: '' };
   });
-  protected readonly daysLeft = computed(() => {
-    const d = this.campaign.data()?.days_left;
-    return d === null || d === undefined ? '—' : d < 0 ? 'Closed' : num(d);
+  /** Ticks every minute, so "Closes today" turns into "Closed" at the close time without a reload. */
+  private readonly now = signal(new Date());
+  protected readonly closing = computed(() => {
+    const c = this.campaign.data();
+    return closingState(c?.closes_at, c?.days_left, this.now());
   });
   protected readonly members = computed(() => pluralize(this.room.data()?.members.length ?? 0, 'member'));
 
   constructor() {
+    const tick = setInterval(() => this.now.set(new Date()), 60_000);
+    inject(DestroyRef).onDestroy(() => clearInterval(tick));
     injectCrumbs(() => [{ label: this.campaign.data()?.title ?? 'Campaign' }, { label: 'Project room' }]);
   }
 }

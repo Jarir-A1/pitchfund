@@ -1,9 +1,10 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { QueryClient, injectMutation } from '@tanstack/angular-query';
 import { LucideArrowLeft, LucideArrowRight, LucideCheck, LucideCopy, LucidePencil } from '@lucide/angular';
 import { Api, ApiError, errorMessage } from '../../core/api';
+import type { components } from '../../core/api-types';
 import { AuthService } from '../../core/auth';
 import { date, money, num } from '../../core/format';
 import {
@@ -41,7 +42,7 @@ import {
   type WizardStepKey,
 } from './wizard-model';
 
-type CloneResult = { campaign: CampaignDetail; copied: { rubric: boolean; criteria: number; brief: boolean; files: number } };
+type CloneResult = components['schemas']['CloneResult'];
 
 @Component({
   selector: 'pf-campaign-wizard',
@@ -378,6 +379,8 @@ export class CampaignWizard {
   private readonly qc = inject(QueryClient);
   private readonly toast = inject(ToastService);
   private readonly auth = inject(AuthService);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  private readonly injector = inject(Injector);
   protected readonly router = inject(Router);
 
   /** `?from=<id>` opens the "copy a previous campaign" form with that campaign chosen. */
@@ -515,7 +518,21 @@ export class CampaignWizard {
   protected goTo(index: number): void {
     this.stepIndex.set(index);
     this.formError.set(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    // People who ask their system for less motion get an instant jump, not an animated scroll.
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+    // Screen readers and keyboard users stay where the old step was unless focus moves: put it on
+    // the new step's heading (it needs tabindex="-1" to take focus) once the step is on screen.
+    afterNextRender(
+      () => {
+        const heading = this.host.querySelector<HTMLElement>('pf-card-header h2');
+        if (!heading) return;
+        heading.setAttribute('tabindex', '-1');
+        heading.classList.add('focus:outline-none');
+        heading.focus({ preventScroll: true });
+      },
+      { injector: this.injector },
+    );
   }
 
   protected editStep(key: WizardStepKey): void {

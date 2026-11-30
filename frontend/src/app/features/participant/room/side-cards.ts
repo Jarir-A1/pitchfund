@@ -249,8 +249,8 @@ export class RoomRubricCard {
       "
     />
     <pf-dialog
-      [open]="open()"
-      (openChange)="!change.isPending() && open.set($event)"
+      [(open)]="open"
+      [dismissible]="!change.isPending()"
       title="Switch on low visibility"
       description="Tell your lecturer why. The reason is saved in the audit log."
       size="sm"

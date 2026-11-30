@@ -101,10 +101,11 @@ export class NextStepCard {
           <pf-stat size="sm" [label]="running() ? 'Days left' : c.status === 'draft' ? 'Closes' : 'Closed'" [value]="lastValue()" />
         </div>
       </pf-card-body>
-      <pf-card-footer class="relative justify-between">
+      <!-- Not "relative": a positioned footer would paint over the card's stretched link (the ::after of the title link), so Manage and the footer could not be clicked. -->
+      <pf-card-footer class="justify-between">
         <span class="inline-flex items-center gap-1.5 text-[12.5px] text-fg-subtle">
           <svg lucideCoins class="size-3.5" aria-hidden="true"></svg>
-          {{ num(c.stats?.students ?? 0) }} students, {{ num(c.stats?.investors ?? 0) }} investors
+          {{ pluralize(c.stats?.students ?? 0, 'student') }}, {{ pluralize(c.stats?.investors ?? 0, 'investor') }}
         </span>
         <span class="inline-flex items-center gap-1 text-[13px] font-medium text-link">Manage <svg lucideArrowRight class="size-3.5" aria-hidden="true"></svg></span>
       </pf-card-footer>
@@ -117,6 +118,7 @@ export class CampaignCard {
   protected readonly money = money;
   protected readonly num = num;
   protected readonly pct = pct;
+  protected readonly pluralize = pluralize;
   protected readonly href = computed(() => ({ path: campaignHref(this.campaign().id), query: null }));
   protected readonly teams = computed(() => this.campaign().stats?.teams ?? 0);
   protected readonly ready = computed(() => this.campaign().stats?.proposals_ready ?? 0);
@@ -190,7 +192,7 @@ export class CampaignCard {
           <pf-card-body>
             <pf-stat-row>
               <pf-stat label="Campaigns" [value]="num(list().length)" [hint]="totals().running + ' running now'" />
-              <pf-stat label="Teams" [value]="num(totals().teams)" [hint]="num(totals().students) + ' students'" />
+              <pf-stat label="Teams" [value]="num(totals().teams)" [hint]="pluralize(totals().students, 'student')" />
               <pf-stat label="Backed so far" [value]="money(totals().raised)" tone="funding" hint="Across all campaigns" />
               <pf-stat label="Average per team" [value]="money(totals().teams ? totals().raised / totals().teams : 0)" hint="Virtual dollars" />
             </pf-stat-row>
@@ -212,6 +214,7 @@ export class CampaignCard {
 export class LecturerDashboardPage {
   private readonly auth = inject(AuthService);
   protected readonly num = num;
+  protected readonly pluralize = pluralize;
   protected readonly money = money;
   protected readonly listIcon = LucideListChecks;
   protected readonly campaigns = injectCampaigns();

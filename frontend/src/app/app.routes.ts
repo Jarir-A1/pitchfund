@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { RouterStateSnapshot, TitleStrategy, type Routes } from '@angular/router';
+import { roleGuard } from './core/guards';
 import { AppShell } from './shell/app-shell';
 
 /** Page titles read "Sign in · PitchFund", like the React version's title template. */
@@ -41,40 +42,46 @@ export const routes: Routes = [
     path: '',
     component: AppShell,
     children: [
-      { path: 'profile', title: 'Profile', loadComponent: () => import('./pages/profile.page').then((m) => m.ProfilePage) },
-      { path: 'admin', title: 'Lecturer accounts', loadComponent: () => import('./pages/admin/admin.page').then((m) => m.AdminPage) },
-      { path: 'admin/system', title: 'System health', loadComponent: () => import('./pages/admin/system.page').then((m) => m.SystemPage) },
-      { path: 'lecturer', title: 'Campaigns', loadComponent: () => import('./pages/lecturer/dashboard.page').then((m) => m.LecturerDashboardPage) },
+      { path: 'profile', canMatch: [roleGuard()], title: 'Profile', loadComponent: () => import('./pages/profile.page').then((m) => m.ProfilePage) },
+      { path: 'admin', canMatch: [roleGuard('admin')], title: 'Lecturer accounts', loadComponent: () => import('./pages/admin/admin.page').then((m) => m.AdminPage) },
+      { path: 'admin/system', canMatch: [roleGuard('admin')], title: 'System health', loadComponent: () => import('./pages/admin/system.page').then((m) => m.SystemPage) },
+      { path: 'lecturer', canMatch: [roleGuard('lecturer')], title: 'Campaigns', loadComponent: () => import('./pages/lecturer/dashboard.page').then((m) => m.LecturerDashboardPage) },
       {
         path: 'lecturer/campaigns/new',
+        canMatch: [roleGuard('lecturer')],
         title: 'New campaign',
         loadComponent: () => import('./features/campaign/wizard').then((m) => m.CampaignWizard),
       },
       {
         path: 'lecturer/campaigns/:id/judging',
+        canMatch: [roleGuard('lecturer')],
         title: 'Judging',
         loadComponent: () => import('./pages/lecturer/judging.page').then((m) => m.JudgingPage),
       },
       {
         path: 'lecturer/campaigns/:id/evaluation',
+        canMatch: [roleGuard('lecturer')],
         title: 'Evaluation lab',
         loadComponent: () => import('./pages/lecturer/evaluation.page').then((m) => m.EvaluationPage),
       },
       {
         path: 'lecturer/campaigns/:id/judging/:teamId',
+        canMatch: [roleGuard('lecturer')],
         title: 'Team scorecard',
         loadComponent: () => import('./pages/lecturer/scorecard.page').then((m) => m.ScorecardPage),
       },
       {
         path: 'lecturer/campaigns/:id',
+        canMatch: [roleGuard('lecturer')],
         title: 'Campaign',
         loadComponent: () => import('./pages/lecturer/campaign.page').then((m) => m.CampaignPage),
       },
 
       // Students
-      { path: 'student', title: 'My campaigns', loadComponent: () => import('./pages/participant/participant.pages').then((m) => m.StudentHomePage) },
+      { path: 'student', canMatch: [roleGuard('student')], title: 'My campaigns', loadComponent: () => import('./pages/participant/participant.pages').then((m) => m.StudentHomePage) },
       {
         path: 'student/c/:cid',
+        canMatch: [roleGuard('student')],
         data: { role: 'student' },
         loadComponent: () => import('./features/participant/campaign-layout').then((m) => m.CampaignLayout),
         children: [
@@ -88,9 +95,10 @@ export const routes: Routes = [
       },
 
       // Investors
-      { path: 'investor', title: 'My campaigns', loadComponent: () => import('./pages/participant/participant.pages').then((m) => m.InvestorHomePage) },
+      { path: 'investor', canMatch: [roleGuard('investor')], title: 'My campaigns', loadComponent: () => import('./pages/participant/participant.pages').then((m) => m.InvestorHomePage) },
       {
         path: 'investor/c/:cid',
+        canMatch: [roleGuard('investor')],
         data: { role: 'investor' },
         loadComponent: () => import('./features/participant/campaign-layout').then((m) => m.CampaignLayout),
         children: [

@@ -54,6 +54,7 @@ const WIDTHS = { sm: '420px', md: '540px', lg: '720px', xl: '960px' };
           @if (closable()) {
             <button
               type="button"
+              [disabled]="!dismissible()"
               (click)="open.set(false)"
               class="-mr-1.5 -mt-1 inline-flex size-8 items-center justify-center rounded-[var(--r)] text-fg-subtle hover:bg-surface-3 hover:text-fg"
               aria-label="Close"
@@ -90,6 +91,12 @@ export class Dialog implements OnDestroy {
   readonly form = input(false, { transform: booleanAttribute });
   /** False for a required step: Escape and the backdrop do not close it, and there is no close button. */
   readonly closable = input(true, { transform: booleanAttribute });
+  /**
+   * Live switch for "do not close right now" (bind it to `!mutation.isPending()`). The CDK reads
+   * `disableClose` from its config only once, so it is pushed onto the open dialog ref by an
+   * effect. Escape and backdrop clicks then cannot close a dialog while it is saving.
+   */
+  readonly dismissible = input(true, { transform: booleanAttribute });
   readonly submitted = output<void>();
   protected readonly titleId = uid('dlg-title');
   protected readonly descId = uid('dlg-desc');
@@ -98,6 +105,11 @@ export class Dialog implements OnDestroy {
     effect(() => {
       const isOpen = this.open();
       untracked(() => (isOpen ? this.show() : this.hide()));
+    });
+    // Keep the CDK's own flag in step with the inputs after the dialog is already open.
+    effect(() => {
+      const locked = !this.closable() || !this.dismissible();
+      if (this.ref) this.ref.disableClose = locked;
     });
   }
 
@@ -111,11 +123,13 @@ export class Dialog implements OnDestroy {
       panelClass: 'pf-dialog-panel',
       ariaLabelledBy: this.titleId,
       ariaDescribedBy: this.description() ? this.descId : null,
-      disableClose: !this.closable(),
+      disableClose: !this.closable() || !this.dismissible(),
       autoFocus: 'first-tabbable',
       restoreFocus: true,
     });
     const ref = this.ref;
+    // Whatever closed the dialog (Escape, backdrop, the parent), tell the parent: otherwise its
+    // "open" flag stays true and the button that opens the dialog does nothing any more.
     ref.closed.subscribe(() => {
       if (this.ref === ref) this.ref = null;
       this.open.set(false);
@@ -232,16 +246,19 @@ export type ConfirmOptions = {
   requireReason?: { label: string; placeholder?: string };
 };
 
+/** What the service passes to the dialog: the options plus the ids the CDK container refers to. */
+type ConfirmData = ConfirmOptions & { titleId: string; descId: string };
+
 export type ConfirmResult = { confirmed: boolean; reason?: string };
 
 @Component({
   selector: 'pf-confirm-dialog',
   imports: [Button, NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'block rounded-[var(--r-xl)] border border-line bg-surface p-5 shadow-pop', role: 'alertdialog' },
+  host: { class: 'block rounded-[var(--r-xl)] border border-line bg-surface p-5 shadow-pop' },
   template: `
     <h2 [id]="titleId" class="text-[16px] font-semibold">{{ opts.title }}</h2>
-    <div class="mt-2 space-y-2 text-[13.5px] leading-relaxed text-fg-muted">
+    <div [id]="descId" class="mt-2 space-y-2 text-[13.5px] leading-relaxed text-fg-muted">
       @for (p of paragraphs; track $index) {
         <p>{{ p }}</p>
       }
@@ -279,9 +296,10 @@ export type ConfirmResult = { confirmed: boolean; reason?: string };
   `,
 })
 export class ConfirmDialog {
-  protected readonly opts = inject<ConfirmOptions>(DIALOG_DATA);
+  protected readonly opts = inject<ConfirmData>(DIALOG_DATA);
   protected readonly ref = inject<DialogRef<ConfirmResult>>(DialogRef);
-  protected readonly titleId = uid('confirm-title');
+  protected readonly titleId = this.opts.titleId;
+  protected readonly descId = this.opts.descId;
   protected readonly reasonId = uid('confirm-reason');
   protected readonly reason = signal('');
   protected readonly paragraphs = this.opts.message === undefined ? [] : Array.isArray(this.opts.message) ? this.opts.message : [this.opts.message];
@@ -298,13 +316,18 @@ export class ConfirmService {
   private readonly overlay = inject(Overlay);
 
   ask(opts: ConfirmOptions): Promise<ConfirmResult> {
-    const ref = this.cdk.open<ConfirmResult, ConfirmOptions, ConfirmDialog>(ConfirmDialog, {
-      data: opts,
+    const titleId = uid('confirm-title');
+    const descId = uid('confirm-desc');
+    const ref = this.cdk.open<ConfirmResult, ConfirmData, ConfirmDialog>(ConfirmDialog, {
+      data: { ...opts, titleId, descId } satisfies ConfirmData,
       width: 'calc(100% - 24px)',
       maxWidth: '460px',
       positionStrategy: this.overlay.position().global().centerHorizontally().top('18vh'),
       backdropClass: 'pf-backdrop',
+      // The CDK container carries the one role="alertdialog" and the name from the title/message.
       role: 'alertdialog',
+      ariaLabelledBy: titleId,
+      ariaDescribedBy: descId,
       autoFocus: 'first-tabbable',
       restoreFocus: true,
     });

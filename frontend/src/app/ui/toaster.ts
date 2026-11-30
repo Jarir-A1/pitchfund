@@ -1,8 +1,15 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { DOCUMENT } from '@angular/common';
+import { ApplicationRef, ChangeDetectionStrategy, Component, DestroyRef, EnvironmentInjector, createComponent, inject } from '@angular/core';
 import { LucideCircleAlert, LucideCircleCheck, LucideInfo, LucideX } from '@lucide/angular';
 import { ToastService } from '../core/toast';
 
-/** Renders the notices from ToastService in the bottom-right corner. */
+/**
+ * Renders the notices from ToastService in the bottom-right corner.
+ *
+ * Mount it with `mountToaster()` so it lives directly under <body>: the CDK hides every other
+ * body child from screen readers (aria-hidden) while a dialog is open, but skips elements that
+ * carry aria-live, and it needs to sit outside <pf-root> to be visible above the overlay layer.
+ */
 @Component({
   selector: 'pf-toaster',
   imports: [LucideCircleCheck, LucideCircleAlert, LucideInfo, LucideX],
@@ -59,4 +66,28 @@ import { ToastService } from '../core/toast';
 })
 export class Toaster {
   protected readonly toasts = inject(ToastService);
+}
+
+/**
+ * Creates <pf-toaster> as a direct child of <body>, above the CDK overlay container (z-60), so
+ * a notice stays visible and is still announced while a dialog is open. The `aria-live`
+ * attribute is set up front (not only by the host binding) so the CDK sees it the first time a
+ * dialog opens.
+ */
+export function mountToaster(): void {
+  const doc = inject(DOCUMENT);
+  const appRef = inject(ApplicationRef);
+  const injector = inject(EnvironmentInjector);
+  const destroyRef = inject(DestroyRef);
+
+  const host = doc.createElement('pf-toaster');
+  host.setAttribute('aria-live', 'polite');
+  doc.body.appendChild(host);
+  const ref = createComponent(Toaster, { environmentInjector: injector, hostElement: host });
+  appRef.attachView(ref.hostView);
+  destroyRef.onDestroy(() => {
+    appRef.detachView(ref.hostView);
+    ref.destroy();
+    host.remove();
+  });
 }

@@ -39,8 +39,8 @@ const EMPTY_FORM: InviteForm = { full_name: '', email: '', investor_type: 'alumn
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <pf-dialog
-      [open]="open()"
-      (openChange)="!$event && !m.isPending() && open.set(false)"
+      [(open)]="open"
+      [dismissible]="!m.isPending()"
       title="Invite an investor"
       description="They get their own wallet and can back any team except by the rules you set."
       form

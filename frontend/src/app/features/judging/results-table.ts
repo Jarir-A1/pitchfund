@@ -102,7 +102,7 @@ export class CompleteBadge {
                         class="!h-8 w-[150px] !text-[13px]"
                         [attr.aria-label]="'Final award for ' + row.team_name"
                         [disabled]="setAward.isPending()"
-                        (change)="choose(row, $any($event.target).value)"
+                        (change)="choose(row, $any($event.target))"
                       >
                         <option value="" [selected]="!row.final_award">No award</option>
                         @for (o of options(); track o.value) {
@@ -146,14 +146,19 @@ export class ResultsTable {
     { success: 'Award updated.' },
   );
 
-  protected choose(row: ProposalRow, value: string): void {
-    const award = (value || null) as AwardLabel | null;
+  protected choose(row: ProposalRow, select: HTMLSelectElement): void {
+    const award = (select.value || null) as AwardLabel | null;
     const current = award ? this.rows().find((r) => r.final_award === award) : undefined;
     this.setAward.mutate(
       { row, award },
       {
         onSuccess: () => {
           if (current && current.team_id !== row.team_id) this.toast.message(`${current.team_name} no longer holds this award.`);
+        },
+        // The server said no (the mutation already toasts why). The <select> still shows the
+        // rejected choice and Angular will not repaint it, so put the saved value back.
+        onError: () => {
+          select.value = row.final_award ?? '';
         },
       },
     );

@@ -1,34 +1,18 @@
 import { Injectable, Injector, afterNextRender, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { QueryClient, injectQuery } from '@tanstack/angular-query';
-import { Api, ApiError } from './api';
+import { Api, ApiError, errorMessage } from './api';
+import type { components } from './api-types';
+import { ME_KEY } from './session';
+import { ToastService } from './toast';
 
 export type Role = 'admin' | 'lecturer' | 'student' | 'investor';
 
-export type Membership = {
-  campaign_id: string;
-  title: string;
-  status: string;
-  role: string;
-  team_id?: string | null;
-  team_name?: string | null;
-  owner_name?: string | null;
-};
+/** The generated API types are the source of truth, so a backend change shows up as a type error. */
+export type Membership = components['schemas']['MembershipOut'];
+export type Me = components['schemas']['MeOut'];
 
-export type Me = {
-  user: {
-    id: string;
-    email: string;
-    full_name: string;
-    role: Role;
-    investor_type?: string | null;
-    email_verified?: boolean;
-    created_at?: string;
-  };
-  memberships: Membership[];
-};
-
-export const ME_KEY = ['me'] as const;
+export { ME_KEY };
 
 export const ROLE_LABEL: Record<Role, string> = {
   admin: 'Administrator',
@@ -79,6 +63,7 @@ export class AuthService {
   private readonly qc = inject(QueryClient);
   private readonly router = inject(Router);
   private readonly injector = inject(Injector);
+  private readonly toast = inject(ToastService);
 
   readonly me = injectQuery(() => ({
     queryKey: ME_KEY,
@@ -117,16 +102,31 @@ export class AuthService {
     }
   }
 
-  async signOut(): Promise<void> {
+  /**
+   * Ends the session on the server first, and only then forgets the person locally. If the
+   * request fails (network, server error) the session cookie may still be valid, so the person
+   * stays signed in and is told. Never rejects; resolves true when signed out.
+   */
+  async signOut(): Promise<boolean> {
     this.switching.set(true);
     try {
       await this.api.post('/auth/logout');
-    } finally {
+    } catch (err) {
+      // 401 means the session was already gone, which is what the person wanted.
+      if (!(err instanceof ApiError && err.status === 401)) {
+        this.switching.set(false);
+        this.toast.error('Could not sign you out', { description: errorMessage(err) });
+        return false;
+      }
+    }
+    try {
       await this.forgetPreviousVisitor();
       this.qc.setQueryData(ME_KEY, null);
       await this.router.navigateByUrl('/login', { replaceUrl: true });
+    } finally {
       this.afterSwitch();
     }
+    return true;
   }
 
   /**

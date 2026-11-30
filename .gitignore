@@ -37,3 +37,11 @@ Thumbs.db
 coverage/
 htmlcov/
 .coverage
+
+# Database backups (deploy/backup.sh) hold personal data and password hashes: never commit them
+backups/
+*.dump
+*.sql.gz
+
+# Built web app
+frontend/dist/

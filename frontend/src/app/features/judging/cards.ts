@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, model, signal } from '@angular/core';
 import { LucideCoins, LucideMegaphone, LucideShieldCheck, LucideTrophy } from '@lucide/angular';
+import { errorMessage } from '../../core/api';
 import { money, num } from '../../core/format';
 import { injectJudgingMutation, judgingApi, type JudgingOverview, type ProposalRow, type ResultsOut } from '../../core/queries/judging';
 import { cn } from '../../core/utils';
@@ -200,6 +201,7 @@ export class TrustCard {
     <pf-dialog
       [open]="open()"
       (openChange)="close($event)"
+      [dismissible]="!publish.isPending()"
       title="Confirm and publish the awards"
       description="Publishing shows these awards to every student and investor in the campaign."
     >
@@ -226,9 +228,13 @@ export class TrustCard {
           label="I have read the integrity report"
           description="This is recorded in the audit log. You can still revise the results later, with a reason."
         />
+        <!-- The toast is easy to miss behind a dialog, so a failure is also written here. -->
+        @if (publish.isError()) {
+          <pf-notice tone="danger" title="The results were not published">{{ errorText() }}</pf-notice>
+        }
       </div>
       <ng-container footer>
-        <button pfButton variant="ghost" (click)="close(false)">Cancel</button>
+        <button pfButton variant="ghost" [disabled]="publish.isPending()" (click)="close(false)">Cancel</button>
         <button pfButton [disabled]="!ack() || awarded().length === 0" [loading]="publish.isPending()" (click)="doPublish()">
           <svg lucideMegaphone></svg>Publish results
         </button>
@@ -249,8 +255,13 @@ export class PublishDialog {
     { success: 'Results published. Students and investors can now see them.' },
   );
 
+  protected readonly errorText = computed(() => errorMessage(this.publish.error()));
+
   protected close(next: boolean): void {
-    if (!next) this.ack.set(false);
+    if (!next) {
+      this.ack.set(false);
+      this.publish.reset();
+    }
     this.open.set(next);
   }
 
