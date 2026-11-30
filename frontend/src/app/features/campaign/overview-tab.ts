@@ -46,7 +46,7 @@ import { splitHref, stepHref } from './paths';
     } @else if (q.data(); as o) {
       <div class="space-y-5">
         @if (o.next_step; as step) {
-          <pf-card class="border-l-[3px] border-l-primary">
+          <pf-card class="border-primary-line/70 bg-[linear-gradient(100deg,var(--primary-soft),var(--card)_60%)]">
             <pf-card-body class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div class="flex items-start gap-3.5">
                 <pf-icon-tile tone="primary"><svg lucideListChecks></svg></pf-icon-tile>
@@ -70,7 +70,7 @@ import { splitHref, stepHref } from './paths';
             <pf-stat-row>
               <pf-stat label="Teams" [value]="num(o.stats.teams)" [hint]="pluralize(o.stats.students, 'student')" />
               <pf-stat label="Investors" [value]="num(o.stats.investors)" />
-              <pf-stat label="Backed" [value]="money(o.stats.raised)" tone="funding" [hint]="pluralize(o.stats.investments, 'investment')" [flashKey]="o.stats.raised" />
+              <pf-stat label="Backed" [amount]="o.stats.raised" tone="funding" [hint]="pluralize(o.stats.investments, 'investment')" [flashKey]="o.stats.raised" />
               <pf-stat label="Proposals ready" [value]="o.stats.proposals_ready + '/' + o.stats.teams" [hint]="o.stats.submissions + ' with a submission'" />
               <pf-stat label="Unspent" [value]="money(o.stats.unspent)" [hint]="'Students. Investors ' + money(o.stats.investor_unspent)" />
             </pf-stat-row>

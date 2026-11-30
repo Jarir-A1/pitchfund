@@ -105,7 +105,7 @@ function nextStep(campaign: CampaignDetail, room: TeamRoom, sub: SubmissionView 
       <pf-card class="mb-5">
         <pf-card-body>
           <pf-stat-row>
-            <pf-stat label="Raised" [value]="funding() ? money(funding()!.total) : 'Hidden'" [tone]="funding() ? 'funding' : 'default'" [flashKey]="funding()?.total" />
+            <pf-stat label="Raised" [amount]="funding() ? funding()!.total : undefined" [value]="funding() ? null : 'Hidden'" [tone]="funding() ? 'funding' : 'default'" [flashKey]="funding()?.total" />
             <pf-stat label="Backers" [value]="funding() ? num(funding()!.backers) : 'Hidden'" [flashKey]="funding()?.backers" />
             <pf-stat label="Submitted" [value]="slots() + ' of 3'" hint="Proposal, slides, video" />
             <pf-stat [label]="closing().label" [value]="closing().value" [hint]="c.closes_at ? null : 'No closing date'" />

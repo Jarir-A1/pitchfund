@@ -49,7 +49,7 @@ export class Badge {
   readonly live = input(false, { transform: booleanAttribute });
   protected readonly classes = computed(() =>
     cn(
-      'inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-[var(--r-sm)] border px-1.5 text-[12px] font-medium leading-none [&_svg]:size-3',
+      'inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-[12px] font-medium leading-none [&_svg]:size-3',
       TONES[this.tone()],
     ),
   );

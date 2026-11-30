@@ -22,7 +22,7 @@ export class Spinner {
 @Component({
   selector: 'pf-skeleton',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'block animate-pulse rounded-[var(--r)] bg-surface-3', 'aria-hidden': 'true' },
+  host: { class: 'pf-skeleton block rounded-[12px]', 'aria-hidden': 'true' },
   template: '',
 })
 export class Skeleton {}
@@ -70,7 +70,7 @@ export class Notice {
   readonly icon = input<LucideIcon | null>(null);
   protected readonly iconData = computed(() => this.icon() ?? NOTICE_TONES[this.tone()].Icon);
   protected readonly boxClass = computed(() =>
-    cn('flex gap-3 rounded-[var(--r-lg)] border px-3.5 py-3 text-[13.5px] leading-snug', NOTICE_TONES[this.tone()].box),
+    cn('flex gap-3 rounded-[14px] border px-4 py-3 text-[13.5px] leading-snug', NOTICE_TONES[this.tone()].box),
   );
   protected readonly iconClass = computed(() => cn('mt-[1px] size-4 shrink-0', NOTICE_TONES[this.tone()].icon));
 }
@@ -83,7 +83,7 @@ export class Notice {
   host: { '[class]': "compact() ? 'flex flex-col items-center text-center px-4 py-8' : 'flex flex-col items-center text-center px-6 py-14'" },
   template: `
     @if (icon(); as ic) {
-      <div class="mb-3 flex size-10 items-center justify-center rounded-full border border-line bg-surface-2 text-fg-subtle">
+      <div class="glass-thumb mb-3 flex size-11 items-center justify-center rounded-full text-fg-subtle">
         <svg [lucideIcon]="ic" class="size-5" aria-hidden="true"></svg>
       </div>
     }

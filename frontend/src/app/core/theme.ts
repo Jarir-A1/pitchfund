@@ -42,12 +42,37 @@ export class ThemeService {
     } catch {
       /* storage unavailable: the choice still applies until the page is reloaded */
     }
-    this.choice.set(next);
-    this.apply();
+    this.crossFade(() => {
+      this.choice.set(next);
+      this.apply();
+    });
   }
 
   toggle(): void {
     this.set(this.resolved() === 'dark' ? 'light' : 'dark');
+  }
+
+  /**
+   * Runs a theme change as a short cross-fade (View Transitions, styles.css "pf-theme-vt") where
+   * the browser supports it and the person has not asked for reduced motion. Otherwise, or if
+   * anything goes wrong, the change simply applies at once.
+   */
+  private crossFade(change: () => void): void {
+    const doc = this.doc as Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } };
+    const reduce = doc.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches ?? true;
+    if (!doc.startViewTransition || reduce || doc.visibilityState !== 'visible') {
+      change();
+      return;
+    }
+    const root = doc.documentElement;
+    root.classList.add('pf-theme-vt');
+    try {
+      const vt = doc.startViewTransition(change);
+      vt.finished.finally(() => root.classList.remove('pf-theme-vt')).catch(() => undefined);
+    } catch {
+      root.classList.remove('pf-theme-vt');
+      change();
+    }
   }
 
   private apply(): void {

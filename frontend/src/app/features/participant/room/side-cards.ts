@@ -89,7 +89,7 @@ export class LifecycleTimeline {
   protected dotClass(state: string): string {
     return cn(
       'relative mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border text-[10px]',
-      state === 'done' && 'border-success bg-success text-on-fill',
+      state === 'done' && 'border-success-fill bg-success-fill text-on-success',
       state === 'current' && 'border-primary bg-primary text-on-fill',
       (state === 'todo' || state === 'skipped') && 'border-line-strong bg-surface text-fg-subtle',
     );
@@ -119,7 +119,7 @@ export class LifecycleTimeline {
         @if (query.data(); as p) {
           @if (p.totals_visible && p.funding) {
             <div class="grid grid-cols-2 gap-4">
-              <pf-stat label="Raised" [value]="money(p.funding.total)" tone="funding" [flashKey]="p.funding.total" />
+              <pf-stat label="Raised" [amount]="p.funding.total" tone="funding" [flashKey]="p.funding.total" />
               <pf-stat label="Backers" [value]="num(p.funding.backers)" [flashKey]="p.funding.backers" />
             </div>
           } @else {

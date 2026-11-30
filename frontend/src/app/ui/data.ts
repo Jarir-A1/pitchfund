@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, Directive, booleanAttribute, computed, effect, input, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, Directive, ElementRef, booleanAttribute, computed, effect, input, untracked, viewChild } from '@angular/core';
 import { clamp, cn } from '../core/utils';
+import { CountUp } from './count-up';
 
 const STAT_TONES = {
   default: 'text-fg',
@@ -13,17 +14,18 @@ const STAT_SIZES = { sm: 'text-[17px]', md: 'text-[22px]', lg: 'text-[28px]' };
 
 /**
  * A labelled number. Change `flashKey` to replay the live-update highlight.
+ * `amount` shows virtual dollars that count up to each new value (pfCountUp, money()).
  * Put rich content in the `value` slot instead of the `value` input when needed.
  */
 @Component({
   selector: 'pf-stat',
+  imports: [CountUp],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block min-w-0' },
   template: `
     <div class="text-[12px] font-medium uppercase tracking-[0.04em] text-fg-subtle">{{ label() }}</div>
-    @if (showValue()) {
-      <div [class]="valueClass()">{{ value() }}<ng-content select="[value]" /></div>
-    }
+    <!-- Kept on one line: no white space between the number and the value slot. -->
+    <div #valueEl [class]="valueClass()">@if (amount() !== undefined) {<span [pfCountUp]="amount()"></span>} @else {<ng-container>{{ value() }}</ng-container>}<ng-content select="[value]" /></div>
     @if (hint()) {
       <div class="mt-1.5 text-[12.5px] text-fg-muted">{{ hint() }}</div>
     }
@@ -33,12 +35,13 @@ const STAT_SIZES = { sm: 'text-[17px]', md: 'text-[22px]', lg: 'text-[28px]' };
 export class Stat {
   readonly label = input.required<string>();
   readonly value = input<string | number | null | undefined>();
+  /** Virtual dollars, animated from the previous amount. Leave undefined to use `value`. */
+  readonly amount = input<number | null | undefined>(undefined);
   readonly hint = input<string | null | undefined>();
   readonly tone = input<keyof typeof STAT_TONES>('default');
   readonly size = input<keyof typeof STAT_SIZES>('md');
-  readonly flashKey = input<string | number | undefined>();
-  /** Re-creating the value element restarts the CSS flash animation. */
-  protected readonly showValue = signal(true);
+  readonly flashKey = input<string | number | null | undefined>();
+  private readonly valueEl = viewChild<ElementRef<HTMLElement>>('valueEl');
   protected readonly valueClass = computed(() =>
     cn(
       'num mt-1 font-semibold leading-none tracking-tight',
@@ -50,6 +53,7 @@ export class Stat {
   private first = true;
 
   constructor() {
+    // Replays the CSS flash on the same element, so a counting number is never re-created.
     effect(() => {
       this.flashKey();
       untracked(() => {
@@ -57,8 +61,11 @@ export class Stat {
           this.first = false;
           return;
         }
-        this.showValue.set(false);
-        queueMicrotask(() => this.showValue.set(true));
+        const el = this.valueEl()?.nativeElement;
+        if (!el) return;
+        el.classList.remove('flash');
+        void el.offsetWidth;
+        el.classList.add('flash');
       });
     });
   }
@@ -114,7 +121,7 @@ export class Meter {
   readonly label = input<string | undefined>();
   protected readonly pct = computed(() => (this.max() > 0 ? clamp((this.value() / this.max()) * 100, 0, 100) : 0));
   protected readonly trackClass = computed(() =>
-    cn('w-full overflow-hidden rounded-full bg-surface-3', { sm: 'h-1.5', md: 'h-2', lg: 'h-2.5' }[this.size()]),
+    cn('w-full overflow-hidden rounded-full bg-surface-3 shadow-[inset_0_1px_1px_rgba(15,23,42,0.06)]', { sm: 'h-1.5', md: 'h-2', lg: 'h-2.5' }[this.size()]),
   );
   protected readonly fillClass = computed(() =>
     cn('h-full rounded-full transition-[width] duration-500 ease-out', METER_FILLS[this.tone()]),
@@ -142,7 +149,7 @@ export class CapMeter {
     const on = Math.round(this.current() / per);
     const extra = Math.max(0, Math.round((this.current() + this.adding()) / per) - on);
     return Array.from({ length: this.count() }, (_, i) =>
-      cn('h-2 flex-1 rounded-[2px] transition-colors duration-150', i < on ? 'bg-primary' : i < on + extra ? 'bg-funding' : 'bg-surface-3'),
+      cn('h-2 flex-1 rounded-full transition-colors duration-150', i < on ? 'bg-primary' : i < on + extra ? 'bg-funding' : 'bg-surface-3'),
     );
   });
 }

@@ -42,8 +42,9 @@ const WIDTHS = { sm: '420px', md: '540px', lg: '720px', xl: '960px' };
   host: { class: 'hidden' },
   template: `
     <ng-template #tpl>
-      <div class="overflow-hidden rounded-[var(--r-xl)] border border-line bg-surface shadow-pop">
-        <div class="flex items-start gap-3 border-b border-line px-5 py-4">
+      <!-- A glass panel over the dimmed, blurred page. The body stays near solid for reading. -->
+      <div class="glass-strong pf-pop-in overflow-hidden rounded-[22px]">
+        <div class="flex items-start gap-3 border-b border-[var(--glass-divider)] px-5 py-4">
           <div class="min-w-0 flex-1">
             <h2 [id]="titleId" class="text-[16px] font-semibold">{{ title() }}</h2>
             @if (description()) {
@@ -56,7 +57,7 @@ const WIDTHS = { sm: '420px', md: '540px', lg: '720px', xl: '960px' };
               type="button"
               [disabled]="!dismissible()"
               (click)="open.set(false)"
-              class="-mr-1.5 -mt-1 inline-flex size-8 items-center justify-center rounded-[var(--r)] text-fg-subtle hover:bg-surface-3 hover:text-fg"
+              class="pf-press -mr-1.5 -mt-1 inline-flex size-8 items-center justify-center rounded-full text-fg-subtle hover:bg-[var(--glass-hover)] hover:text-fg"
               aria-label="Close"
             >
               <svg lucideX class="size-4"></svg>
@@ -72,8 +73,8 @@ const WIDTHS = { sm: '420px', md: '540px', lg: '720px', xl: '960px' };
         }
       </div>
       <ng-template #body>
-        <div class="max-h-[calc(100dvh-220px)] overflow-y-auto px-5 py-4"><ng-content /></div>
-        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-surface-2 px-5 py-3 empty:hidden"><ng-content select="[footer]" /></div>
+        <div class="max-h-[calc(100dvh-220px)] overflow-y-auto bg-[var(--card)] px-5 py-4"><ng-content /></div>
+        <div class="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--glass-divider)] px-5 py-3 empty:hidden"><ng-content select="[footer]" /></div>
       </ng-template>
     </ng-template>
   `,
@@ -155,8 +156,8 @@ export class Dialog implements OnDestroy {
   host: { class: 'hidden' },
   template: `
     <ng-template #tpl>
-      <div class="flex h-dvh w-full flex-col border-l border-line bg-surface shadow-pop">
-        <div class="flex items-start gap-3 border-b border-line px-5 py-4">
+      <div class="glass-strong pf-drawer-in m-2 flex h-[calc(100dvh-16px)] w-[calc(100%-16px)] flex-col overflow-hidden rounded-[22px]">
+        <div class="flex items-start gap-3 border-b border-[var(--glass-divider)] px-5 py-4">
           <div class="mt-0.5 empty:hidden"><ng-content select="[icon]" /></div>
           <div class="min-w-0 flex-1">
             <h2 [id]="titleId" class="text-[16px] font-semibold">{{ title() }}</h2>
@@ -167,14 +168,14 @@ export class Dialog implements OnDestroy {
           <button
             type="button"
             (click)="open.set(false)"
-            class="inline-flex size-8 items-center justify-center rounded-[var(--r)] text-fg-subtle hover:bg-surface-3 hover:text-fg"
+            class="pf-press inline-flex size-8 items-center justify-center rounded-full text-fg-subtle hover:bg-[var(--glass-hover)] hover:text-fg"
             aria-label="Close"
           >
             <svg lucideX class="size-4"></svg>
           </button>
         </div>
-        <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4"><ng-content /></div>
-        <div class="border-t border-line bg-surface-2 px-5 py-3 empty:hidden"><ng-content select="[footer]" /></div>
+        <div class="min-h-0 flex-1 overflow-y-auto bg-[var(--card)] px-5 py-4"><ng-content /></div>
+        <div class="border-t border-[var(--glass-divider)] px-5 py-3 empty:hidden"><ng-content select="[footer]" /></div>
       </div>
     </ng-template>
   `,
@@ -255,7 +256,7 @@ export type ConfirmResult = { confirmed: boolean; reason?: string };
   selector: 'pf-confirm-dialog',
   imports: [Button, NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'block rounded-[var(--r-xl)] border border-line bg-surface p-5 shadow-pop' },
+  host: { class: 'glass-strong pf-pop-in block rounded-[22px] p-5' },
   template: `
     <h2 [id]="titleId" class="text-[16px] font-semibold">{{ opts.title }}</h2>
     <div [id]="descId" class="mt-2 space-y-2 text-[13.5px] leading-relaxed text-fg-muted">
@@ -282,7 +283,7 @@ export type ConfirmResult = { confirmed: boolean; reason?: string };
           [value]="reason()"
           (input)="reason.set($any($event.target).value)"
           [attr.placeholder]="opts.requireReason.placeholder"
-          class="w-full rounded-[var(--r)] border border-line-strong bg-surface px-3 py-2 text-[14px] focus:border-focus focus:outline-none focus:ring-[3px] focus:ring-focus/20"
+          class="w-full rounded-[10px] border border-line-strong bg-surface px-3 py-2 text-[14px] focus:border-focus focus:outline-none focus:ring-[3px] focus:ring-focus/20"
         ></textarea>
         <p class="text-[12px] text-fg-subtle">Recorded in the audit log with your name and the time.</p>
       </div>
