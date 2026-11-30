@@ -27,9 +27,9 @@ export class IndexPage {
   selector: 'pf-not-found-page',
   imports: [RouterLink, Button],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'flex min-h-dvh items-center justify-center px-5' },
+  host: { class: 'pf-auth flex min-h-dvh items-center justify-center px-4' },
   template: `
-    <main id="main" class="max-w-[420px] text-center">
+    <main id="main" class="glass-strong w-full max-w-[460px] rounded-[24px] px-6 py-10 text-center sm:px-10">
       <p class="text-[13px] font-semibold uppercase tracking-[0.08em] text-fg-subtle">404</p>
       <h1 class="mt-2 text-[24px] font-semibold tracking-tight">This page does not exist</h1>
       <p class="mt-2 text-[14px] text-fg-muted">The link may be old or mistyped. Go back to your home page to carry on.</p>

@@ -11,9 +11,11 @@ import {
   input,
   model,
   output,
+  viewChild,
 } from '@angular/core';
 import { LucideCheck } from '@lucide/angular';
 import { cn } from '../core/utils';
+import { slidingIndicator } from './indicator';
 
 let nextId = 0;
 /** A unique id for wiring labels to controls (React's useId). */
@@ -23,7 +25,7 @@ export function uid(prefix = 'pf'): string {
 }
 
 const CONTROL =
-  'w-full rounded-[var(--r)] border border-line-strong bg-surface px-3 text-[14px] text-fg shadow-1 ' +
+  'w-full rounded-[10px] border border-line-strong bg-surface px-3 text-[14px] text-fg shadow-1 ' +
   'placeholder:text-fg-subtle transition-[border-color,box-shadow] duration-150 ' +
   'hover:border-fg-subtle focus:outline-none focus:border-focus focus:ring-[3px] focus:ring-focus/20 ' +
   'disabled:cursor-not-allowed disabled:bg-surface-3 disabled:text-fg-subtle ' +
@@ -31,7 +33,7 @@ const CONTROL =
 
 const SELECT_ARROW =
   "h-9 cursor-pointer appearance-none bg-[length:16px] bg-[right_10px_center] bg-no-repeat pr-9 " +
-  "bg-[url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23858a94' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")]";
+  "bg-[url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238d96a5' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")]";
 
 /** Label + control + hint + error, wired together for screen readers. Optional `aside` slot. */
 @Component({
@@ -147,7 +149,7 @@ export class Input {
         [checked]="checked()"
         [disabled]="disabled()"
         (change)="checked.set($any($event.target).checked)"
-        class="peer size-4 cursor-pointer appearance-none rounded-[3px] border border-line-strong bg-surface checked:border-primary checked:bg-primary disabled:cursor-not-allowed disabled:opacity-50"
+        class="peer size-4 cursor-pointer appearance-none rounded-[5px] border border-line-strong bg-surface transition-colors duration-150 checked:border-primary checked:bg-primary disabled:cursor-not-allowed disabled:opacity-50"
       />
       <svg lucideCheck class="pointer-events-none absolute inset-0 m-auto hidden size-3 text-on-fill peer-checked:block" [strokeWidth]="3" aria-hidden="true"></svg>
     </span>
@@ -190,9 +192,9 @@ export class Checkbox {
       [attr.aria-checked]="checked()"
       [disabled]="disabled()"
       (click)="toggle()"
-      [class]="checked() ? 'relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors duration-150 disabled:opacity-50 bg-primary' : 'relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors duration-150 disabled:opacity-50 bg-line-strong'"
+      [class]="checked() ? 'relative mt-0.5 inline-flex h-[22px] w-10 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors duration-200 disabled:opacity-50 bg-primary shadow-[inset_0_1px_2px_rgba(0,0,0,0.18)]' : 'relative mt-0.5 inline-flex h-[22px] w-10 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors duration-200 disabled:opacity-50 bg-line-strong shadow-[inset_0_1px_2px_rgba(0,0,0,0.12)]'"
     >
-      <span [class]="checked() ? 'block size-4 rounded-full bg-white shadow-1 transition-transform duration-150 translate-x-[18px]' : 'block size-4 rounded-full bg-white shadow-1 transition-transform duration-150 translate-x-0.5'"></span>
+      <span [class]="checked() ? 'block size-[18px] rounded-full bg-white shadow-[0_1px_3px_rgba(15,23,42,0.3)] transition-transform duration-200 ease-[var(--ease-spring)] translate-x-[19px]' : 'block size-[18px] rounded-full bg-white shadow-[0_1px_3px_rgba(15,23,42,0.3)] transition-transform duration-200 ease-[var(--ease-spring)] translate-x-px'"></span>
     </button>
   `,
 })
@@ -213,12 +215,13 @@ export class Switch {
   }
 }
 
-/** Segmented control for 2-4 exclusive options (filters, modes). */
+/** Segmented control for 2-4 exclusive options (filters, modes): a glass track with a sliding thumb. */
 @Component({
   selector: 'pf-segmented',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'inline-flex rounded-[var(--r)] border border-line bg-surface-3 p-0.5', role: 'radiogroup', '[attr.aria-label]': 'label()' },
+  host: { class: 'glass-track relative inline-flex rounded-[12px] p-[3px]', role: 'radiogroup', '[attr.aria-label]': 'label()' },
   template: `
+    <span #thumb class="pf-indicator glass-thumb rounded-[9px]" aria-hidden="true"></span>
     @for (o of options(); track o.value) {
       <button
         type="button"
@@ -237,11 +240,23 @@ export class Segmented<T extends string = string> {
   readonly options = input.required<{ value: T; label: string }[]>();
   readonly label = input.required<string>();
   readonly size = input<'sm' | 'md'>('md');
+  private readonly thumb = viewChild<ElementRef<HTMLElement>>('thumb');
+  private readonly hostEl = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+
+  constructor() {
+    slidingIndicator({
+      container: () => this.hostEl,
+      indicator: () => this.thumb()?.nativeElement,
+      active: (host) => host.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]'),
+      track: () => [this.value(), this.options(), this.size()],
+    });
+  }
+
   protected optionClass(v: T): string {
     return cn(
-      'rounded-[calc(var(--r)-2px)] px-2.5 font-medium text-fg-muted transition-colors duration-150',
+      'relative z-[1] rounded-[9px] px-3 font-medium transition-colors duration-150',
       this.size() === 'sm' ? 'h-7 text-[12.5px]' : 'h-8 text-[13px]',
-      this.value() === v ? 'bg-surface text-fg shadow-1' : 'hover:text-fg',
+      this.value() === v ? 'text-fg' : 'text-fg-muted hover:text-fg',
     );
   }
 }
@@ -251,7 +266,7 @@ export class Segmented<T extends string = string> {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class:
-      'rounded-[3px] border border-line-strong bg-surface-2 px-1 py-px font-mono text-[11px] text-fg-muted shadow-[0_1px_0_var(--line-strong)]',
+      'rounded-[5px] border border-line-strong bg-surface-2 px-1 py-px font-mono text-[11px] text-fg-muted shadow-[0_1px_0_var(--line-strong)]',
   },
   template: `<ng-content />`,
 })

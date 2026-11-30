@@ -281,7 +281,7 @@ export class PositionCard {
             <pf-card-body class="space-y-4">
               @if (p.totals_visible && p.funding) {
                 <div class="grid grid-cols-2 gap-4">
-                  <pf-stat label="Raised" [value]="money(p.funding.total)" tone="funding" [flashKey]="p.funding.total" />
+                  <pf-stat label="Raised" [amount]="p.funding.total" tone="funding" [flashKey]="p.funding.total" />
                   <pf-stat label="Backers" [value]="num(p.funding.backers)" [flashKey]="p.funding.backers" />
                 </div>
               } @else {

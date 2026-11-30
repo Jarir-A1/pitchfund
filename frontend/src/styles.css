@@ -2,37 +2,50 @@
 
 /* =============================================================================
    PitchFund design tokens
-   One source of truth for colour, type, radius, elevation and motion.
+   One source of truth for colour, type, radius, elevation, glass and motion.
    The palette follows the figures of the Investigation Report: institutional navy,
-   funding green, award gold and an "AI" plum, on a warm paper background.
-   Components use the semantic names below, never raw hex values.
+   funding green, award gold and an "AI" plum. Components use the semantic names below,
+   never raw hex values.
+
+   Two layers (Rebuild Blueprint, section 7):
+   - the navigation layer floats above the page as "Liquid Glass" (.glass*, below):
+     sidebar, top bar, tab bars, menus, dialogs, toasts, the main buttons, sign-in card;
+   - content stays solid (cards, tables, forms, quotations, charts) so it reads quickly
+     and prints cleanly.
    ============================================================================= */
 
 :root {
   color-scheme: light;
 
   /* surfaces */
-  --bg: #f5f5f2;
+  --bg: #eef1f6;
   --surface: #ffffff;
-  --surface-2: #fafaf8;
-  --surface-3: #f0f0ec;
-  --sunken: #ebebe6;
-  --line: #e2e1db;
-  --line-strong: #cbcac2;
+  --surface-2: #f8f9fb;
+  --surface-3: #eef0f4;
+  --sunken: #e7eaf0;
+  --line: #e1e5ec;
+  --line-strong: #c9cfd9;
+  /* content cards: nearly solid, no blur (readable and printable) */
+  --card: rgba(255, 255, 255, 0.95);
+  --card-line: rgba(15, 23, 42, 0.08);
 
-  /* text */
-  --fg: #18191c;
-  --fg-muted: #555a65;
-  --fg-subtle: #858a94;
+  /* text (fg-subtle >= 4.5:1 on bg, surface, surface-3 and sunken) */
+  --fg: #14171c;
+  --fg-muted: #4f5663;
+  --fg-subtle: #5f6571;
   --fg-on-fill: #ffffff;
 
-  /* brand: ink navy */
-  --primary: #1e3a5f;
-  --primary-hover: #182f4d;
-  --primary-press: #13263f;
-  --primary-soft: #e9eef5;
-  --primary-line: #c3cfdf;
-  --link: #1f4f86;
+  /* brand: institutional navy (logo) + a richer action blue that holds up on glass */
+  --brand: #1e3a5f;
+  --brand-2: #2b4f80;
+  --primary: #2459cc;
+  --primary-hover: #1f50bd;
+  --primary-press: #1a45a6;
+  --primary-top: #3068db;
+  --primary-bottom: #1f4fbf;
+  --primary-soft: #e8eefc;
+  --primary-line: #c5d4f5;
+  --link: #1d55c4;
 
   /* semantic families: strong / soft background / line */
   --funding: #2f6f3e;
@@ -61,33 +74,73 @@
   --bronze: #8a4f1d;
   --bronze-soft: #f8ece1;
 
-  /* identity colours for team marks (muted, solid - no gradients) */
+  /* solid fills that carry text (>= 4.5:1 with their on-colour in both themes) */
+  --danger-fill: #b42318;
+  --on-danger: #ffffff;
+  --success-fill: #2f6f3e;
+  --on-success: #ffffff;
+
+  /* identity colours for team marks (muted, solid; white text >= 4.5:1) */
   --team-0: #1e3a5f;
   --team-1: #2f6f3e;
   --team-2: #8a4f1d;
   --team-3: #6a3d9a;
   --team-4: #1f6f78;
-  --team-5: #94680a;
+  --team-5: #8a6209;
   --team-6: #8c2f39;
   --team-7: #4b5563;
 
   /* focus, overlay, elevation */
   --focus: #2e6bd6;
-  --scrim: rgba(15, 18, 24, 0.42);
-  --shadow-1: 0 1px 2px rgba(16, 18, 22, 0.05);
-  --shadow-2: 0 2px 8px rgba(16, 18, 22, 0.06), 0 1px 2px rgba(16, 18, 22, 0.04);
-  --shadow-pop: 0 12px 32px rgba(16, 18, 22, 0.14), 0 2px 6px rgba(16, 18, 22, 0.08);
+  --scrim: rgba(15, 23, 42, 0.32);
+  --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-2: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 20px -6px rgba(15, 23, 42, 0.1);
+  --shadow-pop: 0 16px 40px -12px rgba(15, 23, 42, 0.22), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px -8px rgba(15, 23, 42, 0.08);
+
+  /* glass material */
+  --glass-fill: rgba(255, 255, 255, 0.66);
+  --glass-fill-strong: rgba(255, 255, 255, 0.84);
+  --glass-fill-subtle: rgba(255, 255, 255, 0.42);
+  --glass-border: rgba(255, 255, 255, 0.7);
+  --glass-outline: rgba(15, 23, 42, 0.07);
+  --glass-highlight: rgba(255, 255, 255, 0.95);
+  --glass-rim: rgba(255, 255, 255, 1);
+  --glass-rim-low: rgba(255, 255, 255, 0.15);
+  --glass-glow: rgba(255, 255, 255, 0.5);
+  --glass-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.16), 0 2px 6px -2px rgba(15, 23, 42, 0.06);
+  --glass-shadow-lg: 0 32px 80px -24px rgba(15, 23, 42, 0.38), 0 8px 24px -8px rgba(15, 23, 42, 0.12);
+  --glass-blur: 22px;
+  --glass-saturate: 175%;
+  --glass-hover: rgba(15, 23, 42, 0.05);
+  --glass-press: rgba(15, 23, 42, 0.08);
+  --glass-track: rgba(15, 23, 42, 0.055);
+  --glass-thumb: rgba(255, 255, 255, 0.96);
+  --glass-inset: rgba(255, 255, 255, 0.55);
+  --glass-divider: rgba(15, 23, 42, 0.07);
+
+  /* ambient backdrop (behind the glass): navy/indigo, teal, plum and a hint of gold */
+  --amb-indigo: rgba(62, 98, 204, 0.2);
+  --amb-teal: rgba(22, 150, 140, 0.13);
+  --amb-plum: rgba(128, 82, 196, 0.13);
+  --amb-gold: rgba(214, 168, 58, 0.12);
+  --amb-opacity: 1;
 
   /* shape */
-  --r-sm: 4px;
-  --r: 6px;
-  --r-lg: 8px;
-  --r-xl: 10px;
+  --r-sm: 6px;
+  --r: 10px;
+  --r-lg: 14px;
+  --r-xl: 20px;
+  --r-ctl: 12px;
+  --r-card: 16px;
+  --r-panel: 22px;
 
   /* motion */
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
   --t-fast: 120ms;
   --t: 180ms;
+  --t-slide: 360ms;
 
   /* layout */
   --sidebar-w: 248px;
@@ -96,63 +149,100 @@
   --content-wide: 1400px;
 }
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #0f1216;
-  --surface: #161a20;
-  --surface-2: #1b2027;
-  --surface-3: #222831;
-  --sunken: #12161b;
-  --line: #2a313b;
-  --line-strong: #3a4350;
-  --fg: #e6e8ec;
-  --fg-muted: #a0a7b4;
-  --fg-subtle: #6f7783;
-  --fg-on-fill: #ffffff;
-  --primary: #3e6fa6;
-  --primary-hover: #4a7db6;
-  --primary-press: #3564a0;
-  --primary-soft: #1a2635;
-  --primary-line: #2d4462;
-  --link: #8db3e2;
-  --funding: #7dba8c;
-  --funding-soft: #15241a;
-  --funding-line: #2a4a33;
-  --award: #e0b95a;
-  --award-soft: #2a2414;
-  --award-line: #4b3f1f;
-  --ai: #b99ae0;
-  --ai-soft: #231b2e;
-  --ai-line: #3f3152;
-  --danger: #f2877e;
-  --danger-soft: #2d1716;
-  --danger-line: #5a2a26;
-  --warning: #e8b45c;
-  --warning-soft: #2b2214;
-  --warning-line: #4f3c1d;
-  --info: #84b4e6;
-  --info-soft: #14212f;
-  --info-line: #26405c;
-  --success: #7dba8c;
-  --success-soft: #15241a;
-  --success-line: #2a4a33;
-  --silver: #aab3c4;
-  --silver-soft: #1d222b;
-  --bronze: #d49a6a;
-  --bronze-soft: #2a1f16;
-  --team-0: #3e6fa6;
-  --team-1: #4f8a5c;
-  --team-2: #a8693a;
-  --team-3: #8a62b8;
-  --team-4: #3a8c95;
-  --team-5: #b08a2e;
-  --team-6: #b04b56;
-  --team-7: #6b7483;
-  --focus: #7aa7f0;
-  --scrim: rgba(3, 5, 9, 0.66);
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-2: 0 2px 8px rgba(0, 0, 0, 0.45);
-  --shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
+/* Dark tokens apply on screen only: printing always uses the light paper palette. */
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0a0e15;
+    --surface: #131924;
+    --surface-2: #171e2a;
+    --surface-3: #1e2633;
+    --sunken: #0e131b;
+    --line: #263041;
+    --line-strong: #364154;
+    --card: rgba(19, 25, 36, 0.94);
+    --card-line: rgba(255, 255, 255, 0.07);
+    --fg: #e8ebf0;
+    --fg-muted: #a6aebb;
+    --fg-subtle: #8d96a5;
+    --fg-on-fill: #ffffff;
+    --brand: #23466f;
+    --brand-2: #2f5a8f;
+    --primary: #2f6bdc;
+    --primary-hover: #3570e6;
+    --primary-press: #275fcf;
+    --primary-top: #3570e6;
+    --primary-bottom: #275fcf;
+    --primary-soft: #16223a;
+    --primary-line: #2a3f66;
+    --link: #8db8ff;
+    --funding: #7dba8c;
+    --funding-soft: #15241a;
+    --funding-line: #2a4a33;
+    --award: #e0b95a;
+    --award-soft: #2a2414;
+    --award-line: #4b3f1f;
+    --ai: #b99ae0;
+    --ai-soft: #231b2e;
+    --ai-line: #3f3152;
+    --danger: #f2877e;
+    --danger-soft: #2d1716;
+    --danger-line: #5a2a26;
+    --warning: #e8b45c;
+    --warning-soft: #2b2214;
+    --warning-line: #4f3c1d;
+    --info: #84b4e6;
+    --info-soft: #14212f;
+    --info-line: #26405c;
+    --success: #7dba8c;
+    --success-soft: #15241a;
+    --success-line: #2a4a33;
+    --silver: #aab3c4;
+    --silver-soft: #1d222b;
+    --bronze: #d49a6a;
+    --bronze-soft: #2a1f16;
+    --danger-fill: #c93c32;
+    --on-danger: #ffffff;
+    --success-fill: #2f7a45;
+    --on-success: #ffffff;
+    --team-0: #3e6fa6;
+    --team-1: #3f7a4d;
+    --team-2: #9a5e30;
+    --team-3: #7d56ad;
+    --team-4: #2b7179;
+    --team-5: #8a6a1c;
+    --team-6: #b04b56;
+    --team-7: #5f6878;
+    --focus: #7aa7f0;
+    --scrim: rgba(2, 4, 8, 0.6);
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-2: 0 2px 10px rgba(0, 0, 0, 0.45);
+    --shadow-pop: 0 18px 44px -12px rgba(0, 0, 0, 0.7), 0 2px 6px rgba(0, 0, 0, 0.4);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px -12px rgba(0, 0, 0, 0.5);
+
+    --glass-fill: rgba(20, 26, 38, 0.7);
+    --glass-fill-strong: rgba(22, 28, 41, 0.88);
+    --glass-fill-subtle: rgba(28, 36, 52, 0.46);
+    --glass-border: rgba(255, 255, 255, 0.09);
+    --glass-outline: rgba(0, 0, 0, 0.45);
+    --glass-highlight: rgba(255, 255, 255, 0.16);
+    --glass-rim: rgba(255, 255, 255, 0.3);
+    --glass-rim-low: rgba(255, 255, 255, 0.04);
+    --glass-glow: rgba(255, 255, 255, 0.035);
+    --glass-shadow: 0 18px 40px -14px rgba(0, 0, 0, 0.7), 0 2px 6px -2px rgba(0, 0, 0, 0.4);
+    --glass-shadow-lg: 0 40px 90px -24px rgba(0, 0, 0, 0.85), 0 8px 24px -8px rgba(0, 0, 0, 0.5);
+    --glass-hover: rgba(255, 255, 255, 0.06);
+    --glass-press: rgba(255, 255, 255, 0.1);
+    --glass-track: rgba(255, 255, 255, 0.05);
+    --glass-thumb: rgba(255, 255, 255, 0.11);
+    --glass-inset: rgba(255, 255, 255, 0.035);
+    --glass-divider: rgba(255, 255, 255, 0.07);
+
+    --amb-indigo: rgba(56, 94, 224, 0.34);
+    --amb-teal: rgba(18, 140, 130, 0.22);
+    --amb-plum: rgba(128, 70, 204, 0.27);
+    --amb-gold: rgba(204, 152, 48, 0.1);
+  }
 }
 
 /* Map tokens to Tailwind utilities: bg-surface, text-fg-muted, border-line, ... */
@@ -164,10 +254,12 @@
   --color-sunken: var(--sunken);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
+  --color-card: var(--card);
   --color-fg: var(--fg);
   --color-fg-muted: var(--fg-muted);
   --color-fg-subtle: var(--fg-subtle);
   --color-on-fill: var(--fg-on-fill);
+  --color-brand: var(--brand);
   --color-primary: var(--primary);
   --color-primary-hover: var(--primary-hover);
   --color-primary-press: var(--primary-press);
@@ -186,6 +278,8 @@
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
   --color-danger-line: var(--danger-line);
+  --color-danger-fill: var(--danger-fill);
+  --color-on-danger: var(--on-danger);
   --color-warning: var(--warning);
   --color-warning-soft: var(--warning-soft);
   --color-warning-line: var(--warning-line);
@@ -195,6 +289,8 @@
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
   --color-success-line: var(--success-line);
+  --color-success-fill: var(--success-fill);
+  --color-on-success: var(--on-success);
   --color-silver: var(--silver);
   --color-silver-soft: var(--silver-soft);
   --color-bronze: var(--bronze);
@@ -209,10 +305,14 @@
   --radius: var(--r);
   --radius-lg: var(--r-lg);
   --radius-xl: var(--r-xl);
+  --radius-ctl: var(--r-ctl);
+  --radius-card: var(--r-card);
+  --radius-panel: var(--r-panel);
 
   --shadow-1: var(--shadow-1);
   --shadow-2: var(--shadow-2);
   --shadow-pop: var(--shadow-pop);
+  --shadow-card: var(--shadow-card);
 }
 
 /* =============================================================================
@@ -221,6 +321,8 @@
 @layer base {
 * {
   border-color: var(--line);
+  /* Tailwind ring offsets default to white: use the page colour so dark mode has no halo. */
+  --tw-ring-offset-color: var(--bg);
 }
 
 html {
@@ -267,10 +369,10 @@ a:hover {
   color: var(--fg);
 }
 
+/* The outline follows each element's own radius (pills stay pills when focused). */
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-  border-radius: var(--r-sm);
 }
 
 /* Quotations from the rubric and the team's proposal read like citations. */
@@ -296,17 +398,255 @@ mark.evidence {
   z-index: 100;
   background: var(--primary);
   color: var(--fg-on-fill);
-  padding: 8px 12px;
-  border-radius: var(--r);
+  padding: 8px 14px;
+  border-radius: var(--r-ctl);
   transition: top var(--t) var(--ease);
 }
 .skip-link:focus {
   top: 12px;
 }
-
-/* Funding numbers briefly highlight when a live update arrives. */
 }
 
+/* =============================================================================
+   Liquid Glass material
+   .glass         navigation chrome: sidebar, top bar
+   .glass-strong  text-heavy floating panels: menus, dialogs, drawers, toasts, sign-in card
+   .glass-subtle  light accents over the backdrop
+   .glass-pill    small floating capsules
+   Glass = translucent fill + backdrop blur/saturation + a bright 1px rim (specular
+   highlight, drawn by ::before as a gradient border) + soft inner glow + a gentle,
+   large drop shadow. Never on list items, tables or text blocks, and never on an
+   ancestor of position:fixed content (backdrop-filter creates a containing block).
+   ============================================================================= */
+@layer components {
+  .glass,
+  .glass-strong,
+  .glass-subtle,
+  .glass-pill {
+    --_fill: var(--glass-fill);
+    position: relative;
+    background-color: var(--_fill);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    border: 1px solid var(--glass-border);
+    box-shadow:
+      inset 0 1px 0 0 var(--glass-highlight),
+      inset 0 0 18px 0 var(--glass-glow),
+      0 0 0 0.5px var(--glass-outline),
+      var(--glass-shadow);
+  }
+  .glass-strong {
+    --_fill: var(--glass-fill-strong);
+    box-shadow:
+      inset 0 1px 0 0 var(--glass-highlight),
+      inset 0 0 18px 0 var(--glass-glow),
+      0 0 0 0.5px var(--glass-outline),
+      var(--glass-shadow-lg);
+  }
+  .glass-subtle {
+    --_fill: var(--glass-fill-subtle);
+  }
+  .glass-pill {
+    --_fill: var(--glass-fill-strong);
+    border-radius: 999px;
+  }
+  /* The specular rim: bright along the top edge, fading towards the bottom. */
+  .glass::before,
+  .glass-strong::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(180deg, var(--glass-rim), var(--glass-rim-low) 38%, transparent 62%, var(--glass-rim-low));
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+
+  /* The strip above the floating top bar softly blurs and fades the page scrolling under it
+     (a sibling of the bar, never its ancestor, so the bar keeps its own blur). */
+  .pf-scroll-edge::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 -12px 0;
+    background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 55%, transparent), transparent);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    -webkit-mask-image: linear-gradient(to bottom, #000 35%, transparent);
+    mask-image: linear-gradient(to bottom, #000 35%, transparent);
+    pointer-events: none;
+  }
+
+  /* Recessed track and raised thumb of segmented controls, tab bars and the sidebar pill. */
+  .glass-track {
+    background: var(--glass-track);
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06), inset 0 0 0 1px var(--glass-divider);
+  }
+  .glass-thumb {
+    background: var(--glass-thumb);
+    box-shadow:
+      inset 0 1px 0 0 var(--glass-highlight),
+      0 0 0 0.5px var(--glass-outline),
+      0 1px 2px rgba(15, 23, 42, 0.08),
+      0 4px 12px -4px rgba(15, 23, 42, 0.14);
+  }
+  /* A sliding indicator: placed by script (ui/indicator.ts), animated with transform only. */
+  .pf-indicator {
+    position: absolute;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+    opacity: 0;
+    will-change: transform, width;
+  }
+  .pf-indicator[data-on] {
+    opacity: 1;
+  }
+  .pf-indicator[data-animate] {
+    transition:
+      transform var(--t-slide) var(--ease-spring),
+      width var(--t-slide) var(--ease-spring),
+      height var(--t-slide) var(--ease-spring),
+      opacity var(--t) var(--ease);
+  }
+
+  /* Content card: solid enough to read and print, no blur. */
+  .pf-card {
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
+  }
+
+  /* Sign-in pages: the institutional navy pane inside the glass card (white text >= 4.5:1). */
+  .pf-brand-panel {
+    color: #ffffff;
+    background:
+      radial-gradient(70% 55% at 0% 0%, rgba(96, 140, 255, 0.2), transparent 70%),
+      radial-gradient(60% 50% at 100% 100%, rgba(140, 92, 220, 0.24), transparent 70%),
+      radial-gradient(45% 40% at 100% 0%, rgba(30, 170, 160, 0.14), transparent 70%),
+      linear-gradient(165deg, #1f3d66, #162d4c 55%, #10233d);
+    box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.08);
+  }
+
+  /* Brand mark: navy tile with a specular top highlight. */
+  .pf-logo {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    border-radius: 10px;
+    color: #ffffff;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    background: linear-gradient(155deg, var(--brand-2), var(--brand) 70%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.28),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.2),
+      0 4px 12px -4px rgba(30, 58, 95, 0.5);
+  }
+
+  /* Buttons: primary is tinted glass (brand gradient, specular top, inner shadow). */
+  .btn-primary,
+  .btn-danger {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    color: var(--fg-on-fill);
+    background-image: linear-gradient(180deg, var(--primary-top), var(--primary-bottom));
+    background-color: var(--primary);
+    border: 1px solid color-mix(in srgb, var(--primary-bottom) 70%, black);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.3),
+      inset 0 -1px 1px rgba(0, 0, 0, 0.14),
+      0 1px 2px rgba(15, 23, 42, 0.12),
+      0 6px 16px -6px color-mix(in srgb, var(--primary) 60%, transparent);
+  }
+  .btn-danger {
+    color: var(--on-danger);
+    background-image: linear-gradient(180deg, color-mix(in srgb, var(--danger-fill) 88%, white), var(--danger-fill));
+    background-color: var(--danger-fill);
+    border-color: color-mix(in srgb, var(--danger-fill) 75%, black);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.26),
+      inset 0 -1px 1px rgba(0, 0, 0, 0.16),
+      0 1px 2px rgba(15, 23, 42, 0.12),
+      0 6px 16px -6px color-mix(in srgb, var(--danger-fill) 55%, transparent);
+  }
+  .btn-primary:hover,
+  .btn-danger:hover {
+    filter: brightness(1.06) saturate(1.04);
+  }
+  .btn-primary:active,
+  .btn-danger:active {
+    filter: brightness(0.96);
+  }
+  /* A soft highlight that moves across a primary button on hover. */
+  .btn-primary::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, 0.22) 50%, transparent 70%);
+    transform: translateX(-120%);
+    pointer-events: none;
+    z-index: -1;
+  }
+  .btn-primary:hover::after {
+    transform: translateX(120%);
+    transition: transform 900ms var(--ease);
+  }
+  /* Secondary is clear glass (no blur: there can be many on a page). */
+  .btn-secondary {
+    color: var(--fg);
+    background: color-mix(in srgb, var(--surface) 72%, transparent);
+    border: 1px solid var(--line-strong);
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
+      0 1px 2px rgba(15, 23, 42, 0.06);
+  }
+  .btn-secondary:hover {
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    border-color: color-mix(in srgb, var(--line-strong) 70%, var(--fg-subtle));
+  }
+  .btn-secondary:active {
+    background: var(--surface-3);
+  }
+  /* Pressed controls shrink slightly (the `scale` property, so a utility can cancel it). */
+  .pf-press {
+    transition-property: background-color, border-color, color, box-shadow, filter, scale;
+    transition-duration: 160ms;
+    transition-timing-function: var(--ease);
+  }
+  .pf-press:active:not(:disabled):not([aria-disabled="true"]) {
+    scale: 0.97;
+  }
+
+  /* Skeletons: a soft shimmer moving across (transform only). */
+  .pf-skeleton {
+    position: relative;
+    overflow: hidden;
+    background: var(--surface-3);
+  }
+  .pf-skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface) 70%, transparent), transparent);
+    transform: translateX(-100%);
+    animation: pf-shimmer 1.6s var(--ease) infinite;
+  }
+}
+
+@keyframes pf-shimmer {
+  to { transform: translateX(100%); }
+}
+
+/* Funding numbers briefly highlight when a live update arrives. */
 @keyframes pf-flash {
   0% { background-color: color-mix(in srgb, var(--funding) 22%, transparent); }
   100% { background-color: transparent; }
@@ -329,6 +669,141 @@ mark.evidence {
   animation: pf-pulse 1.8s ease-in-out infinite;
 }
 
+/* Floating panels enter softly (transform and opacity only). */
+@keyframes pf-pop-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pf-menu-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pf-drawer-in {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pf-fade-in {
+  from { opacity: 0; }
+}
+@keyframes pf-toast-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+.pf-pop-in { animation: pf-pop-in 220ms var(--ease-spring); }
+.pf-menu-in { animation: pf-menu-in 160ms var(--ease); transform-origin: top; }
+.pf-drawer-in { animation: pf-drawer-in 280ms var(--ease-spring); }
+.pf-toast-in { animation: pf-toast-in 260ms var(--ease-spring); }
+.pf-fade-in { animation: pf-fade-in 200ms var(--ease); }
+
+/* =============================================================================
+   Ambient backdrop: one fixed layer behind the whole app (index.html). Soft radial
+   colour that gives the glass something to refract. Only transform moves, slowly.
+   ============================================================================= */
+.pf-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: var(--amb-opacity);
+  background:
+    radial-gradient(55% 50% at 6% 0%, var(--amb-indigo), transparent 70%),
+    radial-gradient(45% 45% at 100% 12%, var(--amb-teal), transparent 72%),
+    radial-gradient(50% 50% at 0% 100%, var(--amb-plum), transparent 72%),
+    radial-gradient(42% 40% at 88% 100%, var(--amb-gold), transparent 72%),
+    var(--bg);
+}
+.pf-ambient::before,
+.pf-ambient::after {
+  content: "";
+  position: absolute;
+  inset: -20%;
+  will-change: transform;
+}
+.pf-ambient::before {
+  background:
+    radial-gradient(28% 26% at 34% 30%, var(--amb-indigo), transparent 70%),
+    radial-gradient(24% 22% at 74% 62%, var(--amb-teal), transparent 70%);
+  animation: pf-drift-a 64s ease-in-out infinite alternate;
+}
+.pf-ambient::after {
+  background:
+    radial-gradient(24% 22% at 64% 28%, var(--amb-plum), transparent 70%),
+    radial-gradient(20% 18% at 30% 74%, var(--amb-gold), transparent 70%);
+  animation: pf-drift-b 82s ease-in-out infinite alternate;
+}
+@keyframes pf-drift-a {
+  from { transform: translate3d(-5%, -4%, 0) rotate(0deg) scale(1); }
+  to { transform: translate3d(6%, 5%, 0) rotate(10deg) scale(1.1); }
+}
+@keyframes pf-drift-b {
+  from { transform: translate3d(5%, 3%, 0) rotate(0deg) scale(1.06); }
+  to { transform: translate3d(-6%, -5%, 0) rotate(-8deg) scale(0.96); }
+}
+/* Sign-in, sign-up, invite and reset pages show the backdrop a little stronger. */
+:root:has(.pf-auth) {
+  --amb-opacity: 1;
+}
+:root:has(.pf-auth) .pf-ambient {
+  background:
+    radial-gradient(60% 55% at 4% 0%, var(--amb-indigo), transparent 70%),
+    radial-gradient(50% 50% at 100% 10%, var(--amb-teal), transparent 72%),
+    radial-gradient(55% 55% at 0% 100%, var(--amb-plum), transparent 72%),
+    radial-gradient(46% 44% at 90% 100%, var(--amb-gold), transparent 72%),
+    radial-gradient(40% 40% at 50% 50%, var(--amb-indigo), transparent 75%),
+    var(--bg);
+}
+
+/* =============================================================================
+   Page transitions (Angular router View Transitions): only the page content moves,
+   the glass chrome stays still. A theme switch cross-fades everything.
+   ============================================================================= */
+.pf-vt-main {
+  view-transition-name: pf-main;
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+/* The old page leaves at once (it never paints over the glass top bar); the new one fades
+   in and rises a few pixels. */
+::view-transition-group(pf-main) {
+  animation: none;
+}
+::view-transition-old(pf-main) {
+  animation: none;
+  opacity: 0;
+}
+::view-transition-new(pf-main) {
+  animation: pf-vt-in 260ms var(--ease) both;
+}
+@keyframes pf-vt-in {
+  from { opacity: 0; transform: translateY(8px); }
+}
+:root.pf-vt-instant::view-transition-group(*),
+:root.pf-vt-instant::view-transition-old(*),
+:root.pf-vt-instant::view-transition-new(*) {
+  animation: none;
+}
+:root.pf-theme-vt::view-transition-group(*) {
+  animation: none;
+}
+:root.pf-theme-vt::view-transition-old(*) {
+  animation: pf-vt-fade-out 320ms var(--ease) both;
+}
+:root.pf-theme-vt::view-transition-new(*) {
+  animation: pf-vt-fade-in 320ms var(--ease) both;
+}
+@keyframes pf-vt-fade-out {
+  to { opacity: 0; }
+}
+@keyframes pf-vt-fade-in {
+  from { opacity: 0; }
+}
+
+/* =============================================================================
+   Accessibility and fallbacks
+   ============================================================================= */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -336,21 +811,171 @@ mark.evidence {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+  .pf-ambient::before,
+  .pf-ambient::after,
+  .pf-skeleton::after {
+    animation: none !important;
+  }
+  .pf-press:active:not(:disabled) {
+    scale: none;
+  }
+  .btn-primary::after {
+    display: none;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
 }
 
-/* Print: results and scorecards print cleanly on white paper. */
+/* Reduced transparency, or no blur support: glass becomes solid surfaces. */
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root[data-theme="dark"] {
+    --glass-fill: var(--surface);
+    --glass-fill-strong: var(--surface);
+    --glass-fill-subtle: var(--surface-2);
+    --glass-thumb: var(--surface);
+    --card: var(--surface);
+    --amb-opacity: 0.5;
+  }
+  .glass,
+  .glass-strong,
+  .glass-subtle,
+  .glass-pill {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-color: var(--line);
+  }
+  .pf-backdrop {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .pf-scroll-edge::before {
+    display: none;
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root,
+  :root[data-theme="dark"] {
+    --glass-fill: var(--surface);
+    --glass-fill-strong: var(--surface);
+    --glass-fill-subtle: var(--surface-2);
+  }
+  .glass,
+  .glass-strong,
+  .glass-subtle,
+  .glass-pill {
+    border-color: var(--line);
+  }
+}
+
+/* More contrast: stronger hairlines and nearly opaque glass. */
+@media (prefers-contrast: more) {
+  :root {
+    --line: #a9b0bc;
+    --line-strong: #7d8594;
+    --card-line: #a9b0bc;
+    --glass-fill: rgba(255, 255, 255, 0.94);
+    --glass-fill-strong: rgba(255, 255, 255, 0.98);
+    --glass-border: #7d8594;
+    --glass-divider: #a9b0bc;
+    --fg-muted: #3d434e;
+    --fg-subtle: #4a505b;
+  }
+  :root[data-theme="dark"] {
+    --line: #4b5669;
+    --line-strong: #6b778b;
+    --card-line: #4b5669;
+    --glass-fill: rgba(19, 25, 36, 0.95);
+    --glass-fill-strong: rgba(19, 25, 36, 0.98);
+    --glass-border: #6b778b;
+    --glass-divider: #4b5669;
+    --fg-muted: #c3c9d3;
+    --fg-subtle: #aeb5c1;
+  }
+  .glass::before,
+  .glass-strong::before {
+    display: none;
+  }
+}
+
+/* Windows High Contrast and other forced palettes: system colours, visible states. */
+@media (forced-colors: active) {
+  .pf-ambient,
+  .pf-indicator,
+  .pf-scroll-edge::before,
+  .glass::before,
+  .glass-strong::before,
+  .btn-primary::after {
+    display: none;
+  }
+  .glass,
+  .glass-strong,
+  .glass-subtle,
+  .glass-pill,
+  .pf-card {
+    background: Canvas;
+    border: 1px solid CanvasText;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+  .btn-primary,
+  .btn-danger,
+  .btn-secondary {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+  #app-sidebar a[aria-current="page"],
+  [role="tab"][aria-selected="true"],
+  [role="radio"][aria-checked="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .pf-skeleton {
+    border: 1px solid GrayText;
+  }
+}
+
+/* Print: results and scorecards print cleanly on white paper (dark tokens are screen-only). */
 @media print {
-  :root, :root[data-theme="dark"] {
+  :root {
     --bg: #ffffff;
     --surface: #ffffff;
+    --card: #ffffff;
     --fg: #000000;
   }
+  body {
+    background: #ffffff;
+  }
+  .pf-ambient,
   .no-print {
     display: none !important;
+  }
+  .glass,
+  .glass-strong,
+  .glass-subtle,
+  .glass-pill,
+  .pf-card {
+    background: #ffffff !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    box-shadow: none !important;
+    border-color: #cbcac2 !important;
+  }
+  .glass::before,
+  .glass-strong::before {
+    display: none;
   }
   .print-full {
     margin: 0 !important;
     max-width: none !important;
+  }
+  .pf-vt-main {
+    view-transition-name: none;
   }
 }
 
@@ -368,8 +993,12 @@ mark.evidence {
 .cdk-overlay-container {
   z-index: 60;
 }
+/* Dialog backdrop: dimmed and softly blurred. It has no children, so the blur's containing
+   block never traps a fixed element. */
 .pf-backdrop {
   background: var(--scrim);
+  -webkit-backdrop-filter: blur(6px) saturate(120%);
+  backdrop-filter: blur(6px) saturate(120%);
 }
 
 /* Component hosts that only group content should not create a box of their own. */

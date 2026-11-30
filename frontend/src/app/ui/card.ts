@@ -4,7 +4,8 @@ import { cn } from '../core/utils';
 @Component({
   selector: 'pf-card',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'block rounded-[var(--r-lg)] border border-line bg-surface shadow-1' },
+  // Content stays solid (nearly opaque, no blur): see .pf-card in styles.css.
+  host: { class: 'pf-card block' },
   template: `<ng-content />`,
 })
 export class Card {}
@@ -50,7 +51,7 @@ export class CardBody {}
 @Component({
   selector: 'pf-card-footer',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'flex flex-wrap items-center gap-3 border-t border-line bg-surface-2 px-4 py-3 sm:px-5 rounded-b-[var(--r-lg)]' },
+  host: { class: 'flex flex-wrap items-center gap-3 border-t border-line bg-surface-2/70 px-4 py-3 sm:px-5 rounded-b-[calc(var(--r-card)-1px)]' },
   template: `<ng-content />`,
 })
 export class CardFooter {}
@@ -76,6 +77,6 @@ const TILE_TONES: Record<IconTileTone, string> = {
 export class IconTile {
   readonly tone = input<IconTileTone>('neutral');
   protected readonly classes = computed(() =>
-    cn('inline-flex size-8 items-center justify-center rounded-[var(--r)] [&_svg]:size-4', TILE_TONES[this.tone()]),
+    cn('inline-flex size-8 items-center justify-center rounded-[10px] shadow-[inset_0_1px_0_rgba(255,255,255,0.35)] [&_svg]:size-4', TILE_TONES[this.tone()]),
   );
 }

@@ -75,7 +75,7 @@ import { injectWithdraw } from './invest';
             <pf-stat-row>
               <pf-stat [label]="investor() ? 'Allocated' : 'Opening balance'" [value]="money(w.opening)" />
               <pf-stat label="Invested" [value]="money(w.invested)" [hint]="w.opening ? pct(w.invested, w.opening) + ' of the total' : null" />
-              <pf-stat [label]="investor() ? 'Remaining' : 'In your wallet'" [value]="money(w.balance)" tone="funding" [flashKey]="w.balance" />
+              <pf-stat [label]="investor() ? 'Remaining' : 'In your wallet'" [amount]="w.balance" tone="funding" [flashKey]="w.balance" />
               <pf-stat label="Teams at cap" [value]="w.teams_at_cap" [hint]="'Cap ' + money(w.cap) + ' per team'" />
             </pf-stat-row>
           </pf-card-body>

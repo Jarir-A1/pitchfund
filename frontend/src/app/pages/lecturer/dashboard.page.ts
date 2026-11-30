@@ -36,7 +36,7 @@ function greetingName(fullName: string | undefined): string {
     @if (overview.isPending()) {
       <pf-skeleton class="h-[84px] w-full" />
     } @else if (overview.data()?.next_step; as step) {
-      <pf-card class="border-l-[3px] border-l-primary">
+      <pf-card class="border-primary-line/70 bg-[linear-gradient(100deg,var(--primary-soft),var(--card)_60%)]">
         <pf-card-body class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div class="flex items-start gap-3.5">
             <pf-icon-tile tone="primary"><svg lucideListChecks></svg></pf-icon-tile>

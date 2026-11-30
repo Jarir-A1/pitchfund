@@ -108,7 +108,7 @@ export class PitchCard {
       <pf-card>
         <pf-card-body class="grid gap-5 lg:grid-cols-[1fr_minmax(260px,360px)] lg:items-center">
           <pf-stat-row>
-            <pf-stat label="In your wallet" [value]="money(w.balance)" tone="funding" />
+            <pf-stat label="In your wallet" [amount]="w.balance" tone="funding" />
             <pf-stat label="Invested" [value]="money(w.invested)" />
             <pf-stat label="Teams backed" [value]="w.distinct_teams + ' of ' + w.min_required" [hint]="w.complete ? 'Wallet complete' : null" />
           </pf-stat-row>

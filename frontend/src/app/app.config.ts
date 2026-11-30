@@ -1,7 +1,16 @@
 import { provideHttpClient, withFetch, withInterceptors } from '@angular/common/http';
 import { OVERLAY_DEFAULT_CONFIG } from '@angular/cdk/overlay';
 import { ApplicationConfig, provideBrowserGlobalErrorListeners, provideZonelessChangeDetection } from '@angular/core';
-import { TitleStrategy, provideRouter, withComponentInputBinding, withInMemoryScrolling, withRouterConfig } from '@angular/router';
+import {
+  ActivatedRouteSnapshot,
+  TitleStrategy,
+  provideRouter,
+  withComponentInputBinding,
+  withInMemoryScrolling,
+  withRouterConfig,
+  withViewTransitions,
+  type ViewTransitionInfo,
+} from '@angular/router';
 import { QueryClient, provideTanStackQuery } from '@tanstack/angular-query';
 import { ApiError, apiInterceptor } from './core/api';
 import { PitchFundTitle, routes } from './app.routes';
@@ -23,6 +32,38 @@ function createQueryClient(): QueryClient {
   });
 }
 
+/** The deepest active route: the page itself. */
+function leaf(snapshot: ActivatedRouteSnapshot): ActivatedRouteSnapshot {
+  let node = snapshot;
+  while (node.firstChild) node = node.firstChild;
+  return node;
+}
+
+/**
+ * Page changes fade and slide gently (styles.css, view-transition "pf-main"). Staying on the same
+ * page (a tab or filter in the query string) plays no animation ("pf-vt-instant"), so switching
+ * tabs stays instant. (Skipping the transition instead would log an AbortError in development.)
+ */
+function onViewTransitionCreated({ transition, from, to }: ViewTransitionInfo): void {
+  const a = leaf(from);
+  const b = leaf(to);
+  const samePage = a.routeConfig === b.routeConfig && JSON.stringify(a.params) === JSON.stringify(b.params);
+  if (samePage) {
+    const root = document.documentElement;
+    root.classList.add('pf-vt-instant');
+    transition.finished.finally(() => root.classList.remove('pf-vt-instant')).catch(() => undefined);
+    return;
+  }
+  // The router scrolls to the top after every navigation (scrollPositionRestoration 'top'). Doing
+  // it as soon as the new page is in the DOM means the animated snapshot is taken at its final
+  // position, so it never slides under the floating top bar.
+  transition.updateCallbackDone
+    .then(() => {
+      if (!location.hash) window.scrollTo(0, 0);
+    })
+    .catch(() => undefined);
+}
+
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
@@ -33,6 +74,7 @@ export const appConfig: ApplicationConfig = {
       withComponentInputBinding(),
       withInMemoryScrolling({ scrollPositionRestoration: 'top', anchorScrolling: 'enabled' }),
       withRouterConfig({ paramsInheritanceStrategy: 'always' }),
+      withViewTransitions({ skipInitialTransition: true, onViewTransitionCreated }),
     ),
     { provide: TitleStrategy, useClass: PitchFundTitle },
     provideTanStackQuery(createQueryClient),

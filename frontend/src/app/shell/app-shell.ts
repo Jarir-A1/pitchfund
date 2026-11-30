@@ -12,7 +12,9 @@ import { ThemeService } from '../core/theme';
 import { cn } from '../core/utils';
 import { StatusBadge } from '../ui/badge';
 import { Button, IconButton } from '../ui/button';
+import { CountUp } from '../ui/count-up';
 import { Notice, Skeleton } from '../ui/feedback';
+import { slidingIndicator } from '../ui/indicator';
 import { AccountMenu } from './account-menu';
 import { isActive, linkParts, navFor, type NavItem } from './nav';
 import { ShellState } from './shell-state';
@@ -42,6 +44,7 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
     IconButton,
     Notice,
     Skeleton,
+    CountUp,
     AccountMenu,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -55,9 +58,10 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
         </pf-notice>
       </div>
     } @else if (!me() || wrongArea()) {
-      <div class="min-h-dvh lg:grid lg:grid-cols-[var(--sidebar-w)_1fr]" aria-busy="true">
-        <div class="hidden border-r border-line bg-surface-2 lg:block"></div>
-        <div class="p-8">
+      <div class="min-h-dvh lg:grid lg:grid-cols-[calc(var(--sidebar-w)+12px)_minmax(0,1fr)]" aria-busy="true">
+        <div class="glass hidden rounded-[22px] lg:sticky lg:top-3 lg:my-3 lg:ml-3 lg:block lg:h-[calc(100dvh-24px)]"></div>
+        <div class="p-4 sm:p-8">
+          <pf-skeleton class="mb-8 h-14 w-full rounded-[18px]" />
           <pf-skeleton class="mb-3 h-6 w-48" />
           <pf-skeleton class="mb-8 h-4 w-96 max-w-full" />
           <div class="grid gap-4 sm:grid-cols-3">
@@ -69,24 +73,27 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
       </div>
     } @else {
       @let user = me()!;
-      <div class="min-h-dvh lg:grid lg:grid-cols-[var(--sidebar-w)_minmax(0,1fr)]">
-        <!-- Sidebar: static on desktop, a drawer on small screens -->
+      <div class="min-h-dvh lg:grid lg:grid-cols-[calc(var(--sidebar-w)+12px)_minmax(0,1fr)]">
+        <!-- Sidebar: a floating glass panel on desktop, a glass drawer on small screens -->
         <aside #sidebar id="app-sidebar" [class]="sidebarClass()" [attr.inert]="drawerHidden() ? '' : null" aria-label="Main navigation">
-          <div class="flex h-[var(--topbar-h)] items-center gap-2.5 border-b border-line px-4">
-            <a [routerLink]="home()" class="flex items-center gap-2.5 no-underline hover:no-underline">
-              <span class="inline-flex size-7 items-center justify-center rounded-[var(--r)] bg-primary text-[12px] font-bold tracking-tight text-on-fill">PF</span>
+          <div class="flex h-16 shrink-0 items-center gap-2.5 px-4">
+            <a [routerLink]="home()" class="flex items-center gap-2.5 rounded-[10px] no-underline hover:no-underline">
+              <span class="pf-logo size-8 text-[12.5px]">PF</span>
               <span class="leading-tight">
-                <span class="block text-[14px] font-semibold text-fg">PitchFund</span>
+                <span class="block text-[14.5px] font-semibold tracking-tight text-fg">PitchFund</span>
                 <span class="block text-[11.5px] text-fg-subtle">{{ roleLabel[user.user.role] }}</span>
               </span>
             </a>
             <button pfIconButton label="Close navigation" size="sm" class="ml-auto lg:hidden" (click)="closeNav()"><svg lucideX></svg></button>
           </div>
+          <div class="mx-4 h-px shrink-0 bg-[var(--glass-divider)]" aria-hidden="true"></div>
 
-          <nav class="flex-1 overflow-y-auto px-3 py-4">
+          <nav #navList class="relative flex-1 overflow-y-auto px-3 py-3">
+            <!-- The glass pill that slides to the current page (placed by ui/indicator.ts). -->
+            <span #navPill class="pf-indicator glass-thumb rounded-[12px]" aria-hidden="true"></span>
             @for (group of groups(); track group.title) {
-              <div class="mb-5">
-                <div class="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-[0.07em] text-fg-subtle">{{ group.title }}</div>
+              <div class="mb-4 last:mb-0">
+                <div class="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-fg-subtle">{{ group.title }}</div>
                 <ul class="space-y-0.5">
                   @for (item of group.items; track item.key) {
                     @let active = itemActive(item);
@@ -113,7 +120,7 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
 
           @if (membership(); as m) {
             @if (user.user.role !== 'admin') {
-              <div class="mx-3 mb-3 rounded-[var(--r-lg)] border border-line bg-surface p-3">
+              <div class="mx-3 mb-3 rounded-[16px] border border-[var(--glass-divider)] bg-[var(--glass-inset)] p-3 shadow-[inset_0_1px_0_var(--glass-highlight)]">
                 <div class="flex items-center justify-between gap-2">
                   <pf-status-badge [status]="m.status" />
                   @if (user.memberships.length > 1) {
@@ -130,64 +137,69 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
             }
           }
 
-          <div class="border-t border-line p-3">
+          <div class="border-t border-[var(--glass-divider)] p-2">
             <pf-account-menu [me]="user" />
           </div>
         </aside>
         @if (navOpen()) {
-          <div class="fixed inset-0 z-30 bg-[var(--scrim)] lg:hidden" (click)="closeNav()" aria-hidden="true"></div>
+          <div class="pf-backdrop pf-fade-in fixed inset-0 z-30 lg:hidden" (click)="closeNav()" aria-hidden="true"></div>
         }
 
         <div class="flex min-w-0 flex-col">
-          <header
-            class="no-print sticky top-0 z-20 flex h-[var(--topbar-h)] items-center gap-2 border-b border-line bg-[color-mix(in_srgb,var(--bg)_88%,transparent)] px-3 backdrop-blur sm:px-5"
-          >
-            <button
-              #navButton
-              pfIconButton
-              label="Open navigation"
-              class="lg:hidden"
-              aria-controls="app-sidebar"
-              [attr.aria-expanded]="navOpen()"
-              (click)="openNav()"
-            ><svg lucideMenu></svg></button>
-            <nav aria-label="Breadcrumb" class="min-w-0 flex-1">
-              <ol class="flex min-w-0 items-center gap-1 text-[13.5px]">
-                <li class="hidden shrink-0 sm:block">
-                  <a [routerLink]="home()" class="text-fg-muted hover:text-fg">{{ roleLabel[user.user.role] }}</a>
-                </li>
-                @for (c of shell.crumbs(); track $index; let i = $index, last = $last) {
-                  <li class="flex min-w-0 items-center gap-1">
-                    <svg lucideChevronRight class="hidden size-3.5 shrink-0 text-fg-subtle sm:block" aria-hidden="true"></svg>
-                    @if (c.href && !last) {
-                      <a [routerLink]="parts(c).path" [queryParams]="parts(c).query" class="truncate text-fg-muted hover:text-fg">{{ c.label }}</a>
-                    } @else {
-                      <span class="truncate font-medium text-fg" [attr.aria-current]="last ? 'page' : null">{{ c.label }}</span>
-                    }
+          <!-- Floating glass top bar; the page scrolls underneath it. -->
+          <header class="pf-scroll-edge no-print pointer-events-none sticky top-0 z-20 px-4 pt-3 sm:px-6 lg:px-3">
+            <div class="glass pointer-events-auto mx-auto flex h-[var(--topbar-h)] max-w-[var(--content-wide)] items-center gap-1.5 rounded-[18px] pl-2 pr-2 sm:pl-4">
+              <button
+                #navButton
+                pfIconButton
+                label="Open navigation"
+                class="lg:hidden"
+                aria-controls="app-sidebar"
+                [attr.aria-expanded]="navOpen()"
+                (click)="openNav()"
+              ><svg lucideMenu></svg></button>
+              <nav aria-label="Breadcrumb" class="min-w-0 flex-1">
+                <ol class="flex min-w-0 items-center gap-1 text-[13.5px]">
+                  <li class="hidden shrink-0 sm:block">
+                    <a [routerLink]="home()" class="text-fg-muted hover:text-fg">{{ roleLabel[user.user.role] }}</a>
                   </li>
-                }
-              </ol>
-            </nav>
-            @if (showWallet() && wallet.data(); as w) {
-              <a
-                [routerLink]="user.user.role === 'student' ? '/student/c/' + cid() + '/wallet' : '/investor/c/' + cid() + '/portfolio'"
-                class="hidden items-center gap-1.5 rounded-[var(--r)] border border-funding-line bg-funding-soft px-2.5 py-1 text-[12.5px] font-semibold text-funding no-underline hover:no-underline sm:inline-flex"
-                title="Virtual dollars you can still invest"
-              >
-                <span class="num">{{ money(w.balance) }}</span>
-                <span class="font-normal text-fg-muted">left</span>
-              </a>
-            }
-            <button pfIconButton [label]="theme.resolved() === 'dark' ? 'Use light theme' : 'Use dark theme'" (click)="theme.toggle()">
-              @if (theme.resolved() === 'dark') {
-                <svg lucideSun></svg>
-              } @else {
-                <svg lucideMoon></svg>
+                  @for (c of shell.crumbs(); track $index; let i = $index, last = $last) {
+                    <li class="flex min-w-0 items-center gap-1">
+                      <svg lucideChevronRight class="hidden size-3.5 shrink-0 text-fg-subtle sm:block" aria-hidden="true"></svg>
+                      @if (c.href && !last) {
+                        <a [routerLink]="parts(c).path" [queryParams]="parts(c).query" class="truncate text-fg-muted hover:text-fg">{{ c.label }}</a>
+                      } @else {
+                        <span class="truncate font-medium text-fg" [attr.aria-current]="last ? 'page' : null">{{ c.label }}</span>
+                      }
+                    </li>
+                  }
+                </ol>
+              </nav>
+              @if (showWallet() && wallet.data(); as w) {
+                <a
+                  [routerLink]="user.user.role === 'student' ? '/student/c/' + cid() + '/wallet' : '/investor/c/' + cid() + '/portfolio'"
+                  class="pf-press hidden h-8 items-center gap-1.5 rounded-full border border-funding-line/80 bg-funding-soft/80 px-3 text-[12.5px] font-semibold text-funding no-underline shadow-[inset_0_1px_0_var(--glass-highlight)] hover:bg-funding-soft hover:no-underline sm:inline-flex"
+                  title="Virtual dollars you can still invest"
+                >
+                  <span class="num" [pfCountUp]="w.balance"></span>
+                  <span class="font-normal text-fg-muted">left</span>
+                </a>
               }
-            </button>
-            <pf-account-menu [me]="user" compact />
+              <button pfIconButton [label]="theme.resolved() === 'dark' ? 'Use light theme' : 'Use dark theme'" (click)="theme.toggle()">
+                @if (theme.resolved() === 'dark') {
+                  <svg lucideSun></svg>
+                } @else {
+                  <svg lucideMoon></svg>
+                }
+              </button>
+              <pf-account-menu [me]="user" compact />
+            </div>
           </header>
-          <main id="main" tabindex="-1" class="mx-auto w-full max-w-[var(--content-wide)] flex-1 px-4 pb-16 pt-6 focus:outline-none sm:px-6 lg:px-8">
+          <main
+            id="main"
+            tabindex="-1"
+            class="pf-vt-main mx-auto w-full max-w-[calc(var(--content-wide)+24px)] flex-1 px-4 pb-16 pt-6 focus:outline-none sm:px-6 lg:px-3 lg:pt-7"
+          >
             <router-outlet />
           </main>
         </div>
@@ -209,6 +221,8 @@ export class AppShell {
   private readonly navButton = viewChild('navButton', { read: ElementRef<HTMLButtonElement> });
 
   private readonly sidebar = viewChild<ElementRef<HTMLElement>>('sidebar');
+  private readonly navList = viewChild<ElementRef<HTMLElement>>('navList');
+  private readonly navPill = viewChild<ElementRef<HTMLElement>>('navPill');
   private readonly injector = inject(Injector);
 
   /** True from the lg breakpoint up, where the sidebar is always visible and never a drawer. */
@@ -263,18 +277,29 @@ export class AppShell {
   protected readonly wallet = injectWallet(this.cid, this.showWallet);
   protected readonly errorText = computed(() => errorMessage(this.auth.me.error()));
 
+  // The active link sits on the sliding pill (#navPill), so it has no background of its own.
   protected readonly activeLink =
-    'group flex h-9 items-center gap-2.5 rounded-[var(--r)] px-2 text-[13.5px] font-medium no-underline hover:no-underline bg-surface text-fg shadow-1 ring-1 ring-line';
+    'group relative z-[1] flex h-9 items-center gap-2.5 rounded-[12px] px-2.5 text-[13.5px] font-medium no-underline hover:no-underline text-fg';
   protected readonly idleLink =
-    'group flex h-9 items-center gap-2.5 rounded-[var(--r)] px-2 text-[13.5px] font-medium no-underline hover:no-underline text-fg-muted hover:bg-surface-3 hover:text-fg';
+    'group relative z-[1] flex h-9 items-center gap-2.5 rounded-[12px] px-2.5 text-[13.5px] font-medium no-underline hover:no-underline text-fg-muted transition-colors duration-150 hover:bg-[var(--glass-hover)] hover:text-fg';
   protected readonly sidebarClass = computed(() =>
     cn(
-      'fixed inset-y-0 left-0 z-40 flex w-[var(--sidebar-w)] flex-col border-r border-line bg-surface-2 transition-transform duration-200 lg:sticky lg:top-0 lg:h-dvh lg:translate-x-0',
-      this.navOpen() ? 'translate-x-0 shadow-pop' : '-translate-x-full',
+      // Phone and tablet: a glass drawer (a stronger fill, as it sits over the dimmed page).
+      'glass fixed inset-y-2 left-2 z-40 flex w-[var(--sidebar-w)] flex-col rounded-[22px] transition-transform duration-300 ease-[var(--ease-spring)] max-lg:[--_fill:var(--glass-fill-strong)]',
+      // Desktop: a floating glass panel, inset from the window edges.
+      'lg:sticky lg:inset-auto lg:top-3 lg:my-3 lg:ml-3 lg:h-[calc(100dvh-24px)] lg:translate-x-0 lg:self-start',
+      this.navOpen() ? 'translate-x-0' : '-translate-x-[calc(100%+24px)]',
     ),
   );
 
   constructor() {
+    // The sidebar's glass pill follows the current page, the role's menu and window resizes.
+    slidingIndicator({
+      container: () => this.navList()?.nativeElement,
+      indicator: () => this.navPill()?.nativeElement,
+      active: (nav) => nav.querySelector<HTMLElement>('a[aria-current="page"]'),
+      track: () => [this.shell.pathname(), this.groups()],
+    });
     // Close the mobile navigation after every page change.
     effect(() => {
       this.shell.pathname();

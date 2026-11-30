@@ -6,24 +6,26 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subt
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 const BASE =
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium select-none no-underline hover:no-underline ' +
-  'transition-[background-color,border-color,color,box-shadow] duration-150 ' +
+  'pf-press inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium select-none no-underline hover:no-underline ' +
   'disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:shrink-0';
 
+/**
+ * primary: tinted glass (brand gradient, specular top edge, inner shadow; styles.css .btn-primary).
+ * secondary: clear glass. ghost/subtle/link: quiet. danger: the danger fill with its own text colour.
+ */
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary:
-    'bg-primary text-on-fill border border-primary hover:bg-primary-hover hover:border-primary-hover active:bg-primary-press shadow-1',
-  secondary: 'bg-surface text-fg border border-line-strong hover:bg-surface-3 active:bg-sunken shadow-1',
-  ghost: 'bg-transparent text-fg-muted border border-transparent hover:bg-surface-3 hover:text-fg',
-  danger: 'bg-danger text-on-fill border border-danger hover:brightness-95 active:brightness-90 shadow-1',
-  subtle: 'bg-primary-soft text-link border border-primary-line hover:brightness-[0.98]',
-  link: 'bg-transparent text-link border-0 px-0 h-auto hover:underline underline-offset-2',
+  primary: 'btn-primary',
+  secondary: 'btn-secondary',
+  ghost: 'bg-transparent text-fg-muted border border-transparent hover:bg-[var(--glass-hover)] hover:text-fg active:bg-[var(--glass-press)]',
+  danger: 'btn-danger',
+  subtle: 'bg-primary-soft text-link border border-primary-line hover:border-primary/40 hover:bg-[color-mix(in_srgb,var(--primary-soft)_80%,var(--primary-line))]',
+  link: 'bg-transparent text-link border-0 px-0 h-auto hover:underline underline-offset-2 active:scale-100',
 };
 
 const SIZES: Record<ButtonSize, string> = {
-  sm: 'h-8 px-2.5 text-[13px] rounded-[var(--r)] [&_svg]:size-3.5',
-  md: 'h-9 px-3.5 text-[14px] rounded-[var(--r)] [&_svg]:size-4',
-  lg: 'h-11 px-5 text-[15px] rounded-[var(--r-lg)] [&_svg]:size-[18px]',
+  sm: 'h-8 px-3 text-[13px] rounded-[10px] [&_svg]:size-3.5',
+  md: 'h-9 px-4 text-[14px] rounded-[var(--r-ctl)] [&_svg]:size-4',
+  lg: 'h-11 px-5 text-[15px] rounded-[14px] [&_svg]:size-[18px]',
 };
 
 /**
@@ -100,10 +102,10 @@ export class IconButton {
   readonly type = input<'button' | 'submit'>('button');
   protected readonly classes = computed(() =>
     cn(
-      'inline-flex items-center justify-center rounded-[var(--r)] text-fg-muted transition-colors duration-150',
-      'hover:bg-surface-3 hover:text-fg disabled:opacity-50 disabled:pointer-events-none',
+      'pf-press inline-flex items-center justify-center rounded-[10px] text-fg-muted',
+      'hover:bg-[var(--glass-hover)] hover:text-fg active:bg-[var(--glass-press)] disabled:opacity-50 disabled:pointer-events-none',
       this.size() === 'sm' ? 'size-8 [&_svg]:size-4' : 'size-9 [&_svg]:size-[18px]',
-      this.bordered() && 'border border-line bg-surface',
+      this.bordered() && 'btn-secondary text-fg-muted',
     ),
   );
 }

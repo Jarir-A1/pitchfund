@@ -23,7 +23,7 @@ export class Avatar {
   protected readonly text = computed(() => initials(this.name()));
   protected readonly classes = computed(() =>
     cn(
-      'inline-flex shrink-0 select-none items-center justify-center rounded-full border border-line bg-surface-3 font-semibold text-fg-muted',
+      'inline-flex shrink-0 select-none items-center justify-center rounded-full border border-line bg-linear-to-b from-surface to-surface-3 font-semibold text-fg-muted',
       SIZES[this.size()],
     ),
   );
@@ -52,7 +52,7 @@ export class TeamMark {
   });
   protected readonly classes = computed(() =>
     cn(
-      'inline-flex shrink-0 select-none items-center justify-center rounded-[var(--r)] font-semibold tracking-tight text-white',
+      'inline-flex shrink-0 select-none items-center justify-center rounded-[10px] font-semibold tracking-tight text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),inset_0_-1px_0_rgba(0,0,0,0.15)]',
       SIZES[this.size()],
     ),
   );

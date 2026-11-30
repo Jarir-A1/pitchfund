@@ -18,7 +18,7 @@ import { MENU, MENU_ALIGN_END, MENU_ALIGN_START } from '../ui/menu';
       <button
         type="button"
         aria-label="Account menu"
-        class="ml-1 rounded-full ring-offset-2 focus-visible:ring-2 focus-visible:ring-focus"
+        class="pf-press ml-1 rounded-full ring-offset-2 ring-offset-bg hover:shadow-[0_0_0_3px_var(--glass-hover)] focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none"
         [cdkMenuTriggerFor]="menu"
         [cdkMenuPosition]="alignEnd"
       >
@@ -27,7 +27,7 @@ import { MENU, MENU_ALIGN_END, MENU_ALIGN_START } from '../ui/menu';
     } @else {
       <button
         type="button"
-        class="flex w-full items-center gap-2.5 rounded-[var(--r)] p-1.5 text-left hover:bg-surface-3"
+        class="pf-press flex w-full items-center gap-2.5 rounded-[14px] p-1.5 text-left hover:bg-[var(--glass-hover)]"
         [cdkMenuTriggerFor]="menu"
         [cdkMenuPosition]="alignStart"
       >

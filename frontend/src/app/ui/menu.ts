@@ -1,8 +1,9 @@
 import { CdkMenu, CdkMenuItem } from '@angular/cdk/menu';
 import type { ConnectedPosition } from '@angular/cdk/overlay';
-import { ChangeDetectionStrategy, Component, ElementRef, booleanAttribute, computed, inject, input, model } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, booleanAttribute, computed, inject, input, model, viewChild } from '@angular/core';
 import { LucideCheck } from '@lucide/angular';
 import { cn } from '../core/utils';
+import { slidingIndicator } from './indicator';
 
 /** Menu opens below its trigger, aligned to the trigger's right edge (Radix align="end"). */
 export const MENU_ALIGN_END: ConnectedPosition[] = [
@@ -24,7 +25,8 @@ export const MENU_ALIGN_START: ConnectedPosition[] = [
   selector: 'pf-menu',
   hostDirectives: [CdkMenu],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'block min-w-[220px] rounded-[var(--r-lg)] border border-line bg-surface p-1 shadow-pop outline-none' },
+  // A floating glass panel (CDK overlays live under <body>, so the blur never traps fixed content).
+  host: { class: 'glass-strong pf-menu-in block min-w-[220px] rounded-[16px] p-1.5 outline-none' },
   template: `<ng-content />`,
 })
 export class Menu {}
@@ -48,8 +50,8 @@ export class MenuItem {
   readonly checked = input(false, { transform: booleanAttribute });
   protected readonly classes = computed(() =>
     cn(
-      'flex h-8 w-full cursor-pointer select-none items-center gap-2.5 rounded-[var(--r)] px-2 text-[13.5px] outline-none',
-      'hover:bg-surface-3 focus:bg-surface-3 disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4',
+      'flex h-9 w-full cursor-pointer select-none items-center gap-2.5 rounded-[10px] px-2.5 text-[13.5px] outline-none transition-colors duration-100',
+      'hover:bg-[var(--glass-hover)] focus:bg-[var(--glass-press)] disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4',
       this.danger() ? 'text-danger' : 'text-fg',
     ),
   );
@@ -58,7 +60,7 @@ export class MenuItem {
 @Component({
   selector: 'pf-menu-label',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'block px-2 pb-1 pt-2 text-[11.5px] font-medium uppercase tracking-[0.05em] text-fg-subtle' },
+  host: { class: 'block px-2.5 pb-1 pt-2 text-[11.5px] font-medium uppercase tracking-[0.05em] text-fg-subtle' },
   template: `<ng-content />`,
 })
 export class MenuLabel {}
@@ -66,7 +68,7 @@ export class MenuLabel {}
 @Component({
   selector: 'pf-menu-separator',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'my-1 block h-px bg-line', role: 'separator' },
+  host: { class: 'mx-1.5 my-1 block h-px bg-[var(--glass-divider)]', role: 'separator' },
   template: '',
 })
 export class MenuSeparator {}
@@ -77,15 +79,23 @@ export const MENU = [CdkMenu, Menu, MenuItem, MenuLabel, MenuSeparator] as const
 export type TabItem = { value: string; label: string; count?: number; disabled?: boolean };
 
 /**
- * The tab list. The page renders the active panel itself (only the active one is created,
- * like Radix tabs), wrapped in an element with role="tabpanel" and class "pt-5".
+ * The tab list: a glass segmented bar with a "pill" that slides to the active tab. The page
+ * renders the active panel itself (only the active one is created, like Radix tabs), wrapped
+ * in an element with role="tabpanel" and class "pt-5".
  */
 @Component({
   selector: 'pf-tabs',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block' },
   template: `
-    <div class="-mx-1 flex gap-1 overflow-x-auto border-b border-line px-1" role="tablist" aria-label="Sections" (keydown)="onKey($event)">
+    <div
+      #list
+      class="glass-track relative flex w-fit max-w-full gap-0.5 overflow-x-auto rounded-[14px] p-1 [scrollbar-width:thin]"
+      role="tablist"
+      aria-label="Sections"
+      (keydown)="onKey($event)"
+    >
+      <span #pill class="pf-indicator glass-thumb rounded-[10px]" aria-hidden="true"></span>
       @for (item of items(); track item.value) {
         <button
           type="button"
@@ -99,7 +109,7 @@ export type TabItem = { value: string; label: string; count?: number; disabled?:
         >
           {{ item.label }}
           @if (item.count !== undefined) {
-            <span class="num rounded-[3px] bg-surface-3 px-1.5 py-px text-[11.5px] text-fg-muted">{{ item.count }}</span>
+            <span class="num rounded-full bg-[var(--glass-track)] px-1.5 py-px text-[11.5px] text-fg-muted">{{ item.count }}</span>
           }
         </button>
       }
@@ -111,9 +121,28 @@ export class Tabs {
   readonly items = input.required<TabItem[]>();
   readonly value = model.required<string>();
   private readonly base =
-    'relative -mb-px inline-flex h-10 shrink-0 items-center gap-2 border-b-2 px-2.5 text-[13.5px] font-medium hover:text-fg disabled:opacity-40';
-  protected readonly activeClass = cn(this.base, 'border-primary text-fg');
-  protected readonly idleClass = cn(this.base, 'border-transparent text-fg-muted');
+    'relative z-[1] inline-flex h-8 shrink-0 items-center gap-2 rounded-[10px] px-3 text-[13.5px] font-medium transition-colors duration-150 disabled:opacity-40';
+  protected readonly activeClass = cn(this.base, 'text-fg');
+  protected readonly idleClass = cn(this.base, 'text-fg-muted hover:bg-[var(--glass-hover)] hover:text-fg');
+  private readonly list = viewChild<ElementRef<HTMLElement>>('list');
+  private readonly pill = viewChild<ElementRef<HTMLElement>>('pill');
+
+  constructor() {
+    slidingIndicator({
+      container: () => this.list()?.nativeElement,
+      indicator: () => this.pill()?.nativeElement,
+      active: (list) => list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'),
+      track: () => [this.value(), this.items()],
+      // Keep the active tab visible when the bar scrolls sideways on a phone.
+      placed: (list, tab) => {
+        if (list.scrollWidth <= list.clientWidth) return;
+        const left = tab.offsetLeft - 8;
+        const right = tab.offsetLeft + tab.offsetWidth + 8;
+        if (left < list.scrollLeft) list.scrollLeft = left;
+        else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth;
+      },
+    });
+  }
 
   /** Arrow keys move between tabs, as the WAI-ARIA tabs pattern expects. */
   protected onKey(e: KeyboardEvent): void {

@@ -22,8 +22,9 @@ import { ToastService } from '../core/toast';
   },
   template: `
     @for (t of toasts.items(); track t.id) {
+      <!-- Each notice is a small glass capsule. The blur sits on the notice, never on the fixed host. -->
       <div
-        class="pointer-events-auto flex items-start gap-2.5 rounded-[var(--r-lg)] border border-line bg-surface px-3.5 py-3 text-[13.5px] text-fg shadow-pop"
+        class="glass-strong pf-toast-in pointer-events-auto flex items-start gap-2.5 rounded-[22px] py-3 pl-4 pr-3 text-[13.5px] text-fg"
         [attr.role]="t.kind === 'error' ? 'alert' : 'status'"
       >
         @switch (t.kind) {
@@ -46,7 +47,7 @@ import { ToastService } from '../core/toast';
         @if (t.action) {
           <button
             type="button"
-            class="shrink-0 self-center rounded-[var(--r)] bg-primary px-2 py-1 text-[12.5px] font-medium text-on-fill hover:bg-primary-hover"
+            class="btn-primary pf-press shrink-0 self-center rounded-full px-3 py-1 text-[12.5px] font-medium"
             (click)="t.action.onClick(); toasts.dismiss(t.id)"
           >
             {{ t.action.label }}
@@ -54,7 +55,7 @@ import { ToastService } from '../core/toast';
         }
         <button
           type="button"
-          class="-mr-1 -mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--r-sm)] text-fg-subtle hover:bg-surface-3 hover:text-fg"
+          class="-mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full text-fg-subtle hover:bg-[var(--glass-hover)] hover:text-fg"
           aria-label="Close notification"
           (click)="toasts.dismiss(t.id)"
         >
