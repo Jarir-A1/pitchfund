@@ -4,16 +4,23 @@
 # backend. The browser only ever talks to this one origin, so the session cookie stays
 # first-party and the live funding stream (Server-Sent Events) uses the same address.
 #
-# BACKEND_INTERNAL_URL is read when the container starts:
-#   docker compose  http://backend:8000          (default)
-#   anywhere else   https://<your-backend>.onrender.com
+# Settings, read when the container starts:
+#   BACKEND_INTERNAL_URL  where the API runs        (Docker: http://backend:8000)
+#   TRUSTED_PROXIES       proxies in front of Caddy whose X-Forwarded-For may be believed.
+#                         Default: private networks (the optional HTTPS proxy in deploy/).
+#                         On AWS the deploy script adds CloudFront's published address ranges.
+#   ORIGIN_VERIFY         optional secret. When set, requests that arrive from the internet
+#                         without the header X-PF-Origin-Verify: <secret> are refused, so only
+#                         our own CloudFront distribution can reach this server.
 {
 	admin off
 	auto_https off
 	persist_config off
 	servers {
-		# Keep the visitor's address when the optional HTTPS proxy (deploy/Caddyfile) sits in front.
-		trusted_proxies static private_ranges
+		trusted_proxies static {$TRUSTED_PROXIES:private_ranges}
+		# Read X-Forwarded-For from the right: the first address that is not a trusted proxy is
+		# the visitor. A visitor cannot fake their address by sending the header themselves.
+		trusted_proxies_strict
 	}
 }
 
@@ -26,12 +33,39 @@
 		-Server
 	}
 
+	# Liveness of this container only (used by the Docker health check).
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	# Only our CloudFront may talk to the server from the internet (when ORIGIN_VERIFY is set).
+	# Requests from the server itself and the Docker network are allowed for health checks.
+	@unverified {
+		expression `{env.ORIGIN_VERIFY} != "" && {http.request.header.X-PF-Origin-Verify} != {env.ORIGIN_VERIFY}`
+		not remote_ip private_ranges
+	}
+	handle @unverified {
+		respond "Forbidden" 403
+	}
+
 	@api path /api /api/*
 	handle @api {
+		# Refuse oversized bodies early (the largest upload, slides, is 25 MB).
+		request_body {
+			max_size 32MB
+		}
 		# No compression here, and flush at once, so live updates are never held back.
 		reverse_proxy {$BACKEND_INTERNAL_URL:http://backend:8000} {
 			header_up Host {upstream_hostport}
+			# Exactly one clean value: the visitor's real address as worked out above.
+			header_up X-Forwarded-For {client_ip}
+			# The CloudFront secret is for this proxy only; the API never needs to see it.
+			header_up -X-PF-Origin-Verify
 			flush_interval -1
+			transport http {
+				# Shorter than uvicorn's keep-alive (75 s), so a closed connection is never reused.
+				keepalive 30s
+			}
 		}
 	}
 

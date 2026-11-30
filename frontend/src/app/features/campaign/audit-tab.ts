@@ -4,6 +4,7 @@ import { LucideDownload, LucideHistory, LucideShieldCheck, LucideTriangleAlert }
 import { Api, errorMessage } from '../../core/api';
 import type { components } from '../../core/api-types';
 import { dateTime, relative } from '../../core/format';
+import { pluralize } from '../../core/utils';
 import { injectAuditLog, type CampaignDetail } from '../../core/queries/campaign';
 import { Badge } from '../../ui/badge';
 import { Button } from '../../ui/button';
@@ -38,7 +39,7 @@ const FILTERS: { value: string; label: string }[] = [
   template: `
     @if (verify.data(); as v) {
       <pf-notice [tone]="v.intact ? 'success' : 'danger'" [icon]="v.intact ? shieldIcon : alertIcon" [title]="v.intact ? 'The audit chain is intact' : 'The audit chain is broken'">
-        {{ v.message }} Checked {{ v.checked }} entries, {{ v.campaign_entries }} of them in this campaign, {{ relative(v.checked_at) }}.
+        {{ v.message }} Checked {{ pluralize(v.checked, 'entry', 'entries') }}, {{ v.campaign_entries }} of them in this campaign, {{ relative(v.checked_at) }}.
       </pf-notice>
     }
     @if (verify.isError()) {
@@ -124,6 +125,7 @@ export class AuditTab {
   protected readonly filters = FILTERS;
   protected readonly dateTime = dateTime;
   protected readonly relative = relative;
+  protected readonly pluralize = pluralize;
   protected readonly errorMessage = errorMessage;
   protected readonly shieldIcon = LucideShieldCheck;
   protected readonly alertIcon = LucideTriangleAlert;

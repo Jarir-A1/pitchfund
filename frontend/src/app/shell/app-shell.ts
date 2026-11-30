@@ -1,4 +1,7 @@
-import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { BreakpointObserver } from '@angular/cdk/layout';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { map } from 'rxjs';
 import { Router, RouterLink, RouterOutlet } from '@angular/router';
 import { LucideChevronRight, LucideDynamicIcon, LucideLock, LucideMenu, LucideMoon, LucideSun, LucideX } from '@lucide/angular';
 import { errorMessage } from '../core/api';
@@ -68,7 +71,7 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
       @let user = me()!;
       <div class="min-h-dvh lg:grid lg:grid-cols-[var(--sidebar-w)_minmax(0,1fr)]">
         <!-- Sidebar: static on desktop, a drawer on small screens -->
-        <aside [class]="sidebarClass()" aria-label="Main navigation">
+        <aside #sidebar id="app-sidebar" [class]="sidebarClass()" [attr.inert]="drawerHidden() ? '' : null" aria-label="Main navigation">
           <div class="flex h-[var(--topbar-h)] items-center gap-2.5 border-b border-line px-4">
             <a [routerLink]="home()" class="flex items-center gap-2.5 no-underline hover:no-underline">
               <span class="inline-flex size-7 items-center justify-center rounded-[var(--r)] bg-primary text-[12px] font-bold tracking-tight text-on-fill">PF</span>
@@ -77,7 +80,7 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
                 <span class="block text-[11.5px] text-fg-subtle">{{ roleLabel[user.user.role] }}</span>
               </span>
             </a>
-            <button pfIconButton label="Close navigation" size="sm" class="ml-auto lg:hidden" (click)="navOpen.set(false)"><svg lucideX></svg></button>
+            <button pfIconButton label="Close navigation" size="sm" class="ml-auto lg:hidden" (click)="closeNav()"><svg lucideX></svg></button>
           </div>
 
           <nav class="flex-1 overflow-y-auto px-3 py-4">
@@ -132,14 +135,22 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
           </div>
         </aside>
         @if (navOpen()) {
-          <div class="fixed inset-0 z-30 bg-[var(--scrim)] lg:hidden" (click)="navOpen.set(false)" aria-hidden="true"></div>
+          <div class="fixed inset-0 z-30 bg-[var(--scrim)] lg:hidden" (click)="closeNav()" aria-hidden="true"></div>
         }
 
         <div class="flex min-w-0 flex-col">
           <header
             class="no-print sticky top-0 z-20 flex h-[var(--topbar-h)] items-center gap-2 border-b border-line bg-[color-mix(in_srgb,var(--bg)_88%,transparent)] px-3 backdrop-blur sm:px-5"
           >
-            <button #navButton pfIconButton label="Open navigation" class="lg:hidden" (click)="navOpen.set(true)"><svg lucideMenu></svg></button>
+            <button
+              #navButton
+              pfIconButton
+              label="Open navigation"
+              class="lg:hidden"
+              aria-controls="app-sidebar"
+              [attr.aria-expanded]="navOpen()"
+              (click)="openNav()"
+            ><svg lucideMenu></svg></button>
             <nav aria-label="Breadcrumb" class="min-w-0 flex-1">
               <ol class="flex min-w-0 items-center gap-1 text-[13.5px]">
                 <li class="hidden shrink-0 sm:block">
@@ -197,11 +208,39 @@ export class AppShell {
   // read: ElementRef, because the ref sits on the IconButton component, not a plain element.
   private readonly navButton = viewChild('navButton', { read: ElementRef<HTMLButtonElement> });
 
-  /** Escape closes the phone navigation drawer and puts the focus back on its button. */
-  protected closeNavFromKeyboard(): void {
+  private readonly sidebar = viewChild<ElementRef<HTMLElement>>('sidebar');
+  private readonly injector = inject(Injector);
+
+  /** True from the lg breakpoint up, where the sidebar is always visible and never a drawer. */
+  private readonly desktop = (() => {
+    const query = '(min-width: 1024px)';
+    const bp = inject(BreakpointObserver);
+    return toSignal(bp.observe(query).pipe(map((state) => state.matches)), { initialValue: bp.isMatched(query) });
+  })();
+
+  /**
+   * The closed drawer is only moved off screen with a CSS transform, so its links would still be
+   * reachable with Tab. `inert` removes it from the tab order and the accessibility tree, but only
+   * below lg: on desktop the same element is the visible sidebar.
+   */
+  protected readonly drawerHidden = computed(() => !this.desktop() && !this.navOpen());
+
+  protected openNav(): void {
+    this.navOpen.set(true);
+    // Wait for the render that removes `inert`: an inert element cannot take focus.
+    afterNextRender(() => this.sidebar()?.nativeElement.querySelector<HTMLElement>('a[href]')?.focus(), { injector: this.injector });
+  }
+
+  /** Closes the drawer and puts the focus back on the button that opened it. */
+  protected closeNav(): void {
     if (!this.navOpen()) return;
     this.navOpen.set(false);
     this.navButton()?.nativeElement.focus();
+  }
+
+  /** Escape closes the phone navigation drawer. */
+  protected closeNavFromKeyboard(): void {
+    this.closeNav();
   }
 
   protected readonly area = computed(() => this.shell.pathname().split('/')[1] ?? '');

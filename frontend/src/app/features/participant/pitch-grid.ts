@@ -187,7 +187,7 @@ export class WalletStrip {
       </div>
     } @else if (query.data(); as data) {
       <div class="flex flex-wrap items-center justify-between gap-2 text-[13px] text-fg-muted" aria-live="polite">
-        <span>Showing <span class="num font-medium text-fg">{{ num(data.teams.length) }}</span> of {{ num(data.total_teams) }} teams</span>
+        <span>Showing <span class="num font-medium text-fg">{{ num(data.teams.length) }}</span> of {{ pluralize(data.total_teams, 'team') }}</span>
         <span>{{ data.funding_note }}</span>
       </div>
       @if (data.sort_note) {
@@ -223,6 +223,7 @@ export class PitchGrid {
   readonly cid = input.required<string>();
   readonly role = input.required<ParticipantRole>();
   protected readonly num = num;
+  protected readonly pluralize = pluralize;
   protected readonly errorMessage = errorMessage;
   protected readonly usersIcon = LucideUsers;
   protected readonly searchMax = SEARCH_MAX;

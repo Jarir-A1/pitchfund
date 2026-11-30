@@ -45,6 +45,10 @@ import { Notice, Skeleton } from '../../ui/feedback';
             </p>
           </div>
         }
+        <!-- The toast sits outside the dialog, so a failed save is also written here. -->
+        @if (ack.isError()) {
+          <pf-notice tone="danger" title="Your acknowledgement was not saved" class="mt-3">{{ errorMessage(ack.error()) }}</pf-notice>
+        }
         <ng-container footer>
           <button pfButton [loading]="ack.isPending()" [disabled]="!notice.data()" (click)="ack.mutate()"><svg lucideShieldCheck></svg>I have read this</button>
         </ng-container>

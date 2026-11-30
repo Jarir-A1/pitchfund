@@ -23,6 +23,7 @@ import {
   type RubricView,
 } from '../../core/queries/campaign';
 import { ToastService } from '../../core/toast';
+import { checkUpload } from '../../core/utils';
 import { Badge } from '../../ui/badge';
 import { Button, type ButtonVariant } from '../../ui/button';
 import { Card, CardBody, CardFooter, CardHeader, IconTile } from '../../ui/card';
@@ -34,6 +35,13 @@ import { QuoteBlock } from '../../ui/quote';
 import { PanelSkeleton, QueryError } from './common';
 
 const ACCEPT = '.pdf,.docx,.txt,.md';
+
+/**
+ * The server's rules for the rubric and the brief (DOCUMENT_EXTS and max_upload_mb_document in the
+ * backend). The API does not send them for these two uploads, unlike the team submission, so they
+ * are repeated here; the server still has the last word.
+ */
+const DOCUMENT_UPLOAD = { extensions: ACCEPT.split(','), maxMb: 10 };
 
 type Issue = { code: string | null; kind: string; message: string };
 type Report = { issues?: Issue[]; parse_warnings?: string[]; extract_warnings?: string[]; hidden_text_removed?: number; parse_quality?: string | null };
@@ -296,6 +304,9 @@ export class CriteriaEditor {
     } @else if (q.isError()) {
       <pf-query-error [error]="q.error()" (retry)="q.refetch()" />
     } @else if (q.data(); as data) {
+      @if (fileError(); as problem) {
+        <pf-notice tone="danger" title="That file was not uploaded">{{ problem }}</pf-notice>
+      }
       @if (!data.rubric) {
         <pf-card>
           <pf-card-header title="Marking rubric"><pf-icon-tile icon tone="primary"><svg lucideScrollText></svg></pf-icon-tile></pf-card-header>
@@ -451,7 +462,12 @@ export class RubricCard {
   }));
   protected readonly busy = computed(() => this.upload.isPending() || this.reparse.isPending() || this.confirmRubric.isPending());
 
+  protected readonly fileError = signal<string | null>(null);
+
   protected async pickRubric(file: File): Promise<void> {
+    const problem = checkUpload(file, { ...DOCUMENT_UPLOAD, what: 'rubric' });
+    this.fileError.set(problem);
+    if (problem) return;
     if (this.q.data()?.rubric?.status === 'confirmed') {
       const { confirmed } = await this.confirm.ask({
         title: 'Replace the confirmed rubric?',
@@ -485,7 +501,7 @@ export class RubricCard {
 
 @Component({
   selector: 'pf-brief-card',
-  imports: [Badge, Card, CardBody, CardHeader, IconTile, EmptyState, PanelSkeleton, QueryError, FilePicker, QuoteBlock, LucideFileText, LucideDownload],
+  imports: [Badge, Card, CardBody, CardHeader, IconTile, EmptyState, Notice, PanelSkeleton, QueryError, FilePicker, QuoteBlock, LucideFileText, LucideDownload],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block' },
   template: `
@@ -501,6 +517,9 @@ export class RubricCard {
             <pf-file-picker actions [label]="data.brief ? 'Replace brief' : 'Upload brief'" (picked)="pick($event)" [loading]="upload.isPending()" [variant]="data.brief ? 'secondary' : 'primary'" />
           }
         </pf-card-header>
+        @if (fileError(); as problem) {
+          <pf-notice tone="danger" class="mx-4 my-4 sm:mx-5" title="That file was not uploaded">{{ problem }}</pf-notice>
+        }
         @if (!data.brief) {
           <pf-empty-state compact [icon]="bookIcon" title="No brief yet">Upload the assignment brief so the Pitch Coach can answer questions about it.</pf-empty-state>
         } @else {
@@ -600,7 +619,12 @@ export class BriefCard {
     onError: (e: Error) => this.toast.error(errorMessage(e)),
   }));
 
+  protected readonly fileError = signal<string | null>(null);
+
   protected async pick(file: File): Promise<void> {
+    const problem = checkUpload(file, { ...DOCUMENT_UPLOAD, what: 'assignment brief' });
+    this.fileError.set(problem);
+    if (problem) return;
     if (this.q.data()?.brief) {
       const { confirmed } = await this.confirm.ask({
         title: 'Replace the assignment brief?',

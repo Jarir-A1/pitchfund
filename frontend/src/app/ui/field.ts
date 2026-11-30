@@ -4,6 +4,7 @@ import {
   Directive,
   ElementRef,
   afterNextRender,
+  afterRenderEffect,
   booleanAttribute,
   computed,
   inject,
@@ -63,6 +64,33 @@ export class Field {
   readonly error = input<string | null | undefined>();
   readonly required = input(false, { transform: booleanAttribute });
   readonly htmlFor = input<string | undefined>();
+
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  /** What this field last added to a control's aria-describedby, so it can be swapped or removed. */
+  private added: { control: HTMLElement; token: string } | null = null;
+
+  constructor() {
+    // Points the control (found by the id in `htmlFor`) at the message shown below it, so a screen
+    // reader reads the hint or the error with the control. The control's id is never changed and
+    // describedby ids that a component set itself are kept.
+    afterRenderEffect(() => {
+      const id = this.htmlFor();
+      const token = id ? (this.error() ? `${id}-error` : this.hint() ? `${id}-hint` : null) : null;
+      const found = id ? this.host.ownerDocument.getElementById(id) : null;
+      const control = found && this.host.contains(found) ? found : null;
+      if (this.added?.control === control && this.added?.token === token) return;
+      if (this.added) this.describe(this.added.control, this.added.token, false);
+      this.added = control && token ? { control, token } : null;
+      if (this.added) this.describe(control!, token!, true);
+    });
+  }
+
+  private describe(control: HTMLElement, token: string, on: boolean): void {
+    const tokens = (control.getAttribute('aria-describedby') ?? '').split(/\s+/).filter((t) => t && t !== token);
+    if (on) tokens.push(token);
+    if (tokens.length > 0) control.setAttribute('aria-describedby', tokens.join(' '));
+    else control.removeAttribute('aria-describedby');
+  }
 }
 
 /**

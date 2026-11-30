@@ -39,8 +39,12 @@ const SIZES: Record<ButtonSize, string> = {
     '[class]': 'classes()',
     '[attr.type]': 'isButton ? type() : null',
     '[attr.disabled]': 'isButton && (disabled() || loading()) ? "" : null',
-    '[attr.aria-disabled]': '!isButton && disabled() ? "true" : null',
+    // A link has no `disabled` attribute: it is announced as disabled, taken out of the tab order
+    // and its click is blocked (see onClick), so Enter on it does nothing either.
+    '[attr.aria-disabled]': '!isButton && inactive() ? "true" : null',
+    '[attr.tabindex]': '!isButton && inactive() ? "-1" : null',
     '[attr.aria-busy]': 'loading() || null',
+    '(click)': 'onClick($event)',
   },
   template: `
     @if (loading()) {
@@ -59,6 +63,19 @@ export class Button {
   readonly disabled = input(false, { transform: booleanAttribute });
   readonly block = input(false, { transform: booleanAttribute });
   readonly type = input<'button' | 'submit' | 'reset'>('button');
+  protected readonly inactive = computed(() => this.disabled() || this.loading());
+
+  /**
+   * Stops a disabled link from navigating or downloading. This listener belongs to the component,
+   * so it runs before the routerLink directive's own click handler on the same element, and
+   * stopImmediatePropagation keeps that handler from firing.
+   */
+  protected onClick(event: Event): void {
+    if (this.isButton || !this.inactive()) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+
   protected readonly classes = computed(() =>
     cn(BASE, VARIANTS[this.variant()], this.variant() !== 'link' && SIZES[this.size()], this.block() && 'w-full'),
   );

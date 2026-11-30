@@ -53,7 +53,7 @@ import { MENU, MENU_ALIGN_END, MENU_ALIGN_START } from '../ui/menu';
           {{ theme.resolved() === 'dark' ? 'Light theme' : 'Dark theme' }}
         </button>
         <pf-menu-separator />
-        <button pfMenuItem danger (triggered)="auth.signOut()"><svg lucideLogOut></svg>Sign out</button>
+        <button pfMenuItem danger (triggered)="signOut()"><svg lucideLogOut></svg>Sign out</button>
       </pf-menu>
     </ng-template>
   `,
@@ -64,6 +64,11 @@ export class AccountMenu {
   protected readonly theme = inject(ThemeService);
   protected readonly alignEnd = MENU_ALIGN_END;
   protected readonly alignStart = MENU_ALIGN_START;
+
+  /** signOut never rejects (it shows its own toast on failure), so nothing is left unhandled here. */
+  protected signOut(): void {
+    void this.auth.signOut();
+  }
 
   readonly me = input.required<Me>();
   readonly compact = input(false, { transform: booleanAttribute });

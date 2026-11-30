@@ -21,7 +21,8 @@ const CHIPS = [100, 250, 500];
     @if (pitch().position; as position) {
       <pf-dialog
         [open]="true"
-        (openChange)="!$event && !invest.isPending() && closed.emit()"
+        [dismissible]="!invest.isPending()"
+        (openChange)="!$event && closed.emit()"
         [title]="'Back ' + pitch().display_name"
         description="Virtual dollars only. You can withdraw while the campaign is open or in funding."
         size="sm"
@@ -47,7 +48,6 @@ const CHIPS = [100, 250, 500];
                 autocomplete="off"
                 [value]="raw()"
                 [invalid]="!!(fieldError() ?? localError())"
-                aria-describedby="invest-amount-hint invest-amount-error"
                 (input)="onType($event)"
               />
             </pf-input-group>

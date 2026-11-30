@@ -15,6 +15,7 @@ import {
   type ReviewResponse,
 } from '../../../core/queries/participant';
 import { ToastService } from '../../../core/toast';
+import { pluralize } from '../../../core/utils';
 import { Badge, type BadgeTone } from '../../../ui/badge';
 import { Button } from '../../../ui/button';
 import { Card, CardBody, CardHeader, IconTile } from '../../../ui/card';
@@ -496,6 +497,6 @@ export class CoachPanel {
   protected summaryOf(v: View): string {
     if (v.mode === 'ask') return v.question ?? '';
     if (v.status === 'failed') return 'Did not finish';
-    return `${v.items.length} hints${v.withheld ? `, ${v.withheld} withheld` : ''}`;
+    return `${pluralize(v.items.length, 'hint')}${v.withheld ? `, ${v.withheld} withheld` : ''}`;
   }
 }

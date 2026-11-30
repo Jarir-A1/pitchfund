@@ -10,7 +10,7 @@ export type ToastItem = ToastOptions & { id: number; kind: ToastKind; title: str
 
 /**
  * Small pop-up notices in the bottom-right corner (the React version used "sonner").
- * Rendered by <pf-toaster> in the root component.
+ * Rendered by <pf-toaster>, mounted under <body> by mountToaster() (see ui/toaster.ts).
  */
 @Injectable({ providedIn: 'root' })
 export class ToastService {

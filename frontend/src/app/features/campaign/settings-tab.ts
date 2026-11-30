@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSign
 import { injectMutation } from '@tanstack/angular-query';
 import { LucideLock } from '@lucide/angular';
 import { Api, ApiError, errorMessage } from '../../core/api';
+import type { components } from '../../core/api-types';
 import {
   BACKER_VISIBILITY,
   FUNDING_VISIBILITY,
@@ -48,7 +49,7 @@ type Form = {
   data_notice: string;
 };
 
-type UpdateResult = { campaign: CampaignDetail; changes: Record<string, unknown[]>; wallets_updated: number; warnings?: string[] };
+type UpdateResult = components['schemas']['CampaignUpdateResult'];
 
 const LABELS: Record<string, string> = {
   title: 'Title',

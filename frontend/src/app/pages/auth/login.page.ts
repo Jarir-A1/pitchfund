@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ElementRef, afterNextRender, effect, inject, input, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, input, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { injectMutation } from '@tanstack/angular-query';
 import {
@@ -21,6 +21,15 @@ import { Autofocus, Checkbox, Field, Input, InputGroup } from '../../ui/field';
 type Errors = { email?: string; password?: string; form?: string };
 
 const REMEMBER_KEY = 'pitchfund.lastEmail';
+/** The email remembered from the last sign-in, or '' (also when storage is blocked). */
+function rememberedEmail(): string {
+  try {
+    return localStorage.getItem(REMEMBER_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const PRINCIPLES = [
@@ -124,7 +133,7 @@ const PRINCIPLES = [
                 [value]="email()"
                 [invalid]="!!errors().email"
                 (input)="email.set($any($event.target).value); clear('email')"
-                pfAutofocus
+                [pfAutofocus]="!remembered"
               />
             </pf-input-group>
           </pf-field>
@@ -133,9 +142,9 @@ const PRINCIPLES = [
             <pf-input-group trailing>
               <svg leading lucideKeyRound></svg>
               <input
-                #passwordInput
                 pfInput
                 id="password"
+                [pfAutofocus]="remembered"
                 [type]="showPassword() ? 'text' : 'password'"
                 autocomplete="current-password"
                 placeholder="Your password"
@@ -180,13 +189,18 @@ export class LoginPage {
   private readonly api = inject(Api);
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
-  private readonly passwordInput = viewChild<ElementRef<HTMLInputElement>>('passwordInput');
 
   /** `?next=` from the address bar (bound by the router). */
   readonly next = input<string | undefined>();
 
   protected readonly principles = PRINCIPLES;
-  protected readonly email = signal('');
+  /**
+   * Read before the first render, so the page knows which field to focus: the password field when
+   * an email is remembered, the email field otherwise. (Deciding after render lost the race with
+   * the email field's own autofocus.)
+   */
+  protected readonly remembered = rememberedEmail();
+  protected readonly email = signal(this.remembered);
   protected readonly password = signal('');
   protected readonly remember = signal(true);
   protected readonly showPassword = signal(false);
@@ -210,17 +224,6 @@ export class LoginPage {
   }));
 
   constructor() {
-    afterNextRender(() => {
-      try {
-        const saved = localStorage.getItem(REMEMBER_KEY);
-        if (saved) {
-          this.email.set(saved);
-          this.passwordInput()?.nativeElement.focus();
-        }
-      } catch {
-        /* storage unavailable */
-      }
-    });
     // Already signed in: go home.
     effect(() => {
       const me = this.auth.me.data();

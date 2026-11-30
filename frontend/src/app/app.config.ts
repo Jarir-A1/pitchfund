@@ -1,4 +1,5 @@
 import { provideHttpClient, withFetch, withInterceptors } from '@angular/common/http';
+import { OVERLAY_DEFAULT_CONFIG } from '@angular/cdk/overlay';
 import { ApplicationConfig, provideBrowserGlobalErrorListeners, provideZonelessChangeDetection } from '@angular/core';
 import { TitleStrategy, provideRouter, withComponentInputBinding, withInMemoryScrolling, withRouterConfig } from '@angular/router';
 import { QueryClient, provideTanStackQuery } from '@tanstack/angular-query';
@@ -35,5 +36,9 @@ export const appConfig: ApplicationConfig = {
     ),
     { provide: TitleStrategy, useClass: PitchFundTitle },
     provideTanStackQuery(createQueryClient),
+    // CDK 22 opens overlays in the browser's top layer (popover) by default, which ignores
+    // z-index: toasts could never show above a dialog. Plain fixed overlays keep the stacking
+    // order in styles.css (overlays 60, notices 70).
+    { provide: OVERLAY_DEFAULT_CONFIG, useValue: { usePopover: false } },
   ],
 };

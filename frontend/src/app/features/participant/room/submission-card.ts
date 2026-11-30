@@ -14,6 +14,7 @@ import { Api, ApiError, errorMessage } from '../../../core/api';
 import { dateTime, num, relative } from '../../../core/format';
 import { injectSubmission, type SubmissionVersion } from '../../../core/queries/participant';
 import { ToastService } from '../../../core/toast';
+import { checkUpload } from '../../../core/utils';
 import { Badge } from '../../../ui/badge';
 import { Button, IconButton } from '../../../ui/button';
 import { Card, CardBody, CardHeader, IconTile } from '../../../ui/card';
@@ -130,6 +131,11 @@ export class SlotRow {
                   </a>
                 </div>
               }
+              @if (fileError(); as fe) {
+                @if (fe.slot === 'proposal') {
+                  <p class="mt-2 text-[12.5px] font-medium text-danger" role="alert">{{ fe.message }}</p>
+                }
+              }
               @if (open()) {
                 <ng-container actions>
                   <button pfButton size="sm" [variant]="proposal ? 'secondary' : 'primary'" [loading]="busy() === 'proposal' && upload.isPending()" [disabled]="!!busy()" (click)="proposalFile.click()">
@@ -159,6 +165,11 @@ export class SlotRow {
                 </div>
               } @else {
                 <p class="text-[13.5px] text-fg-muted">Optional. Investors can open the slides from your pitch page.</p>
+              }
+              @if (fileError(); as fe) {
+                @if (fe.slot === 'slides') {
+                  <p class="mt-2 text-[12.5px] font-medium text-danger" role="alert">{{ fe.message }}</p>
+                }
               }
               @if (open()) {
                 <ng-container actions>
@@ -276,6 +287,8 @@ export class SubmissionCard {
   protected readonly videoUrl = signal('');
   protected readonly videoError = signal<string | null>(null);
   protected readonly busy = signal<Slot | null>(null);
+  /** Why the last chosen file was not sent, shown under the slot it was meant for. */
+  protected readonly fileError = signal<{ slot: 'proposal' | 'slides'; message: string } | null>(null);
   protected readonly open = computed(() => this.canUpload() && !!this.query.data()?.can_upload);
   protected readonly done = computed(() => {
     const c = this.query.data()?.current;
@@ -344,7 +357,22 @@ export class SubmissionCard {
     const el = e.target as HTMLInputElement;
     const file = el.files?.[0];
     el.value = '';
-    if (file) this.upload.mutate({ slot, file });
+    this.fileError.set(null);
+    if (!file) return;
+    // Same limits the server enforces (they come with the submission data), checked first so a
+    // too-large or wrong-type file is refused here with a clear message, not after a slow upload.
+    const limits = this.query.data()?.limits;
+    if (limits) {
+      const problem =
+        slot === 'proposal'
+          ? checkUpload(file, { extensions: limits.proposal_types, maxMb: limits.proposal_mb, what: 'proposal' })
+          : checkUpload(file, { extensions: limits.slides_types, maxMb: limits.slides_mb, what: 'slides' });
+      if (problem) {
+        this.fileError.set({ slot, message: problem });
+        return;
+      }
+    }
+    this.upload.mutate({ slot, file });
   }
 
   protected submitVideo(): void {

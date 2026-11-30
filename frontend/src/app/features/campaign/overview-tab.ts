@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
 import { RouterLink } from '@angular/router';
 import { LucideArrowRight, LucideCircle, LucideCircleCheck, LucideListChecks, LucideWallet } from '@lucide/angular';
 import { money, num } from '../../core/format';
+import { pluralize } from '../../core/utils';
 import { injectOverview, type CampaignDetail } from '../../core/queries/campaign';
 import { Button } from '../../ui/button';
 import { Card, CardBody, CardHeader, IconTile } from '../../ui/card';
@@ -67,9 +68,9 @@ import { splitHref, stepHref } from './paths';
         <pf-card>
           <pf-card-body>
             <pf-stat-row>
-              <pf-stat label="Teams" [value]="num(o.stats.teams)" [hint]="num(o.stats.students) + ' students'" />
+              <pf-stat label="Teams" [value]="num(o.stats.teams)" [hint]="pluralize(o.stats.students, 'student')" />
               <pf-stat label="Investors" [value]="num(o.stats.investors)" />
-              <pf-stat label="Backed" [value]="money(o.stats.raised)" tone="funding" [hint]="num(o.stats.investments) + ' investments'" [flashKey]="o.stats.raised" />
+              <pf-stat label="Backed" [value]="money(o.stats.raised)" tone="funding" [hint]="pluralize(o.stats.investments, 'investment')" [flashKey]="o.stats.raised" />
               <pf-stat label="Proposals ready" [value]="o.stats.proposals_ready + '/' + o.stats.teams" [hint]="o.stats.submissions + ' with a submission'" />
               <pf-stat label="Unspent" [value]="money(o.stats.unspent)" [hint]="'Students. Investors ' + money(o.stats.investor_unspent)" />
             </pf-stat-row>
@@ -167,6 +168,7 @@ export class OverviewTab {
   readonly campaign = input.required<CampaignDetail>();
   protected readonly money = money;
   protected readonly num = num;
+  protected readonly pluralize = pluralize;
   protected readonly round = Math.round;
   protected readonly q = injectOverview(() => this.campaign().id);
   protected readonly maxFunding = computed(() => Math.max(1, ...(this.q.data()?.funding_by_team ?? []).map((t) => t.total)));

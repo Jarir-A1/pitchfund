@@ -1,6 +1,9 @@
 import { HttpClient, HttpErrorResponse, HttpInterceptorFn, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { QueryClient } from '@tanstack/angular-query';
+import { catchError, firstValueFrom, throwError } from 'rxjs';
+import { ME_KEY } from './session';
+import { ToastService } from './toast';
 
 /**
  * Typed client for the PitchFund API.
@@ -49,12 +52,29 @@ function toParams(query?: Query): HttpParams | undefined {
   return params;
 }
 
-/** Adds the CSRF header to every state-changing call to the API. */
+/**
+ * Adds the CSRF header to every state-changing call to the API, and notices an expired session:
+ * a 401 on any call other than /auth/* (a wrong password is a 401 too, and /auth/me has its own
+ * handling) means the cookie is no longer valid. "Nobody is signed in" is then written to the
+ * cached `me`, and the app shell sends the visitor to /login?next=<this page>.
+ */
 export const apiInterceptor: HttpInterceptorFn = (req, next) => {
   if (!req.url.startsWith('/api/')) return next(req);
+  const qc = inject(QueryClient);
+  const toast = inject(ToastService);
   let headers = req.headers.set('Accept', 'application/json');
   if (req.method !== 'GET' && req.method !== 'HEAD') headers = headers.set('X-PF-Request', '1');
-  return next(req.clone({ headers }));
+  const isAuthCall = req.url.startsWith('/api/auth/');
+  return next(req.clone({ headers })).pipe(
+    catchError((err: unknown) => {
+      // Only react when the app believed someone was signed in, so several parallel 401s act once.
+      if (err instanceof HttpErrorResponse && err.status === 401 && !isAuthCall && qc.getQueryData(ME_KEY)) {
+        qc.setQueryData(ME_KEY, null);
+        toast.info('Your session has ended', { description: 'Sign in again to continue.' });
+      }
+      return throwError(() => err);
+    }),
+  );
 };
 
 function toApiError(err: unknown): unknown {
