@@ -242,12 +242,14 @@ async def reparse_rubric(user: CurrentUser, ip: str | None, campaign_id: uuid.UU
 
 
 async def _parse_with_best_parser(source_text: str) -> ParsedRubric:
-    """The Judge's model when one is configured (offline preset -> heuristics)."""
+    """The Judge's model when one is configured (offline preset -> heuristics). The lecturer
+    waits for the answer, so the INTERACTIVE client is used (AI_INTERACTIVE_TIMEOUT_S, at
+    most one SDK retry); any provider problem falls back to the heuristic parser."""
     spec = get_ai_config().judge
     if spec.is_offline:
         return parse_rubric(source_text)
     try:
-        client = get_client(spec)
+        client = get_client(spec, interactive=True)
     except ProviderError as exc:
         result = parse_rubric(source_text)
         result.warnings.insert(0, f"The AI rubric parser is not available ({exc}), so the built-in parser was used.")

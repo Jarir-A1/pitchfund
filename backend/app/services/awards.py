@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import Scope
 from app.core import audit, events
 from app.core.errors import AppError, InvalidState, NotFound
-from app.db.enums import CampaignStatus, RunPurpose, RunStatus, ScoreStatus, ScoringMode
+from app.db.enums import CampaignStatus, ProcessingStatus, RunPurpose, RunStatus, ScoreStatus, ScoringMode
 from app.db.models import (
     Award,
     Campaign,
@@ -41,6 +41,7 @@ from app.db.models import (
     Team,
     User,
 )
+from app.schemas.awards import UnscoredReason, UnscoredTeam, UnscoredTeamsOut
 from app.schemas.judging import (
     AwardsOut,
     AwardUpdate,
@@ -180,7 +181,8 @@ def _team_rubric_score(
     criteria: Sequence[RubricCriterion], scores: dict[uuid.UUID, JudgeScore], overrides: dict[uuid.UUID, list[ScoreOverride]]
 ) -> float | None:
     """R for one team. A team with no score rows had no processed proposal when the run
-    started: there is nothing to assess, so it scores 0 rather than blocking publication."""
+    started: there is nothing to assess, so it scores 0 rather than blocking publication.
+    `unscored_teams()` lists those teams with the reason, so the 0 is never silent (B2)."""
     if not scores:
         return 0.0
     marks = [
@@ -367,6 +369,97 @@ async def publish_problems(session: AsyncSession, campaign: Campaign, rows: Sequ
     return problems
 
 
+# Why a team has no score in the run behind the proposals (B2), by its current submission.
+_UNSCORED_MESSAGES: dict[str, str] = {
+    "no_proposal": "{team} had not uploaded a proposal, so its rubric score counts as 0.",
+    "proposal_processing": (
+        "{team}'s proposal was still being processed when the AI Judge ran, so its rubric score counts as 0. "
+        "Run the AI Judge again once the proposal is ready."
+    ),
+    "proposal_failed": (
+        "{team}'s proposal file could not be read, so there was nothing to score and its rubric score counts as 0."
+    ),
+    "not_in_run": (
+        "{team}'s proposal became ready after this judging run started, so the run did not score it and its rubric "
+        "score counts as 0. Run the AI Judge again to include it."
+    ),
+    "not_scored": (
+        "The AI Judge stored no score for {team}'s proposal, so its rubric score counts as 0. Run the AI Judge again."
+    ),
+}
+
+
+def _unscored_reason(in_run: bool, proposal_status: str | None) -> UnscoredReason:
+    if in_run:
+        return "not_scored"
+    if proposal_status == ProcessingStatus.PROCESSING:
+        return "proposal_processing"
+    if proposal_status == ProcessingStatus.FAILED:
+        return "proposal_failed"
+    if proposal_status == ProcessingStatus.READY:
+        return "not_in_run"
+    return "no_proposal"
+
+
+async def unscored_teams(session: AsyncSession, rows: Sequence[Award]) -> list[UnscoredTeam]:
+    """Teams of the current proposals that have NO score in the proposals' run (B2).
+
+    Their rubric score stays 0 - nothing was assessed - but a 0 hidden in a ranking is easy
+    to miss, so the lecturer gets this list, with the reason, before publishing."""
+    if not rows:
+        return []
+    run_id = rows[0].judge_run_id
+    _, scored = await _review_facts(session, run_id)
+    missing = [r.team_id for r in rows if r.team_id not in scored]
+    if not missing:
+        return []
+    run = await session.get(JudgeRun, run_id) if run_id else None
+    run_submissions = [uuid.UUID(str(i)) for i in (run.submission_order if run else [])]
+    in_run: set[uuid.UUID] = set()
+    if run_submissions:
+        in_run = set(
+            (await session.execute(select(Submission.team_id).where(Submission.id.in_(run_submissions)))).scalars()
+        )
+    status_of = {
+        row.team_id: row.proposal_status
+        for row in (
+            await session.execute(
+                select(Submission.team_id, Submission.proposal_status).where(
+                    Submission.team_id.in_(missing), Submission.is_current.is_(True)
+                )
+            )
+        ).all()
+    }
+    teams = await _teams_by_id(session, missing)
+    out: list[UnscoredTeam] = []
+    for team_id in missing:
+        team = teams.get(team_id)
+        reason = _unscored_reason(team_id in in_run, status_of.get(team_id))
+        name = team.name if team else "Removed team"
+        out.append(
+            UnscoredTeam(
+                team_id=team_id,
+                team_name=name,
+                team_code=team.code if team else "",
+                reason=reason,
+                message=_UNSCORED_MESSAGES[reason].format(team=name),
+            )
+        )
+    return sorted(out, key=lambda t: t.team_code)
+
+
+async def unscored_teams_view(s: Scope, campaign_id: uuid.UUID) -> UnscoredTeamsOut:
+    """GET /campaigns/{id}/awards/unscored (lecturer)."""
+    campaign = await load_campaign(s, campaign_id)
+    require_lecturer(s, campaign)
+    rows = await current_awards(s.session, campaign.id)
+    return UnscoredTeamsOut(
+        campaign_id=campaign.id,
+        judge_run_id=rows[0].judge_run_id if rows else None,
+        unscored_teams=await unscored_teams(s.session, rows),
+    )
+
+
 async def awards_out(session: AsyncSession, campaign: Campaign) -> AwardsOut:
     rows = await current_awards(session, campaign.id)
     return AwardsOut(
@@ -374,6 +467,7 @@ async def awards_out(session: AsyncSession, campaign: Campaign) -> AwardsOut:
         campaign_status=campaign.status,
         published_at=campaign.published_at,
         rows=await proposal_rows(session, rows),
+        unscored_teams=await unscored_teams(session, rows),  # informational, never blocks publishing
     )
 
 
@@ -717,6 +811,11 @@ async def revise_results(s: Scope, campaign_id: uuid.UUID, body: ReviseRequest) 
     s.session.add_all(copies)
     campaign.status = CampaignStatus.REVIEW.value
     campaign.review_started_at = now
+    # B4: the results are no longer published. Row-level security treats a campaign as
+    # published while published_at is set and the status is published OR archived, so a
+    # campaign archived after a revision would otherwise show students their scores again,
+    # including overrides made after the revision that were never published.
+    campaign.published_at = None
     await s.session.flush()  # the lifecycle trigger re-checks published -> review here
 
     common = {"owner_lecturer_id": campaign.owner_lecturer_id, "campaign_id": campaign.id, "ip": s.ip}
@@ -869,6 +968,8 @@ async def results_view(s: Scope, campaign_id: uuid.UUID) -> ResultsOut:
 __all__ = [
     "RUN_ACTIVE_STATES",
     "active_official_run",
+    "unscored_teams",
+    "unscored_teams_view",
     "awards_out",
     "change_award",
     "context_snippet",

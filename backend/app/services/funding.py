@@ -116,8 +116,15 @@ async def funding_signal(
 ) -> dict[uuid.UUID, int]:
     """Funding per team used for SCORING (staff context only).
 
-    With exclude_incomplete (FR15), money from wallets that backed fewer than
-    `min_distinct` teams does not count towards the funding signal."""
+    With exclude_incomplete (FR15), money from wallets that backed too few teams does not
+    count towards the funding signal. `min_distinct` is the campaign's setting; each
+    wallet's requirement is capped by the teams that wallet can actually back (SPEC 4.4),
+    exactly as the wallet pages (ledger.min_required, campaigns.required_allocations) and
+    the integrity report compute it:
+        student wallet   least(min, active teams - 1 if the owner is in an active team)
+        investor wallet  least(min, active teams listed for investors, i.e. not low-visibility)
+    Without the cap, a campaign with the defaults (min 3) and three teams would drop every
+    student wallet - a student can back only the two OTHER teams (B1)."""
     rows = (
         await session.execute(
             text(
@@ -128,13 +135,27 @@ async def funding_signal(
                       FROM ledger_entries e WHERE e.campaign_id = :c GROUP BY e.wallet_id, e.team_id
                 ), spread AS (
                     SELECT wallet_id, COUNT(*) FILTER (WHERE amount > 0) AS distinct_teams FROM net GROUP BY wallet_id
+                ), available AS (
+                    SELECT COUNT(*) AS active, COUNT(*) FILTER (WHERE NOT low_visibility) AS listed
+                      FROM teams WHERE campaign_id = :c AND removed_at IS NULL
+                ), required AS (
+                    SELECT w.id AS wallet_id,
+                           GREATEST(0, LEAST(:min, CASE
+                               WHEN w.kind = 'student' THEN a.active - CASE WHEN EXISTS (
+                                   SELECT 1 FROM team_members m JOIN teams mt ON mt.id = m.team_id
+                                    WHERE m.campaign_id = w.campaign_id AND m.user_id = w.user_id
+                                      AND m.removed_at IS NULL AND mt.removed_at IS NULL) THEN 1 ELSE 0 END
+                               ELSE a.listed END)) AS needed
+                      FROM wallets w CROSS JOIN available a
+                     WHERE w.campaign_id = :c
                 )
                 SELECT t.id AS team_id,
                        COALESCE(SUM(n.amount) FILTER (
-                           WHERE n.amount > 0 AND (NOT :excl OR s.distinct_teams >= :min)), 0) AS total
+                           WHERE n.amount > 0 AND (NOT :excl OR COALESCE(s.distinct_teams, 0) >= r.needed)), 0) AS total
                   FROM teams t
                   LEFT JOIN net n ON n.team_id = t.id
                   LEFT JOIN spread s ON s.wallet_id = n.wallet_id
+                  LEFT JOIN required r ON r.wallet_id = n.wallet_id
                  WHERE t.campaign_id = :c AND t.removed_at IS NULL
                  GROUP BY t.id
                 """

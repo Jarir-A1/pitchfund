@@ -11,13 +11,24 @@ being read first or next to a weak one (NFR5). Each task:
     -> evidence gate (judge_gate.check_judge_output): both quotations must be found
        character for character, the score must be in range
     -> on failure: retry with a stricter instruction naming the failure (max
-       settings.judge_max_attempts); "no evidence" escalates at once
+       settings.judge_max_attempts); "no evidence" first gets ONE second look with more
+       excerpts (settings.judge_wide_top_k), then escalates
     -> store `verified` (exact substrings + offsets; the DB trigger re-checks them) or
        `escalated` (score NULL, failure_log) for the lecturer to mark (FR24).
 
 Transactions are never held across a model call: retrieval and every write use their
 own short session. The job is resumable and idempotent - tasks already stored for the run
 are skipped - so a provider outage only pauses a run (`waiting_for_model`, NFR14).
+
+Paying only for wanted work: before every task a cheap query checks that the run is still
+active and current, that the campaign is still locked or in review, and that this worker
+still holds the job's lock (app.worker.runner); every score write re-checks the lock in
+its own transaction, so a run is never scored twice by two workers.
+
+Which teams are judged (FR22): every active team's CURRENT proposal must be processed. An
+official run refuses to start while a proposal is still processing (PROPOSALS_PROCESSING);
+a team whose proposal failed or that has none is recorded on the run as excluded, with the
+reason, so the lecturer sees why it has no score instead of a silent 0.
 """
 
 from __future__ import annotations
@@ -35,7 +46,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import func, select, text, update
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.base import (
@@ -78,12 +89,24 @@ from app.db.models import (
 from app.db.session import SecurityContext, tenant_session
 from app.rag import embeddings
 from app.rag.retrieval import CANDIDATES_PER_RETRIEVER, RetrievedChunk, retrieve
-from app.schemas.judging import JudgeRunOut, JudgingOverview, TrustChecks
+from app.rag.text import approx_tokens
+from app.schemas.judging import ExcludedTeam, JudgeRunOut, JudgingOverview, TrustChecks
 from app.services import awards
 from app.services.access import JUDGE_STATES, load_campaign, require_lecturer, require_status
 from app.services.awards import RUN_ACTIVE_STATES, active_official_run
 from app.services.rubric import confirmed_rubric
-from app.worker.queue import JobInfo, JobOutcome, cancel_jobs, enqueue, wake_jobs
+from app.worker.queue import (
+    WAITS,
+    JobInfo,
+    JobOutcome,
+    cancel_jobs,
+    enqueue,
+    wait_budget,
+    wait_delay,
+    wait_progress,
+    waiting_since,
+    wake_jobs,
+)
 
 log = logging.getLogger("pitchfund.judge")
 
@@ -126,9 +149,75 @@ def _short(exc: BaseException, limit: int = 200) -> str:
 # =============================================================================
 # Starting a run
 # =============================================================================
+# Why a team is not judged in a run (stored on the run: retrieval_params["excluded_teams"]).
+EXCLUDED_NO_SUBMISSION = "no_submission"
+EXCLUDED_NO_PROPOSAL = "no_proposal"
+EXCLUDED_PROPOSAL_FAILED = "proposal_failed"
+EXCLUDED_PROPOSAL_PROCESSING = "proposal_processing"  # evaluation studies only; official runs refuse to start
+
+
+def _excluded(team: Team, reason: str, message: str) -> dict[str, Any]:
+    return {"team_id": str(team.id), "team_code": team.code, "team_name": team.name, "reason": reason, "message": message}
+
+
+async def _team_sources(
+    session: AsyncSession, campaign: Campaign, purpose: str
+) -> tuple[list[uuid.UUID], list[dict[str, Any]]]:
+    """The current, processed proposal of every active team (FR8: only the current version
+    counts), and the teams that cannot be judged, each with its reason (FR22).
+
+    An official run must judge every team that submitted, so it refuses to start while a
+    current proposal is still being processed: starting anyway would give that team no
+    score at all. A study run (NFR4/NFR5 evaluation) records such a team as excluded."""
+    teams = (
+        await session.execute(
+            select(Team).where(Team.campaign_id == campaign.id, Team.removed_at.is_(None)).order_by(Team.code)
+        )
+    ).scalars().all()
+    current = {
+        s.team_id: s
+        for s in (
+            await session.execute(
+                select(Submission).where(Submission.campaign_id == campaign.id, Submission.is_current.is_(True))
+            )
+        ).scalars()
+    }
+    ready: list[uuid.UUID] = []
+    excluded: list[dict[str, Any]] = []
+    processing: list[Team] = []
+    for team in teams:
+        submission = current.get(team.id)
+        status = submission.proposal_status if submission is not None else None
+        if submission is None:
+            excluded.append(_excluded(team, EXCLUDED_NO_SUBMISSION, "The team has not submitted anything."))
+        elif status == ProcessingStatus.READY.value and submission.proposal_text:
+            ready.append(submission.id)
+        elif status == ProcessingStatus.PROCESSING.value:
+            processing.append(team)
+        elif status == ProcessingStatus.FAILED.value:
+            reason = (submission.proposal_error or "the file could not be read").rstrip(". ")
+            excluded.append(_excluded(team, EXCLUDED_PROPOSAL_FAILED, f"The proposal could not be processed: {reason}."))
+        else:
+            excluded.append(_excluded(team, EXCLUDED_NO_PROPOSAL, "The current submission has no proposal document."))
+    if processing and purpose == RunPurpose.OFFICIAL:
+        codes = ", ".join(team.code for team in processing)
+        raise Conflict(
+            f"The proposals of {codes} are still being processed. Wait a minute until they are ready (or have "
+            "failed), then start the run again, so that every team is judged.",
+            code="PROPOSALS_PROCESSING",
+            details={"teams": [{"team_id": str(t.id), "team_code": t.code, "team_name": t.name} for t in processing]},
+        )
+    excluded += [
+        _excluded(team, EXCLUDED_PROPOSAL_PROCESSING, "The proposal was still being processed when the run started.")
+        for team in processing
+    ]
+    return ready, excluded
+
+
 async def _source_ids(
-    session: AsyncSession, campaign: Campaign, probe_variant_ids: Sequence[uuid.UUID] | None
-) -> tuple[list[uuid.UUID], str]:
+    session: AsyncSession, campaign: Campaign, probe_variant_ids: Sequence[uuid.UUID] | None, purpose: str
+) -> tuple[list[uuid.UUID], str, list[dict[str, Any]]]:
+    """(ids of what is judged, their kind, excluded teams)."""
     if probe_variant_ids:
         found = (
             await session.execute(
@@ -139,19 +228,9 @@ async def _source_ids(
         ).scalars().all()
         if len(set(found)) != len(set(probe_variant_ids)):
             raise NotFound("One of the probe variants does not exist in this campaign.")
-        return list(found), "probe_variants"
-    # The current, processed proposal of every active team (FR8: only the current version counts).
-    rows = await session.execute(
-        select(Submission.id)
-        .join(Team, Team.id == Submission.team_id)
-        .where(
-            Submission.campaign_id == campaign.id,
-            Submission.is_current.is_(True),
-            Submission.proposal_status == ProcessingStatus.READY.value,
-            Team.removed_at.is_(None),
-        )
-    )
-    return list(rows.scalars().all()), "submissions"
+        return list(found), "probe_variants", []
+    ready, excluded = await _team_sources(session, campaign, purpose)
+    return ready, "submissions", excluded
 
 
 async def start_run(
@@ -193,7 +272,7 @@ async def start_run(
     criteria = await awards.run_criteria(session, None, campaign.id)
     if rubric is None or not rubric.canonical_text or not criteria or any(c.char_start is None for c in criteria):
         raise InvalidState("The campaign has no confirmed rubric to judge against.", code="NO_RUBRIC")
-    sources, source_kind = await _source_ids(session, campaign, probe_variant_ids)
+    sources, source_kind, excluded = await _source_ids(session, campaign, probe_variant_ids, str(purpose))
     if not sources:
         raise InvalidState("No team has a processed proposal to judge yet.", code="NO_SUBMISSIONS")
 
@@ -222,18 +301,25 @@ async def start_run(
         temperature_applied=applied,
         effort=spec.effort,
         embedding_model=embeddings.model_name(),
-        # judge_runs has no rubric column: the rubric version is part of the reproducibility record.
+        # judge_runs has no rubric column: the rubric version is part of the reproducibility
+        # record, as are the answer budget, the wider second look and the excluded teams.
         retrieval_params={
             "mode": settings.retrieval_mode,
             "top_k": settings.retrieval_top_k,
+            "wide_top_k": settings.judge_wide_top_k,
             "rrf_k": settings.rrf_k,
             "candidates_per_retriever": CANDIDATES_PER_RETRIEVER,
+            "query_instruction": embeddings.query_instruction_policy(),
             "chunk_tokens": settings.proposal_chunk_tokens,
             "chunk_overlap": settings.proposal_chunk_overlap,
             "max_attempts": settings.judge_max_attempts,
+            "max_tokens": settings.ai_judge_max_tokens,
+            "fallback_model": spec.fallback_model,
+            "pacing": {"rpm": spec.rpm, "tpm": spec.tpm, "concurrency": spec.concurrency},
             "rubric_id": str(rubric.id),
             "rubric_version": rubric.version_no,
             "sources": source_kind,
+            "excluded_teams": excluded,
         },
         random_seed=seed,
         submission_order=submission_order(seed, sources),
@@ -261,6 +347,7 @@ async def start_run(
             "random_seed": seed,
             "temperature": temperature,
             "total_tasks": run.total_tasks,
+            "excluded_teams": [{"team": t["team_code"], "reason": t["reason"]} for t in excluded],
         },
         ip=ip,
     )
@@ -279,6 +366,31 @@ async def start_official_run(s: Scope, campaign_id: uuid.UUID) -> JudgeRunOut:
 # =============================================================================
 # Run views and controls
 # =============================================================================
+def _excluded_teams(run: JudgeRun) -> list[ExcludedTeam]:
+    out = []
+    for item in (run.retrieval_params or {}).get("excluded_teams") or []:
+        if isinstance(item, dict) and item.get("team_id"):
+            out.append(
+                ExcludedTeam(
+                    team_id=uuid.UUID(str(item["team_id"])),
+                    team_code=str(item.get("team_code") or ""),
+                    team_name=str(item.get("team_name") or ""),
+                    reason=str(item.get("reason") or ""),
+                    message=str(item.get("message") or ""),
+                )
+            )
+    return out
+
+
+def _models_used(run: JudgeRun) -> list[str]:
+    """The models that actually answered (NFR13): set when the run completes, from the
+    stored score rows; a fallback model shows up here even though model_name is the primary."""
+    used = (run.retrieval_params or {}).get("models_used") or {}
+    if isinstance(used, dict):
+        return [str(name) for name, _ in sorted(used.items(), key=lambda item: (-int(item[1] or 0), str(item[0])))]
+    return []
+
+
 def run_out(run: JudgeRun) -> JudgeRunOut:
     return JudgeRunOut(
         id=run.id,
@@ -316,6 +428,8 @@ def run_out(run: JudgeRun) -> JudgeRunOut:
         created_at=run.created_at,
         started_at=run.started_at,
         finished_at=run.finished_at,
+        excluded_teams=_excluded_teams(run),
+        models_used=_models_used(run),
     )
 
 
@@ -476,6 +590,9 @@ async def overview(s: Scope, campaign_id: uuid.UUID) -> JudgingOverview:
         trust=await trust_checks(s.session, trust_run) if trust_run else None,
         can_publish=not publish_problems,
         publish_problems=publish_problems,
+        # Informational (FR22): teams whose rubric score counts as 0 because the run has no
+        # score for them. Deliberately NOT a publish problem.
+        unscored_teams=await awards.unscored_teams(s.session, rows),
     )
 
 
@@ -536,9 +653,13 @@ class _Plan:
     effort: str | None
     mode: str
     top_k: int
+    wide_top_k: int            # excerpts for the second look after "no evidence"
+    max_tokens: int            # the answer budget sent with every call (free-tier safety)
     rubric_text: str
     criteria: list[_Criterion]
     tasks: list[_Task]
+    job_id: uuid.UUID | None = None
+    worker_id: str | None = None  # the job's lock owner: every write checks it (fencing)
 
 
 @dataclass
@@ -553,22 +674,54 @@ class _Outcome:
     output_tokens: int = 0
 
 
+# Why scoring stops early, other than a provider error.
+HALT_CANCELLED = "cancelled"   # the run is no longer active (the lecturer cancelled it)
+HALT_STALE = "stale"           # investing was reopened, or the campaign left locked/review
+HALT_LOCK_LOST = "lock_lost"   # another worker owns the job now (app.worker.runner)
+
+_STOPPED_MESSAGE = (
+    "Stopped because the campaign is no longer locked or in review (for example, investing was reopened). "
+    "Start a new run once submissions are locked again."
+)
+_OUT_OF_DATE_MESSAGE = (
+    "Stopped because investing was reopened after this run started, so its scores would be out of date. "
+    "Start a new run."
+)
+# What the prompt adds around the excerpts: rules, rubric text and instructions (approx. tokens).
+PROMPT_OVERHEAD_TOKENS = 1200
+
+
+class _LockLost(Exception):
+    """This worker no longer holds the job's lock: stop without writing anything."""
+
+
 @dataclass
 class _Stop:
     event: asyncio.Event = field(default_factory=asyncio.Event)
     unavailable: ProviderUnavailable | None = None
     config_error: ProviderConfigError | None = None
     crash: BaseException | None = None
-    cancelled: bool = False
+    halt: str | None = None
+    stored: int = 0  # tasks stored by this execution: progress resets the wait back-off
+
+    def halt_with(self, reason: str) -> None:
+        self.halt = self.halt or reason
+        self.event.set()
 
 
 def _spec_for(run: JudgeRun) -> ModelSpec:
     """The model the run was started with. A run never switches model half-way (NFR13),
-    even if the AI settings change while it waits for the provider."""
+    even if the AI settings change while it waits for the provider; its pacing is the one
+    recorded at the start."""
     current = get_ai_config().judge
     if (current.provider, current.model) == (run.provider, run.model_name):
         return current
-    return ModelSpec("judge", run.provider, run.model_name, effort=run.effort, concurrency=current.concurrency)
+    pacing = (run.retrieval_params or {}).get("pacing") or {}
+    return ModelSpec(
+        "judge", run.provider, run.model_name, effort=run.effort,
+        concurrency=int(pacing.get("concurrency") or current.concurrency),
+        rpm=int(pacing.get("rpm") or 0), tpm=int(pacing.get("tpm") or 0),
+    )
 
 
 async def _load_sources(session: AsyncSession, run: JudgeRun) -> list[_Source]:
@@ -624,13 +777,12 @@ async def _prepare(job: JobInfo) -> _Plan | JobOutcome:
         if run.status not in RUN_ACTIVE_STATES:
             return JobOutcome.done(f"The run is already {run.status}.")
         campaign = await session.get(Campaign, run.campaign_id)
-        if campaign is None or campaign.status not in JUDGE_STATES:
+        if campaign is None or campaign.status not in JUDGE_STATES or run.is_stale:
+            # Never pay for scores nobody can use (task check, SPEC 4.9).
             run.status = RunStatus.CANCELLED.value
             run.finished_at = datetime.now(UTC)
-            run.status_message = (
-                "Stopped because the campaign is no longer locked or in review (for example, investing was "
-                "reopened). Start a new run once submissions are locked again."
-            )
+            relocked = run.is_stale and campaign is not None and campaign.status in JUDGE_STATES
+            run.status_message = _OUT_OF_DATE_MESSAGE if relocked else _STOPPED_MESSAGE
             await _publish_progress(session, run, run.status_message)
             return JobOutcome.done(run.status_message)
         rubric_text, criteria = await _load_criteria(session, run)
@@ -653,6 +805,7 @@ async def _prepare(job: JobInfo) -> _Plan | JobOutcome:
             for criterion_position, criterion in enumerate(criterion_order(run.random_seed, source.id, criteria))
             if (source.submission_id, source.probe_variant_id, criterion.id) not in done  # resumable (NFR14)
         ]
+        params = run.retrieval_params or {}
         return _Plan(
             run_id=run.id,
             campaign_id=run.campaign_id,
@@ -662,12 +815,106 @@ async def _prepare(job: JobInfo) -> _Plan | JobOutcome:
             seed=run.random_seed,
             temperature=float(run.temperature) if (run.temperature is not None and run.temperature_applied) else None,
             effort=run.effort,
-            mode=str(run.retrieval_params.get("mode") or settings.retrieval_mode),
-            top_k=int(run.retrieval_params.get("top_k") or settings.retrieval_top_k),
+            mode=str(params.get("mode") or settings.retrieval_mode),
+            top_k=int(params.get("top_k") or settings.retrieval_top_k),
+            wide_top_k=int(params.get("wide_top_k") or settings.judge_wide_top_k),
+            max_tokens=int(params.get("max_tokens") or settings.ai_judge_max_tokens),
             rubric_text=rubric_text,
             criteria=criteria,
             tasks=tasks,
+            job_id=job.id,
+            worker_id=job.locked_by,
         )
+
+
+# =============================================================================
+# Cheap checks: is the work still wanted, and is the job still ours? (tasks 4 and 5)
+# =============================================================================
+async def _job_owned(session: AsyncSession, job_id: uuid.UUID | None, worker_id: str | None, *, lock: bool) -> bool:
+    """Does `worker_id` still hold the job? With lock=True the job row is locked for the
+    rest of the caller's transaction (fencing): a stale-lock takeover then waits for this
+    transaction, and a write made after a takeover is refused here instead of clashing."""
+    if job_id is None or not worker_id:
+        return True  # not run by the queue (nothing to fence)
+    sql = "SELECT locked_by FROM jobs WHERE id = :id AND status = 'running'" + (" FOR UPDATE" if lock else "")
+    owner = (await session.execute(text(sql), {"id": job_id})).scalar_one_or_none()
+    return owner == worker_id
+
+
+async def _require_lock(session: AsyncSession, plan: _Plan) -> None:
+    if not await _job_owned(session, plan.job_id, plan.worker_id, lock=True):
+        raise _LockLost()
+
+
+async def _halt_reason(plan: _Plan) -> str | None:
+    """Checked before every task, so a run stops paying for model calls as soon as nobody
+    wants its scores: the lecturer cancelled it, investing was reopened (stale), the
+    campaign left locked/review, or another worker took the job over. One small query."""
+    async with tenant_session(plan.ctx) as session:
+        row = (
+            await session.execute(
+                text(
+                    "SELECT r.status, r.is_stale, c.status AS campaign_status FROM judge_runs r "
+                    "JOIN campaigns c ON c.id = r.campaign_id WHERE r.id = :run"
+                ),
+                {"run": plan.run_id},
+            )
+        ).first()
+        owned = await _job_owned(session, plan.job_id, plan.worker_id, lock=False)
+    if not owned:
+        return HALT_LOCK_LOST
+    if row is None or row.status not in RUN_ACTIVE_STATES:
+        return HALT_CANCELLED
+    if row.is_stale or row.campaign_status not in JUDGE_STATES:
+        return HALT_STALE
+    return None
+
+
+# =============================================================================
+# One task: retrieve -> ask -> gate -> retry (FR22-FR24)
+# =============================================================================
+async def _retrieve(plan: _Plan, task: _Task, embedding: list[float] | None, top_k: int) -> list[RetrievedChunk]:
+    async with tenant_session(plan.ctx) as session:  # closed before any model call
+        return await retrieve(
+            session,
+            campaign_id=plan.campaign_id,
+            source_type=SourceType.PROPOSAL.value,
+            query=task.criterion.query,
+            source_ids=[task.source.id],  # only THIS proposal: never another team's text
+            top_k=top_k,
+            mode=plan.mode,
+            query_embedding=embedding,
+        )
+
+
+def _fit_token_budget(plan: _Plan, chunks: Sequence[RetrievedChunk], keep: int) -> list[RetrievedChunk]:
+    """Drop the lowest-ranked excerpts that would push one request over the role's
+    tokens-per-minute budget (a free tier refuses such a request outright). The first
+    `keep` excerpts - those of the normal look - always stay."""
+    if not plan.spec.tpm:
+        return list(chunks)
+    budget = int(plan.spec.tpm * 0.9) - plan.max_tokens - PROMPT_OVERHEAD_TOKENS
+    kept: list[RetrievedChunk] = []
+    used = 0
+    for index, chunk in enumerate(chunks):
+        cost = approx_tokens(chunk.text)
+        if index >= keep and used + cost > budget:
+            break
+        kept.append(chunk)
+        used += cost
+    return kept
+
+
+async def _wider_excerpts(
+    plan: _Plan, task: _Task, embedding: list[float] | None, current: Sequence[RetrievedChunk]
+) -> list[RetrievedChunk]:
+    """The excerpts for the second look after "no evidence": the top settings.judge_wide_top_k
+    chunks of the proposal (the whole proposal when it has no more chunks than that), within
+    the token budget. Empty when that would show nothing new."""
+    if plan.wide_top_k <= len(current):
+        return []
+    wide = _fit_token_budget(plan, await _retrieve(plan, task, embedding, plan.wide_top_k), keep=len(current))
+    return wide if len(wide) > len(current) else []
 
 
 async def _ask(
@@ -678,6 +925,8 @@ async def _ask(
     attempt: int,
     previous: str | None,
     outcome: _Outcome,
+    *,
+    widened: bool = False,
 ) -> JudgeOutput:
     """One answer from the model (or the offline judge). Raises ProviderOutputError when
     the answer is not valid JudgeOutput JSON, ProviderUnavailable when the model is down."""
@@ -686,55 +935,57 @@ async def _ask(
         if client is None:
             excerpts = [(str(c.id), c.text, c.char_start, c.char_end) for c in chunks]
             output = offline_judge(
-                task.criterion.context, excerpts, task.source.text, seed=plan.seed, temperature=plan.temperature
+                task.criterion.context, excerpts, task.source.text, seed=plan.seed, temperature=plan.temperature,
+                source_id=task.source.id,
             )
             outcome.raw = output.model_dump()
             return output
         prompt = judge_prompt(
-            task.criterion.context, [(str(c.id), c.text) for c in chunks], attempt=attempt, previous_failure=previous
+            task.criterion.context, [(str(c.id), c.text) for c in chunks], attempt=attempt, previous_failure=previous,
+            widened=widened,
         )
         response = await client.generate_json(
             system=prompt.system,
             user=prompt.user,
             schema=schema_for(JUDGE_SCORE),
             schema_name=JUDGE_SCORE,
+            # Free tiers count the REQUESTED maximum against their tokens per minute (Groq: 8,000).
+            max_tokens=plan.max_tokens,
             temperature=plan.temperature,
             effort=plan.effort,
         )
         outcome.input_tokens += response.input_tokens or 0
         outcome.output_tokens += response.output_tokens or 0
-        outcome.raw = {"data": response.data, "model": response.model, "request_id": response.request_id}
+        # The model that actually answered (a fallback model may have taken over, NFR13).
+        outcome.raw = {
+            "data": response.data, "model": response.model, "provider": response.provider,
+            "request_id": response.request_id, "max_tokens": response.applied.get("max_tokens"),
+        }
         return parse_output(JudgeOutput, response.data)
     finally:
         outcome.latency_ms += int((time.perf_counter() - started) * 1000)
 
 
 async def _judge_task(plan: _Plan, client: LLMClient | None, task: _Task, embedding: list[float] | None) -> _Outcome:
-    """Score one (submission, criterion) pair with the evidence gate and retries (FR23, FR24)."""
-    async with tenant_session(plan.ctx) as session:  # closed before any model call
-        chunks = await retrieve(
-            session,
-            campaign_id=plan.campaign_id,
-            source_type=SourceType.PROPOSAL.value,
-            query=task.criterion.query,
-            source_ids=[task.source.id],  # only THIS proposal: never another team's text
-            top_k=plan.top_k,
-            mode=plan.mode,
-            query_embedding=embedding,
-        )
+    """Score one (submission, criterion) pair with the evidence gate and retries (FR23, FR24).
+
+    "No evidence" in the top-k excerpts gets ONE more look with the wider excerpts (if an
+    attempt is left and they show more of the proposal); no evidence there either goes to
+    the lecturer. The failure log records the widening ("action": "widened_retrieval")."""
+    chunks = await _retrieve(plan, task, embedding, plan.top_k)
     outcome = _Outcome(chunk_ids=[str(c.id) for c in chunks])
-    spans = [(c.char_start, c.char_end) for c in chunks]
     previous: str | None = None
+    widened = look_again = False
     for attempt in range(1, settings.judge_max_attempts + 1):
         outcome.attempts = attempt
         try:
-            output = await _ask(plan, client, task, chunks, attempt, previous, outcome)
+            output = await _ask(plan, client, task, chunks, attempt, previous, outcome, widened=look_again)
         except ProviderOutputError as exc:
             # Answered, but not in the required shape: retry with the problem spelled out.
             outcome.failure_log.append(
                 {"attempt": attempt, "reason": "invalid_output", "message": _short(exc, 600), "problems": ["invalid_output"]}
             )
-            previous = str(exc)
+            previous, look_again = str(exc), False
             continue
         result = check_judge_output(
             output,
@@ -743,15 +994,26 @@ async def _judge_task(plan: _Plan, client: LLMClient | None, task: _Task, embedd
             proposal_text=task.source.text,
             max_score=task.criterion.max_score,
             criterion_descriptor=task.criterion.context.descriptor,
-            retrieved_spans=spans,
+            retrieved_spans=[(c.char_start, c.char_end) for c in chunks],
             neutralised_spans=task.source.neutralised,
+            levels=task.criterion.context.levels,
         )
         if result.ok:
             outcome.result = result
             return outcome
-        outcome.failure_log.append(result.as_failure(attempt))
+        entry = result.as_failure(attempt)
+        look_again = False
         if result.reason == NO_EVIDENCE:
-            break  # SPEC 4.9: the model found nothing - the lecturer marks it, no retry
+            wide = [] if widened or attempt >= settings.judge_max_attempts else await _wider_excerpts(plan, task, embedding, chunks)
+            if wide:
+                entry.update(action="widened_retrieval", excerpts=len(wide))
+                outcome.failure_log.append(entry)
+                chunks, widened, look_again, previous = wide, True, True, None
+                outcome.chunk_ids = [str(c.id) for c in chunks]
+                continue
+            outcome.failure_log.append(entry)
+            break  # SPEC 4.9: still no evidence - the lecturer marks it, no further retry
+        outcome.failure_log.append(entry)
         previous = result.reason
     return outcome
 
@@ -793,14 +1055,31 @@ def _score_row(plan: _Plan, task: _Task, outcome: _Outcome) -> JudgeScore:
     return row
 
 
-async def _insert_score(session: AsyncSession, plan: _Plan, task: _Task, outcome: _Outcome) -> JudgeScore:
+def _already_stored(exc: IntegrityError) -> bool:
+    return "uq_judge_scores_task" in str(exc)
+
+
+async def _add_row(session: AsyncSession, row: JudgeScore) -> bool:
+    """Insert one score row in a savepoint. False when the task already has a row for this
+    run (unique index uq_judge_scores_task) - stored meanwhile by a worker that took over."""
+    try:
+        async with session.begin_nested():
+            session.add(row)
+            await session.flush()
+    except IntegrityError as exc:
+        if row in session:
+            session.expunge(row)
+        if _already_stored(exc):
+            return False
+        raise
+    return True
+
+
+async def _insert_score(session: AsyncSession, plan: _Plan, task: _Task, outcome: _Outcome) -> JudgeScore | None:
     if outcome.result is not None:
         row = _score_row(plan, task, outcome)
         try:
-            async with session.begin_nested():
-                session.add(row)
-                await session.flush()
-            return row
+            return row if await _add_row(session, row) else None
         except DBAPIError as exc:
             if "PF_GATE" not in str(exc):
                 raise
@@ -819,16 +1098,19 @@ async def _insert_score(session: AsyncSession, plan: _Plan, task: _Task, outcome
             )
             outcome.result = None
     row = _score_row(plan, task, outcome)
-    session.add(row)
-    await session.flush()
-    return row
+    return row if await _add_row(session, row) else None
 
 
 async def _store(plan: _Plan, task: _Task, outcome: _Outcome) -> bool:
     """Write one task's score and advance the run's counters in one short transaction.
-    Returns False when the lecturer has cancelled the run meanwhile."""
+
+    Fenced (task 4): the transaction first locks the job row and checks this worker still
+    owns it, else raises _LockLost. Returns False when the task was already stored."""
     async with tenant_session(plan.ctx) as session:
+        await _require_lock(session, plan)
         score = await _insert_score(session, plan, task, outcome)
+        if score is None:
+            return False
         verified = score.status == ScoreStatus.VERIFIED
         progress = (
             await session.execute(
@@ -877,7 +1159,7 @@ async def _store(plan: _Plan, task: _Task, outcome: _Outcome) -> bool:
                 "message": f"Scored {progress.completed_tasks} of {progress.total_tasks} criteria.",
             },
         )
-    return progress.status != RunStatus.CANCELLED
+    return True
 
 
 async def _query_embeddings(plan: _Plan) -> dict[uuid.UUID, list[float] | None]:
@@ -898,10 +1180,15 @@ async def _run_tasks(plan: _Plan, client: LLMClient | None) -> _Stop:
             if stop.event.is_set():
                 return
             try:
+                halt = await _halt_reason(plan)  # before paying for a model call
+                if halt:
+                    stop.halt_with(halt)
+                    return
                 outcome = await _judge_task(plan, client, task, vectors.get(task.criterion.id))
-                if not await _store(plan, task, outcome):
-                    stop.cancelled = True
-                    stop.event.set()
+                if await _store(plan, task, outcome):
+                    stop.stored += 1
+            except _LockLost:
+                stop.halt_with(HALT_LOCK_LOST)
             except ProviderUnavailable as exc:
                 stop.unavailable = stop.unavailable or exc
                 stop.event.set()
@@ -916,28 +1203,54 @@ async def _run_tasks(plan: _Plan, client: LLMClient | None) -> _Stop:
     return stop
 
 
-async def _finish_run(plan: _Plan, status: str, message: str, *, error: str | None = None) -> None:
+async def _finish_run(plan: _Plan, status: str, message: str, *, error: str | None = None) -> bool:
+    """Close or pause the run. Fenced like every write: nothing happens (False) when
+    another worker has taken the job over."""
     async with tenant_session(plan.ctx) as session:
+        if not await _job_owned(session, plan.job_id, plan.worker_id, lock=True):
+            return False
         run = await session.get(JudgeRun, plan.run_id, with_for_update=True)
         if run is None or run.status not in RUN_ACTIVE_STATES:
-            return
+            return True
         run.status = status
         run.status_message = message
         run.error = error
         if status in (RunStatus.FAILED, RunStatus.CANCELLED):
             run.finished_at = datetime.now(UTC)
         await _publish_progress(session, run, message)
+    return True
 
 
-async def _wait_for_model(plan: _Plan, job: JobInfo, exc: ProviderUnavailable) -> JobOutcome:
-    """NFR14: keep everything scored so far and try again later, never fail the campaign."""
-    delay = float(min(600, 30 * 2 ** min(max(job.attempts - 1, 0), 4)))
+def _in_about(seconds: float) -> str:
+    return f"about {max(1, round(seconds))} seconds" if seconds < 90 else f"about {max(1, round(seconds / 60))} min"
+
+
+async def _wait_for_model(plan: _Plan, job: JobInfo, exc: ProviderUnavailable, *, progressed: bool) -> JobOutcome:
+    """NFR14: keep everything scored so far and try again later, never fail the campaign -
+    but never wait for ever either.
+
+    * The delay is what the provider asked for (Retry-After ...), else a back-off that
+      grows with each wait and starts again once the run made progress.
+    * A wait is not a failed attempt (app.worker.queue). After settings.ai_wait_budget_hours
+      of waiting without progress the run is FAILED with a clear message; Retry starts a
+      fresh budget."""
+    now = datetime.now(UTC)
+    progress = wait_progress(job.progress, progressed=progressed, now=now)
+    if now - (waiting_since(progress) or now) >= wait_budget():
+        hours = settings.ai_wait_budget_hours
+        message = (
+            f"The AI provider has not been available for {hours:g} hours ({_short(exc)}), so the run stopped. "
+            "Scores already stored are kept: press Retry to continue from them."
+        )
+        await _finish_run(plan, RunStatus.FAILED.value, message, error=message)
+        return JobOutcome.fail(message)
+    delay = wait_delay(exc.retry_after, int(progress[WAITS]) - 1)
     message = (
         f"The AI provider is not available right now ({_short(exc)}). Scores already stored are kept and "
-        f"PitchFund retries automatically in about {max(1, round(delay / 60))} min. You can also press Retry now."
+        f"PitchFund retries automatically in {_in_about(delay)}. You can also press Retry now."
     )
     await _finish_run(plan, RunStatus.WAITING_FOR_MODEL.value, message)
-    return JobOutcome.wait(delay, message)
+    return JobOutcome.wait(delay, message, progress=progress)
 
 
 async def _fail_run(plan: _Plan, exc: ProviderConfigError) -> JobOutcome:
@@ -950,10 +1263,28 @@ async def _fail_run(plan: _Plan, exc: ProviderConfigError) -> JobOutcome:
     return JobOutcome.fail(message)
 
 
+async def _models_used_counts(session: AsyncSession, run: JudgeRun) -> dict[str, int]:
+    """How many scores each model answered (NFR13), from the stored raw responses."""
+    rows = await session.execute(
+        text(
+            "SELECT raw_response ->> 'model' AS model, count(*) AS n FROM judge_scores "
+            "WHERE run_id = :id GROUP BY 1"
+        ),
+        {"id": run.id},
+    )
+    used: dict[str, int] = {}
+    for row in rows.all():
+        name = row.model or run.model_name  # the offline judge stores no model name
+        used[name] = used.get(name, 0) + int(row.n)
+    return used
+
+
 async def _complete(plan: _Plan) -> JobOutcome:
     """All tasks stored: reconcile the counters from the rows, close the run and (for an
     official run) propose awards from it."""
     async with tenant_session(plan.ctx) as session:
+        if not await _job_owned(session, plan.job_id, plan.worker_id, lock=True):
+            return JobOutcome.done("Another worker took this run over.")
         run = await session.get(JudgeRun, plan.run_id, with_for_update=True)
         if run is None or run.status not in RUN_ACTIVE_STATES:
             return JobOutcome.done("The run was closed while scoring.")
@@ -977,6 +1308,8 @@ async def _complete(plan: _Plan) -> JobOutcome:
         run.first_attempt_pass = int(counts.first_pass)
         run.total_attempts = int(counts.attempts)
         run.input_tokens, run.output_tokens = int(counts.input_tokens), int(counts.output_tokens)
+        # NFR13: record the model(s) that actually answered next to the configured one.
+        run.retrieval_params = {**(run.retrieval_params or {}), "models_used": await _models_used_counts(session, run)}
         run.status = RunStatus.COMPLETED.value
         run.finished_at = datetime.now(UTC)
         run.status_message = (
@@ -1019,64 +1352,51 @@ async def _execute(job: JobInfo) -> JobOutcome:
         return prepared
     plan = prepared
     try:
-        client = get_client(plan.spec)
+        client = get_client(plan.spec)  # the BACKGROUND client: longer timeout, normal SDK retries
     except ProviderConfigError as exc:
         return await _fail_run(plan, exc)
     stop = await _run_tasks(plan, client)
-    if stop.cancelled:
+    if stop.halt == HALT_LOCK_LOST:
+        # Another worker continues the run; this one writes nothing more (the runner's
+        # fenced outcome write finds 0 rows as well).
+        return JobOutcome.done("Another worker took this run over.")
+    if stop.halt == HALT_STALE:
+        reason = await _stale_message(plan)
+        await _finish_run(plan, RunStatus.CANCELLED.value, reason)
+        return JobOutcome.done(reason)
+    if stop.halt == HALT_CANCELLED:
         return JobOutcome.done("The run was cancelled.")
     if stop.config_error is not None:
         return await _fail_run(plan, stop.config_error)
     if stop.unavailable is not None:
-        return await _wait_for_model(plan, job, stop.unavailable)
+        return await _wait_for_model(plan, job, stop.unavailable, progressed=stop.stored > 0)
     if stop.crash is not None:
         raise stop.crash
     return await _complete(plan)
 
 
+async def _stale_message(plan: _Plan) -> str:
+    async with tenant_session(plan.ctx) as session:
+        campaign = await session.get(Campaign, plan.campaign_id)
+    return _OUT_OF_DATE_MESSAGE if campaign is not None and campaign.status in JUDGE_STATES else _STOPPED_MESSAGE
+
+
 async def execute_run(job: JobInfo) -> JobOutcome:
     """Entry point of the JUDGE_RUN job handler. An unexpected error is re-raised so the
-    queue retries the job (scored tasks are kept); the run shows what happened."""
+    queue retries the job (scored tasks are kept); the run shows what happened. The
+    runner stores the outcome (fenced by the job's lock owner)."""
     try:
-        outcome = await _execute(job)
+        return await _execute(job)
     except Exception as exc:
         await _note_crash(job, exc)
         raise
-    await _save_job_outcome(job, outcome)
-    return outcome
-
-
-async def _save_job_outcome(job: JobInfo, outcome: JobOutcome) -> None:
-    """Workaround for a bug in the shared app/worker/runner.py `_finish`: it binds the
-    status parameter both to the varchar column and to `IN ('done', 'failed')`, which
-    PostgreSQL rejects ("inconsistent types deduced for parameter"), so no job outcome is
-    ever saved and the job stays `running` until the 15-minute stale-lock recovery. Without
-    this, a run waiting for the model would not resume on time (NFR14). Writing the same
-    values first is harmless once the runner is fixed (it then writes them again)."""
-    status = {"done": "done", "failed": "failed", "waiting": "waiting", "retry": "queued"}[outcome.status]
-    if outcome.status in ("retry", "waiting") and job.attempts >= job.max_attempts:
-        status = "failed"
-    async with tenant_session(SecurityContext.system(())) as session:
-        await session.execute(
-            text(
-                "UPDATE jobs SET status = :status, run_after = now() + make_interval(secs => :delay), "
-                "locked_at = NULL, locked_by = NULL, last_error = :error, updated_at = now(), "
-                "finished_at = CASE WHEN :finished THEN now() ELSE NULL END "
-                "WHERE id = :id AND status = 'running'"
-            ),
-            {
-                "status": status,
-                "delay": float(outcome.delay_s),
-                "error": outcome.message if outcome.status != "done" else None,
-                "finished": status in ("done", "failed"),
-                "id": job.id,
-            },
-        )
 
 
 async def _note_crash(job: JobInfo, exc: BaseException) -> None:
     try:
         async with tenant_session(job.system_context()) as session:
+            if not await _job_owned(session, job.id, job.locked_by, lock=True):
+                return  # another worker owns the run now
             run = await session.get(JudgeRun, uuid.UUID(str(job.payload["run_id"])), with_for_update=True)
             if run is None or run.status not in RUN_ACTIVE_STATES:
                 return
@@ -1092,11 +1412,30 @@ async def _note_crash(job: JobInfo, exc: BaseException) -> None:
         log.exception("could not record the crash of judge run job %s", job.id)
 
 
+async def fail_run_of_job(job: JobInfo, message: str) -> None:
+    """Failure hook of JUDGE_RUN jobs (app.worker.handlers): when the job has failed for
+    good - every attempt crashed, the wait budget ran out, no handler - the run must not
+    stay queued, scoring or "waiting for the AI provider", where it would block new runs
+    and publishing for ever. Retry still continues from the criteria already scored."""
+    run_id = job.payload.get("run_id")
+    if not run_id:
+        return
+    async with tenant_session(job.system_context()) as session:
+        run = await session.get(JudgeRun, uuid.UUID(str(run_id)), with_for_update=True)
+        if run is None or run.status not in RUN_ACTIVE_STATES:
+            return
+        run.status = RunStatus.FAILED.value
+        run.finished_at = datetime.now(UTC)
+        run.error = _short(message, 600)
+        run.status_message = "The run stopped. Press Retry to continue from the criteria already scored."
+
+
 __all__ = [
     "STATUS_LABELS",
     "cancel_run",
     "criterion_order",
     "execute_run",
+    "fail_run_of_job",
     "get_run",
     "overview",
     "retry_run",

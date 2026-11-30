@@ -1,7 +1,7 @@
 """FastAPI application entry point.
 
 Run locally:   uv run uvicorn app.main:app --reload --port 8000
-API docs:      http://localhost:8000/api/docs
+API docs:      http://localhost:8000/api/docs  (off in production unless API_DOCS_ENABLED=true)
 """
 
 from __future__ import annotations
@@ -39,7 +39,8 @@ from app.config import settings
 from app.core.errors import install_error_handlers
 from app.core.events import broker
 from app.core.middleware import RequestContextMiddleware
-from app.db.session import dispose_engine
+from app.core.startup import api_docs_enabled, check_production_settings
+from app.db.session import SecurityContext, dispose_engine, tenant_session
 from app.logging_setup import setup_logging
 
 log = logging.getLogger("pitchfund")
@@ -59,9 +60,24 @@ def _finish_background_task(task: asyncio.Task[None]) -> None:
         log.error("embedding model warm-up failed: %s", task.exception())
 
 
+async def _purge_email_outbox() -> None:
+    """Delete outbox messages older than EMAIL_OUTBOX_DAYS (also done by the email worker and
+    whenever the administrator opens the outbox). Never stops the start-up."""
+    from app.core.email import purge_expired
+
+    try:
+        async with tenant_session(SecurityContext.system(())) as session:
+            await purge_expired(session)
+    except Exception:  # pragma: no cover - e.g. the database is not migrated yet
+        log.exception("could not purge the email outbox")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     setup_logging()
+    # S7: a production server with a placeholder SECRET_KEY or a wildcard CORS origin stops
+    # here (clear log lines, then uvicorn exits) before it accepts a single request.
+    check_production_settings()
     from app.ai.base import get_ai_config
 
     ai = get_ai_config(refresh=True)
@@ -77,6 +93,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         from app.services.bootstrap import ensure_bootstrap_admin
 
         await ensure_bootstrap_admin()
+        await _purge_email_outbox()
     if settings.run_worker_in_process and settings.environment != "test":
         from app.worker.runner import start_worker
 
@@ -102,6 +119,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 def create_app() -> FastAPI:
+    docs = api_docs_enabled()  # S7: no public map of the API in production by default
     app = FastAPI(
         title="PitchFund API",
         version="2.0.0",
@@ -110,8 +128,8 @@ def create_app() -> FastAPI:
             "evidence-cited AI Judge. Final Year Project, Asia Pacific University."
         ),
         lifespan=lifespan,
-        docs_url="/api/docs",
-        openapi_url="/api/openapi.json",
+        docs_url="/api/docs" if docs else None,
+        openapi_url="/api/openapi.json" if docs else None,
         redoc_url=None,
     )
     install_error_handlers(app)

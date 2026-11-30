@@ -77,6 +77,7 @@ from app.ai.schemas import (
     schema_for,
 )
 from app.api.deps import CurrentUser, Scope
+from app.config import settings
 from app.core.errors import AppError, Conflict, InvalidState, NotFound, RateLimited, ServiceUnavailable
 from app.db.enums import CoachMode, CoachStatus, ProcessingStatus
 from app.db.models import Campaign, CoachHint, CoachSession, DocumentChunk, RubricCriterion, Team
@@ -448,13 +449,16 @@ async def _reserve(s: Scope, team: Team, campaign: Campaign, **fields: Any) -> C
 async def _call_model(
     client: LLMClient, spec: ModelSpec, prompt: PromptPair, schema_name: str, model_cls: type[OutputT], usage: _Usage
 ) -> OutputT:
-    """One structured call, retried once when the answer does not fit the schema."""
+    """One structured call, retried once when the answer does not fit the schema.
+
+    max_tokens is explicit: free tiers count the requested maximum against their
+    tokens-per-minute budget, and an SDK default (16,000) would be refused outright."""
     user_text = prompt.user
     for attempt in range(1, MODEL_ATTEMPTS + 1):
         try:
             response = await client.generate_json(
                 system=prompt.system, user=user_text, schema=schema_for(schema_name), schema_name=schema_name,
-                effort=spec.effort,
+                max_tokens=settings.ai_coach_max_tokens, effort=spec.effort,
             )
             usage.add(response)
             return parse_output(model_cls, response.data)
@@ -466,7 +470,8 @@ async def _call_model(
 
 
 async def _generate_review(req: _Request, draft: _Draft) -> tuple[CoachReviewOutput, _Usage]:
-    client = None if req.spec.is_offline else get_client(req.spec)
+    # A student is waiting: the interactive client answers within AI_INTERACTIVE_TIMEOUT_S.
+    client = None if req.spec.is_offline else get_client(req.spec, interactive=True)
     usage = _Usage(req.spec.provider, req.spec.model)
     if client is None:
         output = offline_coach_review(req.rubric.criteria, draft.text, req.brief_excerpts, req.rubric.text)
@@ -476,7 +481,7 @@ async def _generate_review(req: _Request, draft: _Draft) -> tuple[CoachReviewOut
 
 
 async def _generate_ask(req: _Request, question: str) -> tuple[CoachAskOutput, _Usage]:
-    client = None if req.spec.is_offline else get_client(req.spec)
+    client = None if req.spec.is_offline else get_client(req.spec, interactive=True)
     usage = _Usage(req.spec.provider, req.spec.model)
     if client is None:
         output = offline_coach_answer(question, req.rubric.criteria, req.brief_excerpts, req.rubric.text)

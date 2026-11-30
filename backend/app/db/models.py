@@ -35,6 +35,8 @@ from app.db.enums import (
     CitationVerdict,
     CoachMode,
     CoachStatus,
+    EmailKind,
+    EmailStatus,
     EntryType,
     FundingVisibility,
     HintStatus,
@@ -885,6 +887,59 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = created_at_col()
     prev_hash: Mapped[str] = mapped_column(sa.String(64), nullable=False)
     hash: Mapped[str] = mapped_column(sa.String(64), nullable=False)
+
+
+class EmailOutbox(Base):
+    """Durable email outbox (migration 0003). Every email is first written here inside the
+    transaction of the action that caused it, so a rolled-back action never sends a message
+    and a committed one is never lost, even across restarts and several API servers.
+
+    The body and the link (which holds a one-time token) are encrypted at rest with a key
+    derived from SECRET_KEY (app.core.email), and both are deleted once the message is
+    sent. Row-level security: anyone may queue a message (a sign-up is anonymous), only the
+    administrator and background jobs may read or change one."""
+
+    __tablename__ = "email_outbox"
+    __table_args__ = (
+        enum_check("kind", EmailKind),
+        enum_check("status", EmailStatus),
+        sa.Index("ix_email_outbox_created_at", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    recipient: Mapped[str] = mapped_column(sa.String(320), nullable=False)
+    # Role of the recipient's account, when the message is about an account (None otherwise).
+    recipient_role: Mapped[str | None] = mapped_column(sa.String(16))
+    subject: Mapped[str] = mapped_column(sa.String(300), nullable=False)
+    kind: Mapped[str] = mapped_column(sa.String(24), nullable=False)
+    body_encrypted: Mapped[str | None] = mapped_column(sa.Text)
+    link_encrypted: Mapped[str | None] = mapped_column(sa.Text)
+    status: Mapped[str] = mapped_column(sa.String(12), nullable=False)
+    attempts: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default="0")
+    error: Mapped[str | None] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = created_at_col()
+    sent_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+
+
+class RateLimitHit(Base):
+    """One counted attempt of a rate limiter (migration 0003), shared by every API server.
+
+    `key_hash` is an HMAC-SHA256 of the limiter name and key (an IP address, an email or a
+    user id) keyed with SECRET_KEY: the table never holds a raw address (PDPA 2010), and a
+    list of student emails cannot be matched against it without the server's secret."""
+
+    __tablename__ = "rate_limit_hits"
+    __table_args__ = (
+        sa.Index("ix_rate_limit_hits_lookup", "limiter", "key_hash", "hit_at"),
+        sa.Index("ix_rate_limit_hits_expires_at", "expires_at"),
+    )
+
+    id: Mapped[int] = mapped_column(sa.BigInteger, sa.Identity(always=True), primary_key=True)
+    limiter: Mapped[str] = mapped_column(sa.String(40), nullable=False)
+    key_hash: Mapped[str] = mapped_column(sa.String(64), nullable=False)
+    hit_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False)
+    # hit_at + the limiter's window: the row stops counting (and may be deleted) after this.
+    expires_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False)
 
 
 # Tables that carry owner_lecturer_id and are protected by row-level security.

@@ -68,3 +68,12 @@ def test_invalid_window_settings_are_rejected(window, overlap):
 
 def test_empty_text_has_no_chunks():
     assert chunk_proposal("   ") == [] and chunk_brief("") == []
+
+
+def test_cjk_text_is_cut_into_bounded_chunks():
+    """Without spaces, a CJK paragraph used to count as ONE token and became one huge chunk."""
+    text = normalize_text(("\u6211\u4eec\u7684\u5e02\u573a\u662f\u5927\u5b66\u751f" * 40 + "\u3002") * 6)
+    chunks = chunk_proposal(text, 350, 60)
+    assert len(chunks) > 3
+    assert all(chunk.token_count <= 420 for chunk in chunks)
+    assert all(text[c.char_start : c.char_end] == c.text for c in chunks)

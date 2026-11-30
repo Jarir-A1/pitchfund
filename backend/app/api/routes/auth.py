@@ -6,15 +6,30 @@ the session cookie. Every route that writes declares its database scope with
 default scope FastAPI sends the response first and commits afterwards, so a browser could
 receive a session cookie whose session row is not committed yet and be told "please sign
 in" on its very next request.
+
+Emails are written to the durable outbox inside that same transaction and sent by the
+background worker after the commit (app/core/email.py), so no route waits for an email
+service and the response time does not reveal whether an account exists.
+
+Two routes open their own short transactions instead of a scope (SC4): the invitation page
+and joining by code each run two transactions one after the other, never nested.
 """
 
 from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Path, Request, Response
+from fastapi import APIRouter, Depends, Path, Request, Response
 
-from app.api.deps import Scope, anonymous_scope, scoped
+from app.api.deps import (
+    CurrentUser,
+    Scope,
+    anonymous_scope,
+    clear_session_cookie,
+    require_roles,
+    scoped,
+    set_session_cookie,
+)
 from app.config import settings
 from app.schemas.auth import (
     AcceptInviteIn,
@@ -38,10 +53,9 @@ from app.services import auth as auth_service
 router = APIRouter(tags=["auth"])
 
 AnonymousWrite = Annotated[Scope, Depends(anonymous_scope, scope="function")]
-AnonymousRead = Annotated[Scope, Depends(anonymous_scope)]
 UserRead = Annotated[Scope, Depends(scoped())]
 UserWrite = Annotated[Scope, Depends(scoped(), scope="function")]
-StudentWrite = Annotated[Scope, Depends(scoped("student"), scope="function")]
+Student = Annotated[CurrentUser, Depends(require_roles("student"))]
 LinkToken = Annotated[str, Path(min_length=1, max_length=200)]
 
 
@@ -64,7 +78,7 @@ async def login(body: LoginIn, request: Request, response: Response, s: Anonymou
         method="password",
     )
     await s.session.flush()
-    auth_service.set_session_cookie(response, issued)
+    set_session_cookie(response, token=issued.token, persistent=issued.persistent)
     return LoginOut(user=UserOut.from_user(user))
 
 
@@ -74,7 +88,7 @@ async def logout(request: Request, response: Response, s: AnonymousWrite) -> Mes
     browser with an expired session can still sign out cleanly."""
     await auth_service.revoke_token(s.session, _cookie(request))
     await s.session.flush()
-    auth_service.clear_session_cookie(response)
+    clear_session_cookie(response)
     return MessageOut(message="You have been signed out.")
 
 
@@ -90,13 +104,12 @@ async def me(s: UserRead) -> MeOut:
 @router.post(
     "/auth/signup", response_model=SignupOut, status_code=201, summary="Create a student account with a university email"
 )
-async def signup(body: SignupIn, background: BackgroundTasks, s: AnonymousWrite) -> SignupOut:
+async def signup(body: SignupIn, s: AnonymousWrite) -> SignupOut:
     """Students only (FR1: lecturer accounts come from an admin invitation). Sends a
     verification link; an unverified student can sign in but cannot join a team by code.
     The answer is the same when the address already has an account (no enumeration)."""
     result = await auth_service.signup(s, body.full_name, body.email, body.password)
     await s.session.flush()
-    auth_service.send_emails_after_response(s, background)
     return result
 
 
@@ -110,20 +123,19 @@ async def verify_email(body: TokenIn, s: AnonymousWrite) -> VerifyEmailOut:
 @router.post(
     "/auth/verify-email/resend", response_model=MessageOut, summary="Email a new verification link to the signed-in user"
 )
-async def resend_verification(background: BackgroundTasks, s: UserWrite) -> MessageOut:
+async def resend_verification(s: UserWrite) -> MessageOut:
     result = await auth_service.resend_verification(s)
     await s.session.flush()
-    auth_service.send_emails_after_response(s, background)
     return result
 
 
 # ----------------------------------------------------------------------------- invitations
 @router.get("/auth/invite/{token}", response_model=InviteDetailsOut, summary="Invitation details before accepting it")
-async def invite_details(token: LinkToken, s: AnonymousRead) -> InviteDetailsOut:
+async def invite_details(token: LinkToken) -> InviteDetailsOut:
     """Unknown links are a 404 (INVITE_INVALID). A known link that can no longer be used
     still returns its details with `valid: false` and the reason (INVITE_EXPIRED,
     INVITE_USED, ACCOUNT_DEACTIVATED), so the page can say who to ask for a new one."""
-    return await auth_service.invite_details(s, token)
+    return await auth_service.invite_details(token)
 
 
 @router.post(
@@ -137,36 +149,36 @@ async def accept_invite(
         s, user, remember=False, user_agent=_user_agent(request), previous_token=_cookie(request), method="invite"
     )
     await s.session.flush()
-    auth_service.set_session_cookie(response, issued)
+    set_session_cookie(response, token=issued.token, persistent=issued.persistent)
     return LoginOut(user=UserOut.from_user(user))
 
 
 # ----------------------------------------------------------------------------- password reset
 @router.post("/auth/forgot-password", response_model=MessageOut, summary="Email a password reset link (always 200)")
-async def forgot_password(body: ForgotPasswordIn, background: BackgroundTasks, s: AnonymousWrite) -> MessageOut:
-    """Answers identically whether or not the account exists, and sends the email only
-    after the response, so neither the text nor the timing reveals an account."""
+async def forgot_password(body: ForgotPasswordIn, s: AnonymousWrite) -> MessageOut:
+    """Answers identically whether or not the account exists, and the email is sent by the
+    background worker, so neither the text nor the timing reveals an account."""
     result = await auth_service.request_password_reset(s, body.email)
     await s.session.flush()
-    auth_service.send_emails_after_response(s, background)
     return result
 
 
 @router.post("/auth/reset-password", response_model=LoginOut, summary="Choose a new password from a reset link")
 async def reset_password(body: ResetPasswordIn, request: Request, response: Response, s: AnonymousWrite) -> LoginOut:
-    """Revokes every existing session of the account, then signs this browser in."""
+    """Revokes every existing session of the account, marks the email verified (the link
+    proved it), clears the account's failed sign-in counter, then signs this browser in."""
     user, _ = await auth_service.reset_password(s, body.token, body.password)
     issued = await auth_service.sign_in(
         s, user, remember=False, user_agent=_user_agent(request), previous_token=_cookie(request), method="reset"
     )
     await s.session.flush()
-    auth_service.set_session_cookie(response, issued)
+    set_session_cookie(response, token=issued.token, persistent=issued.persistent)
     return LoginOut(user=UserOut.from_user(user))
 
 
 # ----------------------------------------------------------------------------- joining a team (FR5)
 @router.post("/auth/join", response_model=JoinTeamOut, summary="Join a team with its join code (students)")
-async def join_team(body: JoinTeamIn, s: StudentWrite) -> JoinTeamOut:
+async def join_team(body: JoinTeamIn, user: Student) -> JoinTeamOut:
     """Needs a verified university email. A student belongs to at most one team per
     campaign, and only while the campaign is Draft, Open or Funding."""
-    return await auth_service.join_team(s, body.join_code)
+    return await auth_service.join_team(user, body.join_code)

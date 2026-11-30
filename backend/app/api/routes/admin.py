@@ -9,7 +9,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import CurrentUser, Scope, require_roles, scoped
 from app.core.ratelimit import SlidingWindowLimiter
@@ -26,7 +26,6 @@ from app.schemas.admin import (
     SystemStatusOut,
 )
 from app.services import admin as admin_service
-from app.services.auth import send_emails_after_response
 
 router = APIRouter(tags=["admin"])
 
@@ -54,12 +53,10 @@ async def list_lecturers(
 @router.post(
     "/admin/lecturers", response_model=LecturerInviteOut, status_code=201, summary="Invite a lecturer (creates the account)"
 )
-async def invite_lecturer(body: LecturerInviteIn, background: BackgroundTasks, s: AdminWrite) -> LecturerInviteOut:
+async def invite_lecturer(body: LecturerInviteIn, s: AdminWrite) -> LecturerInviteOut:
     """FR1: the only way to create an account with lecturer rights. While
     EMAIL_BACKEND=console the response carries `dev_link` to copy instead of an email."""
-    result = await admin_service.invite_lecturer(s, body)
-    send_emails_after_response(s, background)
-    return result
+    return await admin_service.invite_lecturer(s, body)
 
 
 @router.post(
@@ -86,10 +83,8 @@ async def reactivate_lecturer(lecturer_id: uuid.UUID, s: AdminWrite) -> Lecturer
     response_model=LecturerActionOut,
     summary="Send a new invitation to a lecturer who has not activated yet",
 )
-async def resend_invite(lecturer_id: uuid.UUID, background: BackgroundTasks, s: AdminWrite) -> LecturerActionOut:
-    result = await admin_service.resend_invite(s, lecturer_id)
-    send_emails_after_response(s, background)
-    return result
+async def resend_invite(lecturer_id: uuid.UUID, s: AdminWrite) -> LecturerActionOut:
+    return await admin_service.resend_invite(s, lecturer_id)
 
 
 @router.get("/admin/system", response_model=SystemStatusOut, summary="Platform health: AI, database, storage, email, jobs")
@@ -102,9 +97,12 @@ async def system_status(s: AdminRead) -> SystemStatusOut:
     "/admin/email-outbox", response_model=OutboxOut, summary="Recent emails that were not sent (no email service yet)"
 )
 async def email_outbox(s: AdminWrite, limit: Annotated[int, Query(ge=1, le=100)] = 50) -> OutboxOut:
-    """While EMAIL_BACKEND=console nothing is emailed. This lists the recent messages (newest
-    first) with their links, so an administrator can pass on a verification or password
-    reset link during testing. Each read is written to the audit log."""
+    """Messages that were not delivered by email (newest first): everything while
+    EMAIL_BACKEND=console, and messages waiting for or given up by the email worker. Links
+    are shown so an administrator can pass on a verification or student password-reset
+    link, except password-reset links of staff accounts, which are never shown (an
+    administrator must not be able to take over a lecturer's account). Each read is
+    written to the audit log."""
     return await admin_service.email_outbox(s, limit=limit)
 
 
@@ -116,5 +114,5 @@ async def run_ai_test(
 ) -> AIConnectionTestOut:
     """Deliberately holds NO database transaction: a model call can take seconds (SPEC 3).
     Returns ok, provider, model, latency and the provider's error message if it failed."""
-    AI_TEST_LIMITER.hit(str(user.id))
+    await AI_TEST_LIMITER.hit(str(user.id))
     return await admin_service.check_ai_connection(body.role)

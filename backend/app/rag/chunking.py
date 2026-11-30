@@ -22,7 +22,10 @@ so a chunk can always be traced back to exact offsets in the stored (normalised)
 
 Token counts use the same estimate as rag.text.approx_tokens (words and punctuation
 marks, scaled by 1.15 for sub-word splits). The retrieval benchmark measures how this
-estimate compares with the embedding model's real tokenizer.
+estimate compares with the embedding model's real tokenizer. The estimate is CJK-aware:
+Chinese and Japanese have no spaces, so a "word" run would make a whole paragraph one
+token and a chunk far longer than the embedding model can read; instead every ideograph
+or kana character counts as one token (rag.text.TOKEN_RE).
 """
 
 from __future__ import annotations
@@ -33,10 +36,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from app.config import settings
-from app.rag.text import approx_tokens
+from app.rag.text import TOKEN_RE, TOKEN_SCALE, approx_tokens
 
-TOKEN_RE = re.compile(r"\w+|[^\w\s]")  # the tokenisation behind rag.text.approx_tokens
-TOKEN_SCALE = 1.15                    # approx_tokens = raw tokens x 1.15
 MAX_HEADING_CHARS = 300               # document_chunks.heading is VARCHAR(300)
 DEFAULT_MAX_SECTION_TOKENS = 450      # below the 512-token limit of the BGE encoders
 

@@ -24,13 +24,21 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import Scope
 from app.core import audit, events
 from app.core.errors import AppError, InvalidState, NotFound
-from app.db.enums import CampaignStatus, ProcessingStatus, RubricStatus, RunPurpose, RunStatus, WalletKind
+from app.db.enums import (
+    CampaignStatus,
+    JobKind,
+    ProcessingStatus,
+    RubricStatus,
+    RunPurpose,
+    RunStatus,
+    WalletKind,
+)
 from app.db.models import Brief, Campaign, JudgeRun, Rubric, RubricCriterion, Submission, Team, Wallet
 from app.schemas.campaigns import TransitionOption
 from app.services.access import STATUS_LABEL, require_lecturer
@@ -336,6 +344,39 @@ class TransitionOutcome:
     to_status: str
     warnings: list[str]
     stale_judge_runs: int
+    cancelled_judge_runs: int = 0
+
+
+_CANCEL_MESSAGES: dict[str, str] = {
+    CS.FUNDING: "Cancelled because investing was reopened. Run the AI Judge again once the campaign locks.",
+    CS.ARCHIVED: "Cancelled because the campaign was archived.",
+}
+
+
+async def _cancel_active_runs(session: AsyncSession, campaign_id: uuid.UUID, target: str) -> list[uuid.UUID]:
+    """B5: reopening or archiving makes every queued, running or waiting judging run
+    pointless (a reopen changes funding and submissions; an archive is final). Marking them
+    stale was not enough: they kept calling the model. Cancel the runs and their queued jobs
+    in this transaction; a task already talking to the model sees the cancelled run when it
+    stores its result and stops (the same contract as the lecturer's Cancel button)."""
+    cancelled = (
+        await session.execute(
+            update(JudgeRun)
+            .where(JudgeRun.campaign_id == campaign_id, JudgeRun.status.in_([str(s) for s in _RUNNING_RUN_STATES]))
+            .values(status=RunStatus.CANCELLED.value, finished_at=func.now(), status_message=_CANCEL_MESSAGES[target])
+            .returning(JudgeRun.id)
+            .execution_options(synchronize_session=False)
+        )
+    ).scalars().all()
+    if cancelled:
+        await session.execute(
+            text(
+                "UPDATE jobs SET status = 'cancelled', finished_at = now(), updated_at = now() "
+                "WHERE kind = :kind AND status IN ('queued', 'waiting') AND payload ->> 'run_id' = ANY(:runs)"
+            ),
+            {"kind": JobKind.JUDGE_RUN.value, "runs": [str(run_id) for run_id in cancelled]},
+        )
+    return list(cancelled)
 
 
 async def _mark_runs_stale(session: AsyncSession, campaign_id: uuid.UUID) -> int:
@@ -375,6 +416,9 @@ async def transition(s: Scope, campaign_id: uuid.UUID, target: CampaignStatus, r
 
     campaign.status = target.value
     setattr(campaign, TIMESTAMP_COLUMN[target], datetime.now(UTC))
+    cancelled: list[uuid.UUID] = []
+    if target in _CANCEL_MESSAGES:  # reopen (locked -> funding) or archive
+        cancelled = await _cancel_active_runs(s.session, campaign.id, target)
     stale = await _mark_runs_stale(s.session, campaign.id) if is_reopen(current, target) else 0
     await s.session.flush()  # the lifecycle trigger re-checks the move here
 
@@ -386,7 +430,13 @@ async def transition(s: Scope, campaign_id: uuid.UUID, target: CampaignStatus, r
         campaign_id=campaign.id,
         entity_type="campaign",
         entity_id=campaign.id,
-        payload={"from": current, "to": target.value, "reason": reason, "stale_judge_runs": stale},
+        payload={
+            "from": current,
+            "to": target.value,
+            "reason": reason,
+            "stale_judge_runs": stale,
+            "cancelled_judge_runs": [str(run_id) for run_id in cancelled],
+        },
         ip=s.ip,
     )
     await events.publish(
@@ -395,5 +445,10 @@ async def transition(s: Scope, campaign_id: uuid.UUID, target: CampaignStatus, r
         "lifecycle",
         {"from": current, "to": target.value, "status_label": label(target)},
     )
+    for run_id in cancelled:  # the lecturer's judging page shows the runs as cancelled at once
+        await events.publish(
+            s.session, campaign.id, "judge_progress",
+            {"run_id": str(run_id), "status": RunStatus.CANCELLED.value, "message": _CANCEL_MESSAGES[target]},
+        )
     await s.session.refresh(campaign)
-    return TransitionOutcome(campaign, current, target.value, warnings, stale)
+    return TransitionOutcome(campaign, current, target.value, warnings, stale, len(cancelled))

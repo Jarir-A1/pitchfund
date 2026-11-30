@@ -172,3 +172,70 @@ def test_retry_prompt_includes_the_stricter_instruction() -> None:
     prompt = judge_prompt(criterion, [("k1", EVIDENCE)], attempt=2, previous_failure=gate.INVALID_SCORE)
     assert gate.stricter_instruction(gate.INVALID_SCORE, max_score=25) in prompt.user
     assert "from 0 to 25" in prompt.user
+
+
+# =============================================================================
+# Level bands: the score must agree with the quoted level line (FR23)
+# =============================================================================
+BANDED = (
+    "C1 - Market analysis (max 25 points, weight 100%)\n"
+    "Assesses the target market and its size with research.\n"
+    "Excellent (21-25): Target segment precisely defined with survey evidence.\n"
+    "Good (14-20): Target segment defined but the evidence is partly missing.\n"
+    "Weak (0-13): Market described in general terms only.\n\n"
+)
+BANDED_SPAN = (BANDED.index("Assesses"), BANDED.index("\n\n"))
+LEVELS = (
+    {"label": "Excellent", "min": 21, "max": 25, "text": "Target segment precisely defined with survey evidence."},
+    {"label": "Good", "min": 14, "max": 20, "text": "Target segment defined but the evidence is partly missing."},
+    {"label": "Weak", "min": 0, "max": 13, "text": "Market described in general terms only."},
+)
+
+
+def _banded(score: float, rubric_quote: str, levels: object = LEVELS) -> gate.GateResult:
+    answer = {"evidence_found": True, "score": score, "rubric_quote": rubric_quote, "proposal_quote": EVIDENCE}
+    return gate.check_judge_output(
+        JudgeOutput.model_validate(answer),
+        rubric_canonical_text=BANDED,
+        criterion_span=BANDED_SPAN,
+        proposal_text=PROPOSAL,
+        max_score=25,
+        criterion_descriptor=BANDED[BANDED_SPAN[0] : BANDED_SPAN[1]],
+        levels=levels,  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.parametrize(
+    ("score", "quote"),
+    [
+        (22, "Target segment precisely defined with survey evidence"),
+        (20.5, "Target segment precisely defined with survey evidence"),  # in the gap 20-21: either neighbour
+        (13.5, "Target segment defined but the evidence is partly missing"),
+        (5, "Assesses the target market and its size"),  # general wording, not a level line: not checked
+        (15, "Good (14-20): Target segment defined"),  # quoting the label belongs to the level too
+    ],
+)
+def test_score_consistent_with_the_quoted_level_passes(score: float, quote: str) -> None:
+    assert _banded(score, quote).ok
+
+
+def test_score_outside_the_quoted_level_is_a_gate_failure() -> None:
+    result = _banded(15, "Target segment precisely defined with survey evidence")
+    assert not result.ok and result.reason == gate.SCORE_OUTSIDE_LEVEL
+    assert "Excellent 21-25" in result.message and "Score 15" in result.message
+    assert _banded(13.5, "Target segment precisely defined with survey evidence").reason == gate.SCORE_OUTSIDE_LEVEL
+    assert _banded(15, "Target segment precisely defined with survey evidence", levels=None).ok  # no bands parsed
+
+
+def test_band_failure_has_its_own_retry_instruction() -> None:
+    instruction = gate.stricter_instruction(gate.SCORE_OUTSIDE_LEVEL)
+    assert "mark range" in instruction
+    criterion = CriterionContext(code="C1", title="Market", max_score=25, weight=1, descriptor="x", levels=LEVELS)
+    pair = judge_prompt(criterion, [("e1", "text")], attempt=2, previous_failure=gate.SCORE_OUTSIDE_LEVEL)
+    assert instruction in pair.user
+
+
+def test_level_spans_cover_whole_lines() -> None:
+    spans = gate.level_spans(BANDED, LEVELS, within=BANDED_SPAN)
+    assert [(s.label, s.low, s.high) for s in spans] == [("Weak", 0, 13), ("Good", 14, 20), ("Excellent", 21, 25)]
+    assert all(BANDED[s.start : s.end].startswith(s.label) for s in spans)

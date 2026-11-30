@@ -243,8 +243,18 @@ def proposal_ready(submission: Submission | None) -> bool:
 
 
 def may_read_proposal(campaign: Campaign, viewer: Viewer, team: Team) -> bool:
-    """Own team and lecturer always; other participants from the funding window on."""
+    """Own team and lecturer always; other participants from the funding window on.
+    Applied to the proposal TEXT here and to the proposal FILE download (routes/files.py)."""
     return viewer.is_lecturer or viewer.owns(team.id) or campaign.status in PROPOSAL_PUBLIC_STATES
+
+
+def proposal_not_yet_visible(campaign: Campaign) -> InvalidState:
+    """The one refusal for both ways of reading another team's proposal too early."""
+    return InvalidState(
+        "Other teams' full proposals open when the funding window starts, so every team drafts its own idea first.",
+        code="PROPOSAL_NOT_YET_VISIBLE",
+        details={"status": campaign.status},
+    )
 
 
 def _missing_proposal_note(submission: Submission | None) -> str:
@@ -534,6 +544,11 @@ async def pitch_page(s: Scope, team_id: uuid.UUID) -> PitchPage:
     else:
         proposal_note = None
     readable = ready and allowed and submission is not None
+    slides = bool(submission and submission.slides_storage_key)
+    # S2: the id opens /files/submission/{id}/... downloads, so it is only handed out when the
+    # viewer may download something from it now: the proposal (same rule as its text) or the
+    # slides, which are pitch material like the video and are public to participants.
+    downloadable = submission is not None and (readable or slides)
     return PitchPage(
         team_id=team.id,
         campaign_id=campaign.id,
@@ -549,8 +564,8 @@ async def pitch_page(s: Scope, team_id: uuid.UUID) -> PitchPage:
         video_url=video_url,
         embed_url=embed_url,
         video_provider=provider,
-        submission_id=submission.id if submission else None,
-        slides_available=bool(submission and submission.slides_storage_key),
+        submission_id=submission.id if downloadable and submission else None,
+        slides_available=slides,
         proposal_available=readable,
         proposal_note=proposal_note,
         proposal_word_count=submission.proposal_word_count if readable and submission else None,
@@ -570,11 +585,7 @@ async def proposal_text(s: Scope, team_id: uuid.UUID) -> PitchProposal:
     """The current proposal's normalised text: the full proposal behind the card (FR16)."""
     team, campaign, viewer = await _viewable_team(s, team_id)
     if not may_read_proposal(campaign, viewer, team):
-        raise InvalidState(
-            "Other teams' full proposals open when the funding window starts, so every team drafts its own idea first.",
-            code="PROPOSAL_NOT_YET_VISIBLE",
-            details={"status": campaign.status},
-        )
+        raise proposal_not_yet_visible(campaign)
     submission = await _current_submission(s, team.id)
     if not proposal_ready(submission):
         raise NotFound(_missing_proposal_note(submission), code="PROPOSAL_NOT_AVAILABLE")

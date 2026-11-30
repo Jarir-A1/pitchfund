@@ -22,11 +22,18 @@ Email links in console mode
     reset) are only returned outside production: otherwise anyone could verify or reset
     any account on a server that forgot to configure real email.
 
-Privileged steps (SPEC 2.1)
+Privileged steps (SPEC 2.1, SC4)
     Joining a team by code is triggered by a student but needs rights a student does not
     have (inserting a membership and a wallet). It runs in a SEPARATE short transaction
     with SecurityContext.system([owning lecturer]) after the request was validated; the
-    student's own context is never widened.
+    student's own context is never widened. The student's own transaction has ENDED by
+    then, so a join never holds two connections of the pool at once (twenty parallel joins
+    used to exhaust it). The invitation page reads in the same two-step way.
+
+Rate limits (SC1)
+    The limiters below count attempts in the database by default, so every API server
+    shares them, and a hit is committed on its own: a failed sign-in still counts although
+    its request rolls back (core/ratelimit.py).
 """
 
 from __future__ import annotations
@@ -35,18 +42,16 @@ import asyncio
 import logging
 import secrets
 import uuid
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Any
 
-from fastapi import BackgroundTasks, Response
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import Scope
+from app.api.deps import CurrentUser, Scope
 from app.config import settings
 from app.core import audit
 from app.core.email import app_link, console_mode
@@ -60,7 +65,7 @@ from app.core.security import (
     password_problem,
     verify_password,
 )
-from app.db.enums import Role, TeamRole, TokenPurpose, WalletKind
+from app.db.enums import EmailKind, Role, TeamRole, TokenPurpose, WalletKind
 from app.db.models import (
     AuthSession,
     Campaign,
@@ -71,7 +76,7 @@ from app.db.models import (
     User,
     Wallet,
 )
-from app.db.session import SecurityContext, tenant_session
+from app.db.session import SecurityContext, tenant_session, user_session
 from app.schemas.auth import (
     InviteDetailsOut,
     JoinTeamOut,
@@ -89,6 +94,7 @@ from app.services.accounts import (
     is_student_email,
     queue_plain_email,
     require_student_email,
+    revoke_sessions,
 )
 from app.services.ledger import net_stake
 
@@ -250,24 +256,8 @@ async def open_session(
     return IssuedSession(token=token, row=row, persistent=remember)
 
 
-def set_session_cookie(response: Response, issued: IssuedSession) -> None:
-    """httpOnly: page scripts (and injected scripts) cannot read it. SameSite=Lax: other
-    sites cannot make the browser send it with a cross-site POST. Secure in production."""
-    response.set_cookie(
-        key=settings.session_cookie_name,
-        value=issued.token,
-        max_age=settings.remember_me_days * 24 * 3600 if issued.persistent else None,
-        path="/",
-        secure=settings.cookie_secure,
-        httponly=True,
-        samesite="lax",
-    )
-
-
-def clear_session_cookie(response: Response) -> None:
-    response.delete_cookie(
-        key=settings.session_cookie_name, path="/", secure=settings.cookie_secure, httponly=True, samesite="lax"
-    )
+# The cookie itself is set by the web layer (app/api/deps.py: set_session_cookie), so this
+# module stays independent of the web framework.
 
 
 async def revoke_token(session: AsyncSession, raw_token: str | None) -> None:
@@ -282,16 +272,31 @@ async def revoke_token(session: AsyncSession, raw_token: str | None) -> None:
     )
 
 
-async def revoke_sessions(session: AsyncSession, user_id: uuid.UUID, *, keep: uuid.UUID | None = None) -> int:
-    """Revoke every live session of a user except `keep`. Returns how many were live."""
+async def rotate_session(s: Scope, user: User, *, user_agent: str | None) -> IssuedSession:
+    """Replace the browser's current session with a new token (S8).
+
+    After a password change, a token that leaked before the change (a shared computer, a
+    stolen cookie) must stop working even in THIS browser, while the person stays signed
+    in. The new session keeps the old one's expiry and cookie type ("remember me")."""
     now = utcnow()
-    stmt = update(AuthSession).where(
-        AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None), AuthSession.expires_at > now
+    current = await s.session.get(AuthSession, s.user.session_id)
+    default_lifetime = timedelta(hours=settings.session_hours)
+    expires_at = current.expires_at if current is not None else now + default_lifetime
+    persistent = current is not None and current.expires_at - current.created_at > default_lifetime
+    if current is not None and current.revoked_at is None:
+        current.revoked_at = now
+    token = new_token()
+    row = AuthSession(
+        user_id=user.id,
+        token_hash=hash_token(token),
+        expires_at=expires_at,
+        last_seen_at=now,
+        ip=s.ip,
+        user_agent=(user_agent or "")[:400] or None,
     )
-    if keep is not None:
-        stmt = stmt.where(AuthSession.id != keep)
-    result = await session.execute(stmt.values(revoked_at=now).execution_options(synchronize_session=False))
-    return int(result.rowcount or 0)
+    s.session.add(row)
+    await s.session.flush()
+    return IssuedSession(token=token, row=row, persistent=persistent)
 
 
 async def sign_in(
@@ -326,10 +331,12 @@ async def authenticate(s: Scope, email: str, password: str) -> User:
     """Check an email + password pair and return the account, or raise a friendly error.
 
     Every attempt is counted BEFORE the password is checked (so a burst of parallel
-    guesses cannot slip past the limit); a successful sign-in clears the counters."""
-    ip_key = f"{s.ip or '-'}|{email}"
-    LOGIN_LIMITER.hit(ip_key)
-    ACCOUNT_LOGIN_LIMITER.hit(email)
+    guesses cannot slip past the limit), and the count is committed on its own, so a
+    failed attempt counts although this request rolls back. A successful sign-in clears
+    the counters."""
+    ip_key = login_key(s.ip, email)
+    await LOGIN_LIMITER.hit(ip_key)
+    await ACCOUNT_LOGIN_LIMITER.hit(email)
 
     user = await find_user_by_email(s, email)
     if user is None:
@@ -343,18 +350,37 @@ async def authenticate(s: Scope, email: str, password: str) -> User:
     if not user.is_active:
         raise account_deactivated()
 
-    LOGIN_LIMITER.reset(ip_key)
-    ACCOUNT_LOGIN_LIMITER.reset(email)
+    await clear_login_limits(s.ip, email)
     if password_needs_rehash(user.password_hash):
         user.password_hash = await hash_password_async(password)  # library defaults got stronger
     return user
 
 
-async def change_password(s: Scope, current_password: str, new_password: str) -> int:
-    """Change the signed-in user's password; signs out every OTHER session. Returns how
-    many other sessions were revoked."""
+def login_key(ip: str | None, email: str) -> str:
+    """Key of the per-network sign-in limiter: network address plus the email tried."""
+    return f"{ip or '-'}|{email.strip().lower()}"
+
+
+async def clear_login_limits(ip: str | None, email: str) -> None:
+    """Forget failed sign-ins after a success or a password reset (S8): the owner of the
+    account must not stay locked out by guesses made before they proved who they are."""
+    await LOGIN_LIMITER.reset(login_key(ip, email))
+    await ACCOUNT_LOGIN_LIMITER.reset(email.strip().lower())
+
+
+@dataclass(frozen=True)
+class PasswordChanged:
+    other_sessions_revoked: int
+    session: IssuedSession  # the browser's new session (the route sets its cookie)
+
+
+async def change_password(
+    s: Scope, current_password: str, new_password: str, *, user_agent: str | None = None
+) -> PasswordChanged:
+    """Change the signed-in user's password. Every OTHER session is signed out, and this
+    browser's session token is replaced (S8), so it stays signed in with a fresh token."""
     key = str(s.user.id)
-    PASSWORD_CHANGE_LIMITER.hit(key)
+    await PASSWORD_CHANGE_LIMITER.hit(key)
     user = await load_self(s)
     if not await verify_password_async(current_password, user.password_hash):
         raise AppError(
@@ -368,15 +394,16 @@ async def change_password(s: Scope, current_password: str, new_password: str) ->
             status_code=422,
         )
     check_new_password(new_password, email=user.email, field="new_password")
-    PASSWORD_CHANGE_LIMITER.reset(key)
+    await PASSWORD_CHANGE_LIMITER.reset(key)
 
     user.password_hash = await hash_password_async(new_password)
     revoked = await revoke_sessions(s.session, user.id, keep=s.user.session_id)
+    issued = await rotate_session(s, user, user_agent=user_agent)
     await audit.record(
         s.session, s.ctx, "auth.password_changed", owner_lecturer_id=None, entity_type="user",
-        entity_id=user.id, payload={"other_sessions_revoked": revoked}, ip=s.ip,
+        entity_id=user.id, payload={"other_sessions_revoked": revoked, "session_rotated": True}, ip=s.ip,
     )
-    return revoked
+    return PasswordChanged(other_sessions_revoked=revoked, session=issued)
 
 
 async def load_self(s: Scope) -> User:
@@ -465,7 +492,7 @@ async def signup(s: Scope, full_name: str, email: str, password: str) -> SignupO
     The answer never says whether the address was already registered. (Outside production
     with console email, a NEW account also gets its copyable dev_link - a development aid
     that self_service_links_visible() switches off in production.)"""
-    SIGNUP_LIMITER.hit(s.ip or "-")
+    await SIGNUP_LIMITER.hit(s.ip or "-")
     require_student_email(email)
     check_new_password(password, email=email)
     message = f"We sent a link to {email}. Open it to verify your university email address."
@@ -476,7 +503,7 @@ async def signup(s: Scope, full_name: str, email: str, password: str) -> SignupO
         # The password is hashed anyway, so the response takes as long as a real sign-up
         # (otherwise the timing alone would reveal that the address is registered).
         await hash_password_async(password)
-        if INBOX_LIMITER.try_hit(email):
+        if await INBOX_LIMITER.try_hit(email):
             await _notify_existing_account(s, existing)
         return SignupOut(email=email, message=message, dev_link=None)
 
@@ -515,7 +542,7 @@ async def _notify_existing_account(s: Scope, user: User) -> None:
             "You already have an account; it only needs a password.",
         )
         return
-    queue_plain_email(
+    await queue_plain_email(
         s,
         to=user.email,
         subject="You already have a PitchFund account",
@@ -523,6 +550,7 @@ async def _notify_existing_account(s: Scope, user: User) -> None:
         "with this address, but you already have one. Sign in, or choose 'Forgot password' on the "
         "sign-in page if you cannot remember your password.",
         link=app_link("/login"),
+        recipient_role=user.role,
     )
 
 
@@ -533,7 +561,7 @@ async def send_verification_email(s: Scope, user: User) -> str:
         s, user, TokenPurpose.VERIFY_EMAIL, valid_for=timedelta(days=settings.invite_valid_days)
     )
     link = app_link(f"/verify-email/{token}")
-    queue_plain_email(
+    await queue_plain_email(
         s,
         to=user.email,
         subject="Verify your PitchFund email address",
@@ -541,6 +569,8 @@ async def send_verification_email(s: Scope, user: User) -> str:
         f"Verified students can join their team with a join code. The link is valid for "
         f"{settings.invite_valid_days} days.",
         link=link,
+        kind=EmailKind.VERIFY_EMAIL,
+        recipient_role=user.role,
     )
     return link
 
@@ -549,7 +579,7 @@ async def resend_verification(s: Scope) -> MessageOut:
     user = await load_self(s)
     if user.email_verified_at is not None:
         return MessageOut(message="Your email address is already verified.")
-    VERIFY_RESEND_LIMITER.hit(str(user.id))
+    await VERIFY_RESEND_LIMITER.hit(str(user.id))
     link = await send_verification_email(s, user)
     return MessageOut(
         message=f"We sent a new verification link to {user.email}.",
@@ -577,11 +607,15 @@ async def verify_email(s: Scope, raw_token: str) -> VerifyEmailOut:
 
 
 # ----------------------------------------------------------------------------- invitations
-async def invite_details(s: Scope, raw_token: str) -> InviteDetailsOut:
-    token, user = await load_link(s.session, raw_token, TokenPurpose.INVITE)
-    inviter = await _user_name(s.session, token.created_by)
+async def invite_details(raw_token: str) -> InviteDetailsOut:
+    """The invitation page. Two short transactions ONE AFTER THE OTHER (SC4): the link is read
+    anonymously and that connection is released before the campaign and team names are
+    resolved inside the inviter's tenant (_invite_context)."""
+    async with tenant_session(SecurityContext.anonymous()) as session:
+        token, user = await load_link(session, raw_token, TokenPurpose.INVITE)
+        inviter = await _user_name(session, token.created_by)
+        problem = link_problem(token, user, TokenPurpose.INVITE, inviter=inviter)
     campaign_title, team_name = await _invite_context(token)
-    problem = link_problem(token, user, TokenPurpose.INVITE, inviter=inviter)
     return InviteDetailsOut(
         valid=problem is None,
         code=problem.code if problem else None,
@@ -658,12 +692,12 @@ async def _invite_context(token: EmailToken) -> tuple[str | None, str | None]:
 # ----------------------------------------------------------------------------- password reset
 async def request_password_reset(s: Scope, email: str) -> MessageOut:
     """Always the same answer, whether or not the account exists (no enumeration)."""
-    FORGOT_IP_LIMITER.hit(s.ip or "-")
+    await FORGOT_IP_LIMITER.hit(s.ip or "-")
     answer = MessageOut(
         message=f"If an account exists for {email}, we have emailed it a link to reset the password. "
         f"The link is valid for {settings.reset_valid_hours} hours."
     )
-    if not INBOX_LIMITER.try_hit(email):
+    if not await INBOX_LIMITER.try_hit(email):
         return answer  # silently stop emailing this address for a while
     user = await find_user_by_email(s, email)
     if user is None or not user.is_active:
@@ -685,7 +719,8 @@ async def request_password_reset(s: Scope, email: str) -> MessageOut:
             s, user, TokenPurpose.RESET_PASSWORD, valid_for=timedelta(hours=settings.reset_valid_hours)
         )
         link = app_link(f"/reset-password/{token}")
-        queue_plain_email(
+        # The kind and role let the administrator's outbox withhold STAFF reset links (S4).
+        await queue_plain_email(
             s,
             to=user.email,
             subject="Reset your PitchFund password",
@@ -693,6 +728,8 @@ async def request_password_reset(s: Scope, email: str) -> MessageOut:
             f"below is valid for {settings.reset_valid_hours} hours. If you did not ask for this, ignore "
             "this email: your password stays the same.",
             link=link,
+            kind=EmailKind.RESET_PASSWORD,
+            recipient_role=user.role,
         )
     await audit.record(
         s.session, actor_context(user), "auth.password_reset_requested", owner_lecturer_id=None,
@@ -704,7 +741,12 @@ async def request_password_reset(s: Scope, email: str) -> MessageOut:
 
 async def reset_password(s: Scope, raw_token: str, password: str) -> tuple[User, int]:
     """Set a new password from a reset link and revoke every existing session (a reset is
-    what someone does when they think their account is compromised)."""
+    what someone does when they think their account is compromised).
+
+    Opening the emailed link proves the address, so the email counts as verified: a
+    stranger who pre-registered the address loses the account here (S1). The failed
+    sign-ins counted against the account are forgotten (S8), so its owner is not locked
+    out by someone else's guesses."""
     token, user = await load_link(s.session, raw_token, TokenPurpose.RESET_PASSWORD, for_update=True)
     problem = link_problem(token, user, TokenPurpose.RESET_PASSWORD)
     if problem is not None:
@@ -720,6 +762,7 @@ async def reset_password(s: Scope, raw_token: str, password: str) -> tuple[User,
         s.session, actor_context(user), "auth.password_reset", owner_lecturer_id=None, entity_type="user",
         entity_id=user.id, payload={"sessions_revoked": revoked}, ip=s.ip,
     )
+    await clear_login_limits(s.ip, user.email)
     return user, revoked
 
 
@@ -792,23 +835,31 @@ async def _my_acknowledgements(s: Scope) -> set[tuple[uuid.UUID, int]]:
 
 
 # ----------------------------------------------------------------------------- joining a team by code (FR5)
-async def join_team(s: Scope, raw_code: str) -> JoinTeamOut:
-    """A verified student joins a team with its join code: at most one team per campaign."""
-    user = await load_self(s)
-    if user.email_verified_at is None:
-        raise Forbidden(
-            f"Verify your university email before joining a team. Open the link we sent to {user.email}, "
-            "or ask for a new one from your profile.",
-            code="EMAIL_NOT_VERIFIED",
-        )
-    if not is_student_email(user.email):
-        require_student_email(user.email)  # raises with the list of accepted domains
+async def join_team(current: CurrentUser, raw_code: str) -> JoinTeamOut:
+    """A verified student joins a team with its join code: at most one team per campaign.
 
-    limit_key = str(user.id)
-    JOIN_LIMITER.hit(limit_key)
-    code = raw_code.strip().upper()
-    # SECURITY DEFINER lookup: reveals only names and status, and only to a signed-in user.
-    found = (await s.session.execute(text("SELECT * FROM lookup_join_code(:code)"), {"code": code})).first()
+    Two short transactions ONE AFTER THE OTHER, never nested (SC4): the student's own
+    transaction validates the request and resolves the code, and it has ended before the
+    privileged step opens its system transaction (_add_member). Holding the first while
+    waiting for the second let about twenty parallel joins exhaust the connection pool."""
+    limit_key = str(current.id)
+    async with user_session(current.id, current.role) as (session, _ctx):
+        user = await session.get(User, current.id)
+        if user is None:  # pragma: no cover - the session dependency already checked it
+            raise NotAuthenticated("Please sign in to continue.")
+        if user.email_verified_at is None:
+            raise Forbidden(
+                f"Verify your university email before joining a team. Open the link we sent to {user.email}, "
+                "or ask for a new one from your profile.",
+                code="EMAIL_NOT_VERIFIED",
+            )
+        if not is_student_email(user.email):
+            require_student_email(user.email)  # raises with the list of accepted domains
+        # Counted on its own (core/ratelimit.py), so a wrong code still counts.
+        await JOIN_LIMITER.hit(limit_key)
+        code = raw_code.strip().upper()
+        # SECURITY DEFINER lookup: reveals only names and status, and only to a signed-in user.
+        found = (await session.execute(text("SELECT * FROM lookup_join_code(:code)"), {"code": code})).first()
     if found is None:
         raise NotFound(
             "We could not find a team with that join code. Check it with your team or your lecturer.",
@@ -816,7 +867,7 @@ async def join_team(s: Scope, raw_code: str) -> JoinTeamOut:
             field="join_code",
         )
     result = await _add_member(user, found.team_id, found.campaign_id, found.owner_lecturer_id)
-    JOIN_LIMITER.reset(limit_key)
+    await JOIN_LIMITER.reset(limit_key)
     return result
 
 
@@ -958,29 +1009,3 @@ DEFAULT_NOTICE_TEMPLATE = (
 def default_data_notice(title: str, lecturer: str, retention_days: int) -> str:
     """The SPEC 4.2 default notice, used when a campaign has no custom text."""
     return DEFAULT_NOTICE_TEMPLATE.format(title=title, lecturer=lecturer, retention_days=retention_days)
-
-
-# ----------------------------------------------------------------------------- emails after the response
-Hook = Callable[[], Awaitable[object]]
-
-
-def send_emails_after_response(s: Scope, background: BackgroundTasks) -> None:
-    """Move the emails queued in this request (accounts.invite_user / queue_plain_email)
-    from the transaction's after-commit hooks to FastAPI background tasks.
-
-    Routes using this declare their scope with `scope="function"`, so the transaction
-    COMMITS before the response is sent; background tasks run after the response has gone
-    out and are dropped if the request failed. Result: no email about a change that rolled
-    back, no SMTP delay in the response time, and no timing difference that would reveal
-    whether an account exists."""
-    hooks = list(s.after_commit)
-    s.after_commit.clear()
-    for hook in hooks:
-        background.add_task(_run_hook, hook)
-
-
-async def _run_hook(hook: Hook) -> None:
-    try:
-        await hook()
-    except Exception:  # pragma: no cover - send_email() already never raises
-        log.exception("an after-response email hook failed")

@@ -7,8 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.email import OUTBOX
-from tests.conftest import login
+from tests.conftest import login, outbox
 from tests.test_campaigns import audit_rows, error_of
 from tests.test_ledger_api import add_investor, build_world, seed_invest
 
@@ -31,7 +30,7 @@ async def test_lecturer_invites_an_investor_who_gets_a_wallet_and_a_dev_link(cli
     investor = body["investor"]
     assert (investor["full_name"], investor["investor_type"], investor["organisation"]) == ("Grace Hopper", "industry", "Acme")
     assert investor["opening_balance"] == 1500 and investor["balance"] == 1500 and investor["activated"] is False
-    assert [mail.to for mail in OUTBOX] == ["grace@example.com"]
+    assert [mail.to for mail in await outbox(owner_db)] == ["grace@example.com"]
     kind = await owner_db.fetchval("SELECT kind FROM wallets WHERE id = $1", investor["wallet_id"])
     assert kind == "investor"
     [entry] = await audit_rows(owner_db, world.campaign, "investor.invited")
@@ -50,7 +49,7 @@ async def test_inviting_is_refused_while_external_investors_are_switched_off(cli
     await login(client, world.lecturer["email"])
     error_of(await invite(client, world.campaign), 409, "INVESTORS_DISABLED")
     assert await owner_db.fetchval("SELECT count(*) FROM users WHERE email = $1", GRACE["email"]) == 0
-    assert list(OUTBOX) == []
+    assert await outbox(owner_db) == []
 
 
 async def test_invite_refusals_have_stable_codes(client, factory, owner_db):

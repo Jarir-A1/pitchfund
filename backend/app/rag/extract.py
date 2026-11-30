@@ -14,19 +14,28 @@ module keeps only what a person reading the document can see, and RECORDS what i
 dropped so the lecturer can see the attempt (submissions.sanitisation):
 
     * PDF   characters filled white or near-white (in any colour space), smaller than
-            4 pt, or entirely outside the page box;
+            4 pt, entirely outside the page box, or drawn with an INVISIBLE text render
+            mode (3 = neither filled nor stroked, 7 = clipping path only);
     * DOCX  runs marked hidden (w:vanish), coloured like the paper / highlight / shading
             they sit on, or smaller than 4 pt;
-    * MD    HTML comments (invisible once rendered).
+    * MD    HTML comments (invisible once rendered);
+    * all   Unicode "tag" characters that spell out ASCII nobody can see (rag.text).
 
 Headers, footers, footnotes, comments, text boxes and document metadata are never read.
 
 Every result passes through rag.text.normalize_text(), so every later character offset
-(chunks, Judge quotations, Coach quotations) refers to one canonical string.
+(chunks, Judge quotations, Coach quotations) refers to one canonical string. The invisible
+format characters it removes (zero-width, bidi controls, tags, variation selectors) are
+counted in `ExtractedDocument.invisible_chars` for the sanitisation report (NFR7).
+
+A Word file is a zip archive, so a small upload can expand to gigabytes ("zip bomb").
+The archive's declared sizes are checked BEFORE python-docx opens it; Python's zipfile
+never inflates a member beyond its declared size, so the check cannot be bypassed.
 
 Known residual risks (documented, mitigated by later layers - IR 3.7.6): text covered by
-a shape drawn on top of it, or clipped away by a clipping path, is not detected here. The
-text-level sanitiser (rag.sanitize) and the evidence gate are the next two layers.
+a shape drawn on top of it, clipped away by a clipping path, or drawn stroke-only in a
+white stroke colour is not detected here. The text-level sanitiser (rag.sanitize) and the
+evidence gate are the next two layers.
 """
 
 from __future__ import annotations
@@ -37,19 +46,25 @@ import statistics
 import zipfile
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import PurePath
 from typing import Any
 
 from app.core.errors import AppError
-from app.rag.text import normalize_text, word_count
+from app.rag.text import count_invisible, hidden_tag_text, normalize_text, word_count
 
 # --------------------------------------------------------------------------- limits
 MIN_VISIBLE_PT = 4.0            # text smaller than this is treated as hidden (SPEC 4.7)
 PDF_WHITE = 0.94                # PDF colour component at or above this counts as white
+PDF_INVISIBLE_RENDER_MODES = (3, 7)  # Tr 3: no fill, no stroke; Tr 7: clip only - nothing is painted
 DOCX_SAME_COLOUR = 24           # max per-channel difference (0-255) for "same as background"
 MAX_PDF_PAGES = 300
 MAX_TEXT_CHARS = 2_000_000      # ~300k words; far beyond any proposal, rubric or brief
 MAX_DOCX_XML_BYTES = 60 * 1024 * 1024  # uncompressed word/document.xml (zip-bomb guard)
+# Zip-bomb guard for the whole archive: a real assignment document (text, a few images)
+# unpacks to a few MB and compresses about 2-10x; images are already compressed.
+MAX_DOCX_UNPACKED_BYTES = 100 * 1024 * 1024
+MAX_DOCX_COMPRESSION_RATIO = 100
 SAMPLE_LIMIT = 8                # hidden-text samples kept for the lecturer
 SAMPLE_CHARS = 160
 
@@ -82,6 +97,8 @@ REASON_TINY = "tiny_text"            # smaller than MIN_VISIBLE_PT
 REASON_OFF_PAGE = "off_page"         # positioned outside the page
 REASON_HIDDEN = "hidden_formatting"  # Word "hidden" font effect
 REASON_COMMENT = "html_comment"      # Markdown / HTML comment
+REASON_INVISIBLE_MODE = "invisible_render_mode"  # PDF text render mode 3 or 7: nothing is painted
+REASON_UNICODE_TAGS = "unicode_tag_text"         # ASCII spelt with invisible Unicode tag characters
 
 
 @dataclass
@@ -95,6 +112,9 @@ class ExtractedDocument:
     hidden_samples: list[dict[str, str]]  # [{"reason": ..., "text": ...}] - shown to the lecturer
     warnings: list[str]           # plain-English notes for the uploader
     hidden_by_reason: dict[str, int] = field(default_factory=dict)
+    # Invisible Unicode characters normalisation removed, by kind (rag.text.count_invisible):
+    # format_characters, bidi_controls, tag_characters, variation_selectors (NFR7).
+    invisible_chars: dict[str, int] = field(default_factory=dict)
 
     @property
     def word_count(self) -> int:
@@ -226,7 +246,20 @@ def _sniff(data: bytes) -> str | None:
 
 
 def _finish(doc: ExtractedDocument, name: str) -> ExtractedDocument:
-    """Normalise once (SPEC 4.6) and refuse documents with nothing readable in them."""
+    """Normalise once (SPEC 4.6) and refuse documents with nothing readable in them.
+
+    Before normalising, count the invisible characters it will remove (NFR7), and record
+    text smuggled in Unicode tag characters as hidden text, with a sample the lecturer can
+    read: a language model can read it, a person cannot."""
+    doc.invisible_chars = count_invisible(doc.text)
+    smuggled = " ".join(hidden_tag_text(doc.text).split())
+    if smuggled:
+        visible = sum(1 for ch in smuggled if not ch.isspace())
+        doc.hidden_removed_chars += visible
+        doc.hidden_by_reason[REASON_UNICODE_TAGS] = doc.hidden_by_reason.get(REASON_UNICODE_TAGS, 0) + visible
+        if len(doc.hidden_samples) < SAMPLE_LIMIT:
+            sample = smuggled if len(smuggled) <= SAMPLE_CHARS else smuggled[: SAMPLE_CHARS - 3].rstrip() + "..."
+            doc.hidden_samples.append({"reason": REASON_UNICODE_TAGS, "text": sample})
     doc.text = normalize_text(doc.text)
     if len(doc.text) > MAX_TEXT_CHARS:
         raise _error("DOCUMENT_TOO_LONG", f"'{name}' contains far more text than an assignment document. Upload the document itself, not an export of a whole folder.")
@@ -332,9 +365,65 @@ def _close_quietly(page: Any) -> None:
         pass
 
 
+@lru_cache(maxsize=1)
+def _render_mode_aggregator() -> type:
+    """pdfplumber's page aggregator, extended to DROP characters drawn with an invisible
+    text render mode (PDF_INVISIBLE_RENDER_MODES).
+
+    Why a subclass: pdfminer knows the render mode (textstate.render) while it renders a
+    string, but does not store it on the character, so pdfplumber's chars cannot show it.
+    `render_string` remembers the mode of the string being drawn and `render_char` takes the
+    character it has just created back out of the layout. Nothing else changes, so every
+    other check below still sees exactly what pdfplumber would produce."""
+    from pdfplumber.page import PDFPageAggregatorWithMarkedContent
+
+    class RenderModeAggregator(PDFPageAggregatorWithMarkedContent):  # type: ignore[misc, valid-type]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.drawing_invisible = False
+            self.invisible_chars: list[dict[str, Any]] = []
+
+        def render_string(self, textstate: Any, seq: Any, ncs: Any, graphicstate: Any) -> None:
+            self.drawing_invisible = getattr(textstate, "render", 0) in PDF_INVISIBLE_RENDER_MODES
+            try:
+                super().render_string(textstate, seq, ncs, graphicstate)
+            finally:
+                self.drawing_invisible = False
+
+        def render_char(self, *args: Any, **kwargs: Any) -> float:
+            advance = super().render_char(*args, **kwargs)
+            if self.drawing_invisible and self.cur_item._objs:
+                char = self.cur_item._objs.pop()  # the LTChar created just now
+                self.invisible_chars.append(
+                    {"text": char.get_text(), "x0": char.x0, "x1": char.x1, "top": -char.y1, "size": char.size}
+                )
+            return advance
+
+    return RenderModeAggregator
+
+
+def _drop_invisible_render_modes(page: Any, log: _HiddenLog) -> None:
+    """Lay the page out with RenderModeAggregator instead of pdfplumber's own aggregator and
+    record what was dropped. pdfplumber reads its layout from `page._layout` when it is set
+    (Page.layout caches it there), so every later call sees the filtered layout. If this
+    fails for any reason, pdfplumber's normal layout is used: the other checks still run."""
+    from pdfminer.pdfinterp import PDFPageInterpreter
+
+    try:
+        device = _render_mode_aggregator()(page.pdf.rsrcmgr, pageno=page.page_number, laparams=page.pdf.laparams)
+        PDFPageInterpreter(page.pdf.rsrcmgr, device).process_page(page.page_obj)
+        layout = device.get_result()
+    except Exception:  # noqa: BLE001 - a broken page fails again (and is reported) in the normal path
+        return
+    page._layout = layout
+    if device.invisible_chars:
+        log.record(REASON_INVISIBLE_MODE, _chars_to_text(device.invisible_chars))
+
+
 def _pdf_page_text(page: Any, log: _HiddenLog) -> str:
     """Visible text of one page: hidden characters removed, tables as 'a | b' rows,
     paragraph breaks restored from vertical gaps."""
+    _drop_invisible_render_modes(page, log)
     dark_boxes = _dark_filled_boxes(page)
     hidden_ids: set[int] = set()
     run_reason: str | None = None
@@ -548,6 +637,7 @@ def _extract_docx(data: bytes) -> ExtractedDocument:
                 )
             if archive.getinfo("word/document.xml").file_size > MAX_DOCX_XML_BYTES:
                 raise _error("DOCUMENT_TOO_LONG", "This Word document is too large to process.")
+            _check_unpacked_size(archive)
     except zipfile.BadZipFile as exc:
         raise _corrupt(KIND_DOCX) from exc
 
@@ -576,6 +666,23 @@ def _extract_docx(data: bytes) -> ExtractedDocument:
         warnings=warnings,
         hidden_by_reason=walker.log.by_reason,
     )
+
+
+def _check_unpacked_size(archive: zipfile.ZipFile) -> None:
+    """Zip-bomb guard over ALL members (not only word/document.xml): refuse an archive that
+    would unpack to more than MAX_DOCX_UNPACKED_BYTES, or that is compressed more than
+    MAX_DOCX_COMPRESSION_RATIO times overall, before python-docx reads any of it."""
+    members = archive.infolist()
+    unpacked = sum(member.file_size for member in members)
+    packed = sum(member.compress_size for member in members)
+    if unpacked > MAX_DOCX_UNPACKED_BYTES or unpacked > MAX_DOCX_COMPRESSION_RATIO * max(packed, 1):
+        raise _error(
+            "DOCUMENT_TOO_LARGE_UNPACKED",
+            "This Word document unpacks to far more data than an assignment document normally holds "
+            f"(over {MAX_DOCX_UNPACKED_BYTES // (1024 * 1024)} MB, or compressed unusually strongly), so it was "
+            "not opened. It may be damaged. Open it in Word, choose File > Save As > Word Document (.docx), and "
+            "upload the new copy; very large images can be compressed first (Picture Format > Compress Pictures).",
+        )
 
 
 @dataclass

@@ -15,6 +15,17 @@ other users.
 
 Some models encode queries and passages differently (asymmetric retrieval), which is why
 the two entry points are kept separate even where the model treats them alike.
+
+Query instruction (BGE)
+-----------------------
+The BGE English models were trained with the instruction "Represent this sentence for
+searching relevant passages: " in front of SHORT queries; fastembed's query_embed does not
+add it. Whether PitchFund adds it was decided with the retrieval benchmark
+(app/evaluation/retrieval_benchmark.py, "query instruction" section of the saved results):
+USE_QUERY_INSTRUCTION is True only if it did not hurt. It never applies to the Judge's
+criterion queries, which are long descriptors, only to queries of up to
+SHORT_QUERY_MAX_WORDS words (for example a student's question to the Coach). The choice is
+recorded on every judging run (retrieval_params["query_instruction"], NFR13).
 """
 
 from __future__ import annotations
@@ -25,8 +36,16 @@ import threading
 from typing import Any
 
 from app.config import settings
+from app.rag.text import word_count
 
 log = logging.getLogger("pitchfund.embeddings")
+
+BGE_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
+SHORT_QUERY_MAX_WORDS = 30
+# Decided by the retrieval benchmark (30 Nov 2026, app/evaluation/results): for short queries
+# the instruction lowered Recall@4 of vector search (0.833 -> 0.792) and changed nothing else
+# (hybrid, the production mode, was identical), so it is NOT added.
+USE_QUERY_INSTRUCTION = False
 
 _lock = threading.Lock()
 _model: Any = None  # fastembed.TextEmbedding once loaded
@@ -44,6 +63,24 @@ def model_name() -> str:
 
 def is_loaded() -> bool:
     return _model is not None
+
+
+def uses_query_instruction(model: str | None = None) -> bool:
+    """True when short queries get the BGE instruction (only BGE English models know it)."""
+    name = (model or settings.embedding_model).lower()
+    return USE_QUERY_INSTRUCTION and "bge-" in name and "-en" in name
+
+
+def query_text(text: str, model: str | None = None) -> str:
+    """The text that is embedded for a retrieval query."""
+    if uses_query_instruction(model) and word_count(text) <= SHORT_QUERY_MAX_WORDS:
+        return BGE_QUERY_INSTRUCTION + text
+    return text
+
+
+def query_instruction_policy() -> str | None:
+    """What is recorded on a judging run (NFR13): None, or which queries got the instruction."""
+    return f"bge-instruction-for-queries-up-to-{SHORT_QUERY_MAX_WORDS}-words" if uses_query_instruction() else None
 
 
 def _load() -> Any:
@@ -77,7 +114,7 @@ def _passages_sync(texts: list[str]) -> list[list[float]]:
 
 def _query_sync(text: str) -> list[float]:
     model = _load()
-    return next(iter(model.query_embed(text))).tolist()
+    return next(iter(model.query_embed(query_text(text)))).tolist()
 
 
 async def embed_passages(texts: list[str]) -> list[list[float]]:
@@ -103,11 +140,15 @@ def vector_literal(vector: list[float]) -> str:
 
 
 __all__ = [
+    "BGE_QUERY_INSTRUCTION",
     "EmbeddingDimensionError",
     "embed_passages",
     "embed_query",
     "is_loaded",
     "model_name",
+    "query_instruction_policy",
+    "query_text",
+    "uses_query_instruction",
     "vector_literal",
     "warmup",
 ]

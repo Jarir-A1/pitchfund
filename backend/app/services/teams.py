@@ -153,9 +153,12 @@ async def _require_unique_name(
         raise Conflict(f"A team called '{name}' already exists in this campaign.", code="TEAM_NAME_TAKEN", field="name")
 
 
-async def _ensure_student(s: Scope, email: str, field: str) -> tuple[User, bool]:
+async def _ensure_student(s: Scope, email: str, field: str, *, via: str) -> tuple[User, bool]:
+    """The student account for `email`, created if missing. An existing account whose
+    address was never verified is reset first (accounts.ensure_user, S1), so a stranger who
+    signed up with a classmate's address can never end up in the classmate's team."""
     try:
-        return await ensure_user(s, email=email, role=Role.STUDENT.value)
+        return await ensure_user(s, email=email, role=Role.STUDENT.value, via=via)
     except Conflict as exc:  # e.g. the address belongs to a lecturer or investor account
         exc.field = field
         raise
@@ -390,7 +393,9 @@ async def form_team(s: Scope, campaign_id: uuid.UUID, body: TeamFormRequest) -> 
     for index, email in enumerate(body.member_emails):
         require_student_email(email, field=f"member_emails.{index}")
     await _require_unique_name(s.session, campaign.id, body.name)
-    people = [await _ensure_student(s, email, f"member_emails.{i}") for i, email in enumerate(body.member_emails)]
+    people = [
+        await _ensure_student(s, email, f"member_emails.{i}", via="team.formed") for i, email in enumerate(body.member_emails)
+    ]
     await _require_not_in_team(s.session, campaign, [(user, f"member_emails.{i}") for i, (user, _) in enumerate(people)])
 
     number = await _next_team_number(s.session, campaign.id)
@@ -504,7 +509,7 @@ async def add_member(s: Scope, team_id: uuid.UUID, email: str) -> tuple[Team, Ca
     active = await _active_members(s.session, team.id)
     if len(active) >= MAX_TEAM_SIZE:
         raise Conflict(f"This team already has the maximum of {MAX_TEAM_SIZE} members.", code="TEAM_FULL", field="email")
-    user, created = await _ensure_student(s, email, "email")
+    user, created = await _ensure_student(s, email, "email", via="team.member_added")
     if any(m.user_id == user.id for m in active):
         raise Conflict(f"{user.email} is already a member of this team.", code="ALREADY_MEMBER", field="email")
     await _require_not_in_team(s.session, campaign, [(user, "email")])

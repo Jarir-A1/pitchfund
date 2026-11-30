@@ -163,15 +163,31 @@ class AIConnectionTestOut(BaseModel):
 class OutboxMessageOut(BaseModel):
     to: str
     subject: str
-    link: str | None = Field(None, description="The invitation, verification or reset link in the message.")
+    kind: Literal["invite", "verify_email", "reset_password", "notice"]
+    status: Literal["console", "queued", "failed"] = Field(
+        description="console: never sent (no email service); queued: waiting for the email worker; "
+        "failed: the email service refused it after the last attempt."
+    )
+    link: str | None = Field(
+        None,
+        description="The invitation, verification or reset link in the message. Null while the message is still "
+        "queued, and always null for the password-reset link of a staff account (see link_withheld).",
+    )
+    link_withheld: bool = Field(
+        False, description="True for a lecturer's or administrator's password-reset link, which is never shown."
+    )
+    note: str | None = Field(None, description="Why the link is not shown, or what the status means.")
+    attempts: int = Field(0, description="Delivery attempts made by the email worker.")
     created_at: datetime
     error: str | None = Field(None, description="Why a real email backend could not send it (null in console mode).")
 
 
 class OutboxOut(BaseModel):
-    """Messages this server process did not deliver by email: everything while
-    EMAIL_BACKEND=console, and failed sends otherwise. Newest first, at most 100, kept in
-    memory only (a restart empties it)."""
+    """Messages that were not delivered by email: everything while EMAIL_BACKEND=console,
+    and messages waiting for or given up by the email worker otherwise. Newest first, at
+    most 100. They are kept in the database (encrypted) for `retention_days` days, so they
+    survive restarts and are the same on every API server."""
 
     backend: str
+    retention_days: int
     messages: list[OutboxMessageOut]

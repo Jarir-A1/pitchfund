@@ -211,3 +211,24 @@ def test_offline_judge_noise_is_seeded_and_scales_with_temperature() -> None:
     for seed in range(12):
         output = offline_judge(CRITERIA[0], EXCERPTS, PROPOSAL, seed=seed, temperature=1.0)
         assert _gate(CRITERIA[0], output).ok  # every noisy answer still passes the gate
+
+
+def test_offline_judge_noise_differs_between_submissions() -> None:
+    """The submission is part of the noise seed: two teams no longer share one random offset."""
+    def score(source_id: str, seed: int) -> float | None:
+        return offline_judge(CRITERIA[0], EXCERPTS, PROPOSAL, seed=seed, temperature=1.0, source_id=source_id).score
+
+    assert [score("team-a", s) for s in range(6)] == [score("team-a", s) for s in range(6)]  # reproducible
+    assert [score("team-a", s) for s in range(6)] != [score("team-b", s) for s in range(6)]
+
+
+def test_offline_judge_scores_agree_with_the_quoted_level_band() -> None:
+    """Every noisy offline answer also passes the level-band check of the gate."""
+    for seed in range(12):
+        output = offline_judge(CRITERIA[0], EXCERPTS, PROPOSAL, seed=seed, temperature=1.5, source_id="t")
+        result = check_judge_output(
+            output, rubric_canonical_text=RUBRIC, criterion_span=SPANS[CRITERIA[0].code], proposal_text=PROPOSAL,
+            max_score=CRITERIA[0].max_score, criterion_descriptor=CRITERIA[0].descriptor,
+            retrieved_spans=[(start, end) for _, _, start, end in EXCERPTS], levels=CRITERIA[0].levels,
+        )
+        assert result.ok, (seed, output.score, result.message)

@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,8 @@ for _key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_
              "AI_COACH_PROVIDER", "AI_JUDGE_PROVIDER", "AI_COACH_MODEL", "AI_JUDGE_MODEL"):
     os.environ.pop(_key, None)
 os.environ["EMAIL_BACKEND"] = "console"
+# In-process counters keep the suite fast; tests/test_ratelimit_store.py covers the database store.
+os.environ["RATE_LIMIT_BACKEND"] = "memory"
 os.environ["RUN_WORKER_IN_PROCESS"] = "false"
 os.environ["LOG_LEVEL"] = "WARNING"
 os.environ["COOKIE_SECURE"] = "false"
@@ -100,11 +103,10 @@ async def _clean_database(owner_db: asyncpg.Connection) -> Any:
             "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'alembic_version'"
         )
         _TABLES = [r["tablename"] for r in rows]
+    # Also empties the email outbox and the rate-limit table (both are database tables now).
     await owner_db.execute("TRUNCATE " + ", ".join(f'"{t}"' for t in _TABLES) + " RESTART IDENTITY CASCADE")
     from app.ai.base import get_ai_config
-    from app.core.email import OUTBOX
 
-    OUTBOX.clear()
     get_ai_config(refresh=True)
     yield
 
@@ -220,3 +222,29 @@ async def login(client: httpx.AsyncClient, email: str, password: str = "Passw0rd
     response = await client.post("/api/auth/login", json={"email": email, "password": password})
     assert response.status_code == 200, response.text
     return response
+
+
+@dataclass(frozen=True)
+class Mail:
+    """One message of the email outbox as the recipient would read it (decrypted)."""
+
+    to: str
+    subject: str
+    text: str | None
+    link: str | None
+    kind: str
+    status: str
+
+
+async def outbox(db: asyncpg.Connection) -> list[Mail]:
+    """Every message in the email outbox, oldest first (EMAIL_BACKEND=console in tests)."""
+    from app.core.email import decrypt
+
+    rows = await db.fetch(
+        "SELECT recipient, subject, body_encrypted, link_encrypted, kind, status FROM email_outbox "
+        "ORDER BY created_at, id"
+    )
+    return [
+        Mail(r["recipient"], r["subject"], decrypt(r["body_encrypted"]), decrypt(r["link_encrypted"]), r["kind"], r["status"])
+        for r in rows
+    ]

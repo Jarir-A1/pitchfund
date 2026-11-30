@@ -3,21 +3,39 @@
 Runs inside the API process by default (RUN_WORKER_IN_PROCESS=true), which is the
 simplest set-up for a free hosting tier. For larger deployments run it separately:
     uv run python -m app.worker
-Several workers can run at once: SKIP LOCKED guarantees a job is processed by one only.
+Several workers can run at once: SKIP LOCKED guarantees a job is claimed by one only.
 
 Error policy (NFR14 - degrade safely):
-  ProviderUnavailable (rate limit, outage, timeout) -> status 'waiting', retried with
-      exponential back-off (15 s doubling up to 10 min); the campaign is never failed.
+  ProviderUnavailable (rate limit, outage, timeout) -> status 'waiting', retried after the
+      delay the provider asked for, else an exponential back-off (30 s doubling to 10 min).
+      A wait does NOT use up an attempt; a job that has waited without progress for
+      AI_WAIT_BUDGET_HOURS is failed with a clear message (app.worker.queue).
   Handler returned JobOutcome.retry / unexpected exception -> retried with back-off until
       max_attempts, then 'failed' with the error kept for the UI.
-  Crashed worker (job stuck in 'running') -> put back in the queue after
-      WORKER_STALE_LOCK_MINUTES.
+  'failed' for good -> the job kind's failure hook cleans up (e.g. a judging run is marked
+      failed instead of staying "waiting for the AI provider" for ever).
+
+Locks, heartbeat and fencing
+----------------------------
+A claimed job carries `locked_by` (this worker) and `locked_at`. While the handler runs, a
+heartbeat refreshes locked_at every WORKER_HEARTBEAT_S seconds. A lock older than
+WORKER_STALE_LOCK_MINUTES therefore means the worker died, and the job is handed to
+another worker. Every write about the job (heartbeat, outcome, progress, and the judge's
+score writes) requires `locked_by = <this worker>`: a worker that lost its lock - it was
+frozen, or cut off from the database, for longer than the stale limit - finds 0 rows,
+stops quietly and leaves the job to its new owner. Without this a long judging run was
+claimed twice: duplicate paid model calls and clashing score rows.
+
+Shutdown: stop_worker() lets running jobs finish for a while, then cancels them and puts
+this worker's own running jobs straight back in the queue (no attempt is used up), so a
+restart resumes them at once instead of after the stale-lock limit.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import socket
@@ -30,12 +48,26 @@ from sqlalchemy import text
 from app.ai.base import ProviderConfigError, ProviderUnavailable
 from app.config import settings
 from app.db.session import SecurityContext, tenant_session
-from app.worker.queue import FAILURE_HOOKS, HANDLERS, JobContext, JobInfo, JobOutcome
+from app.worker.queue import (
+    FAILURE_HOOKS,
+    HANDLERS,
+    WAITS,
+    JobContext,
+    JobInfo,
+    JobOutcome,
+    wait_budget,
+    wait_delay,
+    wait_progress,
+    wait_state_only,
+    waiting_since,
+    without_wait_state,
+)
 
 log = logging.getLogger("pitchfund.worker")
 
 MAX_CONCURRENT_JOBS = 2
 WORKER_ID = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:6]}"
+SHUTDOWN_GRACE_S = 20.0  # how long stop_worker() lets running jobs finish before cancelling them
 
 _task: asyncio.Task[None] | None = None
 _stop: asyncio.Event | None = None
@@ -48,13 +80,14 @@ def _backoff(attempts: int) -> float:
 
 def _load_handlers() -> None:
     """Import modules that register handlers (kept lazy to avoid import cycles)."""
-    for module in ("app.worker.handlers",):
+    for module in ("app.worker.handlers", "app.worker.email_jobs"):
         with contextlib.suppress(ModuleNotFoundError):
             __import__(module)
 
 
 async def _claim() -> JobInfo | None:
     async with tenant_session(SecurityContext.system(())) as session:
+        # A running job whose lock was not refreshed for the stale limit lost its worker.
         await session.execute(
             text(
                 "UPDATE jobs SET status = 'queued', locked_at = NULL, locked_by = NULL, updated_at = now() "
@@ -89,41 +122,97 @@ async def _claim() -> JobInfo | None:
         attempts=int(row.attempts),
         max_attempts=int(row.max_attempts),
         progress=dict(row.progress or {}),
+        locked_by=WORKER_ID,
     )
 
 
-async def _finish(job: JobInfo, outcome: JobOutcome) -> None:
-    status = {"done": "done", "failed": "failed", "waiting": "waiting", "retry": "queued"}[outcome.status]
-    if outcome.status in ("retry", "waiting") and job.attempts >= job.max_attempts:
-        status = "failed"
-        outcome.message = f"Gave up after {job.attempts} attempts. Last error: {outcome.message}"
-    run_after = datetime.now(UTC) + timedelta(seconds=outcome.delay_s)
+async def _refresh_lock(job: JobInfo) -> bool:
+    """One heartbeat: True while this worker still owns the job."""
     async with tenant_session(SecurityContext.system(())) as session:
-        await session.execute(
+        result = await session.execute(
+            text(
+                "UPDATE jobs SET locked_at = now(), updated_at = now() "
+                "WHERE id = :id AND locked_by = :w AND status = 'running'"
+            ),
+            {"id": job.id, "w": job.locked_by or WORKER_ID},
+        )
+    return bool(result.rowcount)
+
+
+async def _heartbeat(job: JobInfo, lost: asyncio.Event) -> None:
+    """Keep the job's lock fresh while its handler runs; note when it was lost."""
+    while True:
+        await asyncio.sleep(settings.worker_heartbeat_s)
+        try:
+            if not await _refresh_lock(job):
+                log.warning("job %s (%s): the lock was taken over by another worker", job.id, job.kind)
+                lost.set()
+                return
+        except Exception:  # noqa: BLE001 - a database hiccup must not stop the job; try again next beat
+            log.exception("heartbeat of job %s failed", job.id)
+
+
+async def _finish(job: JobInfo, outcome: JobOutcome) -> bool:
+    """Store the outcome. Returns False when this worker no longer owns the job (nothing
+    is written then, and no failure hook runs)."""
+    status = {"done": "done", "failed": "failed", "waiting": "waiting", "retry": "queued"}[outcome.status]
+    message = outcome.message
+    now = datetime.now(UTC)
+    # A handler may return its whole progress (it then replaces the stored one); otherwise
+    # the stored progress is kept - it may hold what JobContext.report_progress wrote while
+    # the job ran - and only the wait keys are updated.
+    replace = outcome.progress is not None
+    progress = dict(outcome.progress or {}) if replace else wait_state_only(job.progress)
+    if status == "waiting":
+        # Not an attempt (NFR14), but bounded by the wait budget. A handler that returned
+        # its own wait state (the judge knows whether it made progress) is trusted.
+        if not replace or waiting_since(progress) is None:
+            progress = wait_progress(progress, progressed=False, now=now)
+        if now - (waiting_since(progress) or now) >= wait_budget():
+            status = "failed"
+            hours = settings.ai_wait_budget_hours
+            message = f"Stopped after waiting {hours:g} hours for the AI provider. Last error: {message}"
+    elif status == "queued" and job.attempts >= job.max_attempts:
+        status = "failed"
+        message = f"Gave up after {job.attempts} attempts. Last error: {message}"
+    if status in ("done", "failed"):
+        progress = without_wait_state(progress)  # a finished job is not waiting any more
+    run_after = now + timedelta(seconds=outcome.delay_s)
+    async with tenant_session(SecurityContext.system(())) as session:
+        result = await session.execute(
             text(
                 """
                 UPDATE jobs SET status = CAST(:s AS varchar), run_after = :ra, locked_at = NULL, locked_by = NULL,
+                       attempts = CASE WHEN CAST(:waiting AS boolean) THEN GREATEST(attempts - 1, 0) ELSE attempts END,
                        last_error = :err, updated_at = now(),
                        finished_at = CASE WHEN CAST(:s AS varchar) IN ('done', 'failed') THEN now() ELSE NULL END,
-                       progress = CASE WHEN CAST(:p AS jsonb) IS NULL THEN progress ELSE CAST(:p AS jsonb) END
-                 WHERE id = :id
+                       progress = CASE WHEN CAST(:replace AS boolean) THEN CAST(:p AS jsonb)
+                                       ELSE (progress - 'waiting_since' - 'waits') || CAST(:p AS jsonb) END
+                 WHERE id = :id AND locked_by = :w AND status = 'running'
                 """
             ),
             {
                 "s": status,
                 "ra": run_after,
-                "err": outcome.message if outcome.status != "done" else None,
-                "p": None if outcome.progress is None else __import__("json").dumps(outcome.progress, default=str),
+                "waiting": status == "waiting",
+                "err": message if outcome.status != "done" else None,
+                "replace": replace,
+                "p": json.dumps(progress if replace else wait_state_only(progress), default=str),
                 "id": job.id,
+                "w": job.locked_by or WORKER_ID,
             },
         )
+    if not result.rowcount:
+        log.warning("job %s (%s): outcome '%s' not stored, the lock was lost", job.id, job.kind, status)
+        return False
     if status == "failed" and job.kind in FAILURE_HOOKS:
         # Let the owner of the job kind clean up (e.g. mark a proposal 'failed' instead of
-        # leaving it 'processing' for ever).
+        # leaving it 'processing' for ever, or a judging run 'failed' instead of 'waiting').
         try:
-            await FAILURE_HOOKS[job.kind](job, outcome.message or "failed")
+            await FAILURE_HOOKS[job.kind](job, message or "failed")
         except Exception:  # pragma: no cover - logged, never fatal
             log.exception("failure hook for job %s raised", job.id)
+    return True
 
 
 async def run_job(job: JobInfo) -> JobOutcome:
@@ -131,11 +220,11 @@ async def run_job(job: JobInfo) -> JobOutcome:
     handler_fn = HANDLERS.get(job.kind)
     if handler_fn is None:
         return JobOutcome.fail(f"No handler is registered for job kind '{job.kind}'.")
-    ctx = JobContext(info=job, worker_id=WORKER_ID, _progress=dict(job.progress))
+    ctx = JobContext(info=job, worker_id=job.locked_by or WORKER_ID, _progress=dict(job.progress))
     try:
         return await handler_fn(job, ctx)
     except ProviderUnavailable as exc:
-        delay = _backoff(job.attempts)
+        delay = wait_delay(exc.retry_after, int(job.progress.get(WAITS) or 0))
         log.warning("job %s (%s) waiting for the model endpoint: %s; retry in %.0fs", job.id, job.kind, exc, delay)
         return JobOutcome.wait(delay, f"The AI provider is unavailable ({exc}). Retrying automatically.")
     except ProviderConfigError as exc:
@@ -147,7 +236,16 @@ async def run_job(job: JobInfo) -> JobOutcome:
 
 
 async def _process(job: JobInfo) -> None:
-    outcome = await run_job(job)
+    lost = asyncio.Event()
+    heartbeat = asyncio.create_task(_heartbeat(job, lost), name=f"heartbeat-{job.id}")
+    try:
+        outcome = await run_job(job)
+    finally:
+        heartbeat.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await heartbeat
+    if lost.is_set():
+        return  # another worker owns the job now; its outcome is not ours to write
     try:
         await _finish(job, outcome)
     except Exception:  # pragma: no cover - logged; stale-lock recovery will requeue the job
@@ -194,6 +292,21 @@ async def start_worker() -> None:
     _task = asyncio.create_task(_loop(), name="pitchfund-worker")
 
 
+async def requeue_own_jobs(worker_id: str = WORKER_ID) -> int:
+    """Put this worker's running jobs back in the queue at once. The interruption was not
+    the job's fault, so the claim's attempt is given back."""
+    async with tenant_session(SecurityContext.system(())) as session:
+        result = await session.execute(
+            text(
+                "UPDATE jobs SET status = 'queued', locked_at = NULL, locked_by = NULL, run_after = now(), "
+                "attempts = GREATEST(attempts - 1, 0), updated_at = now() "
+                "WHERE status = 'running' AND locked_by = :w"
+            ),
+            {"w": worker_id},
+        )
+    return int(result.rowcount or 0)
+
+
 async def stop_worker() -> None:
     global _task
     if _stop is not None:
@@ -202,5 +315,19 @@ async def stop_worker() -> None:
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await asyncio.wait_for(_task, timeout=10)
     if _running:
-        await asyncio.wait(_running, timeout=20)
+        _, pending = await asyncio.wait(_running, timeout=SHUTDOWN_GRACE_S)
+        for task in pending:
+            task.cancel()  # stored work is kept: every handler is resumable
+        if pending:
+            await asyncio.wait(pending, timeout=5)
+    try:
+        requeued = await requeue_own_jobs()
+    except Exception:  # pragma: no cover - the stale-lock recovery requeues them later
+        log.exception("could not requeue this worker's running jobs")
+    else:
+        if requeued:
+            log.info("worker %s stopped; %s running job(s) put back in the queue", WORKER_ID, requeued)
     _task = None
+
+
+__all__ = ["WORKER_ID", "requeue_own_jobs", "run_job", "run_pending_jobs", "start_worker", "stop_worker"]
