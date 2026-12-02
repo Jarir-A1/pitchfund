@@ -73,8 +73,8 @@ from app.db.models import (
 )
 from app.evaluation import stats
 from app.rag.chunking import chunk_proposal, sentence_spans
-from app.rag.embeddings import embed_passages, model_name
-from app.rag.ingest import advisory_lock
+from app.rag.embeddings import embed_passages, local_model_enabled, model_name
+from app.rag.ingest import advisory_lock, queue_missing_embeddings
 from app.rag.text import normalize_text, overlap_ratio, word_count
 from app.schemas.evaluation import (
     Agreement,
@@ -281,11 +281,14 @@ async def _criterion_texts(session: AsyncSession, campaign_id: uuid.UUID) -> lis
 
 async def _index_variants(session: AsyncSession, variants: Sequence[ProbeVariant]) -> None:
     """Chunk and embed the variants like a proposal (source_type 'proposal', source_id =
-    variant id) so the Judge retrieves from them exactly as from a submission. Embedding
-    is local CPU work, done in the request like proposal ingestion (no model call)."""
+    variant id) so the Judge retrieves from them exactly as from a submission. The API
+    process never loads the embedding model: the vectors are left to the worker (an
+    `embed_chunks` job, and the Judge embeds anything still missing before it scores)."""
     chunked = [(variant, chunk) for variant in variants for chunk in chunk_proposal(variant.text)]
-    vectors = await embed_passages([chunk.text for _, chunk in chunked])
-    session.add_all(
+    vectors: list[list[float] | None] = (
+        list(await embed_passages([chunk.text for _, chunk in chunked])) if local_model_enabled() else [None] * len(chunked)
+    )
+    rows = [
         DocumentChunk(
             owner_lecturer_id=variant.owner_lecturer_id,
             campaign_id=variant.campaign_id,
@@ -298,10 +301,16 @@ async def _index_variants(session: AsyncSession, variants: Sequence[ProbeVariant
             char_end=chunk.char_end,
             token_count=chunk.token_count,
             embedding=vector,
-            embedding_model=model_name(),
+            embedding_model=model_name() if vector is not None else None,
         )
         for (variant, chunk), vector in zip(chunked, vectors, strict=True)
-    )
+    ]
+    session.add_all(rows)
+    await session.flush()
+    if variants:
+        await queue_missing_embeddings(
+            session, rows, campaign_id=variants[0].campaign_id, owner_lecturer_id=variants[0].owner_lecturer_id
+        )
 
 
 # =============================================================================

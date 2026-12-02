@@ -50,6 +50,22 @@ USE_QUERY_INSTRUCTION = False
 _lock = threading.Lock()
 _model: Any = None  # fastembed.TextEmbedding once loaded
 
+# WHICH process computes vectors. The model takes about 250 MB of memory, so on a small server
+# (1 GiB) it must exist once only: in the background worker, which calls enable_local_model()
+# at start. The API process stores new chunks WITHOUT vectors and queues an `embed_chunks` job
+# (app/rag/ingest.py), so it never loads the model and stays small (also on AWS Lambda).
+_local_model = False
+
+
+def enable_local_model() -> None:
+    """This process may compute embeddings itself (the worker, the tests, offline scripts)."""
+    global _local_model
+    _local_model = True
+
+
+def local_model_enabled() -> bool:
+    return _local_model
+
 
 class EmbeddingDimensionError(RuntimeError):
     """The configured model does not produce vectors of settings.embedding_dim."""
@@ -144,7 +160,9 @@ __all__ = [
     "EmbeddingDimensionError",
     "embed_passages",
     "embed_query",
+    "enable_local_model",
     "is_loaded",
+    "local_model_enabled",
     "model_name",
     "query_instruction_policy",
     "query_text",

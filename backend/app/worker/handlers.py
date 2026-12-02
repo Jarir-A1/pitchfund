@@ -5,6 +5,8 @@ judge_run          score every (submission, criterion) task of one AI Judge run
                    (IR 3.7.4, FR22-FR24, NFR14) - the logic lives in app.services.judge
 coach_request      answer one Pitch Coach request (FR9-FR12) - app.services.coach; it runs
                    as the student who asked, not in the system context
+embed_chunks       vectors for chunks the API stored without them (only the worker loads the
+                   embedding model, so the API stays small)
 
 Handlers run in a SYSTEM security context limited to the job's tenant
 (`job.system_context()`): staff rights inside one lecturer's data, nothing else (NFR1).
@@ -23,7 +25,7 @@ from app.core.storage import get_storage
 from app.db.enums import JobKind, ProcessingStatus
 from app.db.models import Submission
 from app.db.session import tenant_session
-from app.rag.ingest import ingest_proposal
+from app.rag.ingest import embed_missing_chunks, ingest_proposal
 from app.services import auth as _auth  # noqa: F401 - see below
 from app.services import coach as coach_service
 from app.services.judge import execute_run, fail_run_of_job
@@ -99,6 +101,16 @@ async def judge_run_failed(job: JobInfo, message: str) -> None:
     await fail_run_of_job(job, message)
 
 
+@handler(JobKind.EMBED_CHUNKS)
+async def embed_chunks(job: JobInfo, ctx: JobContext) -> JobOutcome:
+    """Vectors for chunks the API stored without them (rubric, brief, evaluation variants):
+    only the worker loads the embedding model. Idempotent: done chunks are not redone."""
+    source_id = uuid.UUID(str(job.payload["source_id"]))
+    async with tenant_session(job.system_context()) as session:
+        count = await embed_missing_chunks(session, [source_id])
+    return JobOutcome.done(f"{count} chunks embedded.")
+
+
 @handler(JobKind.COACH_REQUEST)
 async def coach_request(job: JobInfo, ctx: JobContext) -> JobOutcome:
     """One Pitch Coach request (check my draft / ask): the model call, the output filter
@@ -111,7 +123,7 @@ async def coach_request_failed(job: JobInfo, message: str) -> None:
     await coach_service.request_failed(job, message)
 
 
-__all__ = ["coach_request", "coach_request_failed", "ingest_submission", "judge_run", "judge_run_failed"]
+__all__ = ["coach_request", "coach_request_failed", "embed_chunks", "ingest_submission", "judge_run", "judge_run_failed"]
 
 
 @on_failure(JobKind.INGEST_SUBMISSION)

@@ -173,6 +173,7 @@ class JobKind(StrEnum):
     PURGE_RETENTION = "purge_retention"
     SEND_EMAIL = "send_email"  # one message of the email outbox (app/worker/email_jobs.py)
     COACH_REQUEST = "coach_request"  # one Pitch Coach request (app/services/coach.py run_request)
+    EMBED_CHUNKS = "embed_chunks"  # vectors for chunks the API stored without them (app/rag/ingest.py)
 
 
 class EmailKind(StrEnum):

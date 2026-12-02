@@ -88,6 +88,7 @@ from app.db.models import (
 )
 from app.db.session import SecurityContext, tenant_session
 from app.rag import embeddings
+from app.rag.ingest import embed_missing_chunks
 from app.rag.retrieval import CANDIDATES_PER_RETRIEVER, RetrievedChunk, retrieve
 from app.rag.text import approx_tokens
 from app.schemas.judging import ExcludedTeam, JudgeRunOut, JudgingOverview, TrustChecks
@@ -787,6 +788,9 @@ async def _prepare(job: JobInfo) -> _Plan | JobOutcome:
             return JobOutcome.done(run.status_message)
         rubric_text, criteria = await _load_criteria(session, run)
         sources = await _load_sources(session, run)
+        # Vectors the API left to the worker (evaluation variants) are made now, so retrieval
+        # never depends on whether the embed_chunks job has run yet.
+        await embed_missing_chunks(session, [source.id for source in sources])
         done_rows = await session.execute(
             select(JudgeScore.submission_id, JudgeScore.probe_variant_id, JudgeScore.criterion_id).where(
                 JudgeScore.run_id == run.id

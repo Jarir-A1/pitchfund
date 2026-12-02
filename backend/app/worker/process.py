@@ -71,6 +71,9 @@ async def _warm_up_embeddings() -> None:
 
 async def run(stop: asyncio.Event, *, warm_up: bool = True) -> None:
     """The worker until `stop` is set: job loop, heartbeat, maintenance."""
+    from app.rag import embeddings
+
+    embeddings.enable_local_model()  # the worker is where vectors are made (the API never loads the model)
     await start_worker()
     duties = [
         asyncio.create_task(_every(HEARTBEAT_EVERY_S, stop, "heartbeat"), name="pf-worker-heartbeat"),
