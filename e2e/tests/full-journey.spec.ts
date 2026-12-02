@@ -132,7 +132,8 @@ async function waitForText(locator: Locator, text: RegExp | string, timeout = 12
 }
 
 test('the full TST101 journey works for every role', async ({ browser }) => {
-  test.setTimeout(25 * 60_000);
+  // Long enough for the real AI on free tiers (Groq paces the Judge to about two calls a minute).
+  test.setTimeout(45 * 60_000);
   const admin = await persona(browser);
   const lecturer = await persona(browser);
   let campaignId = '';
@@ -405,7 +406,8 @@ test('the full TST101 journey works for every role', async ({ browser }) => {
       await dialog.waitFor({ state: 'visible', timeout: 3_000 }).catch(() => undefined);
       if (await dialog.isVisible()) await dialog.getByRole('button').last().click();
     });
-    await waitForText(page.locator('main'), /has finished|Start your review|Finished/i, 300_000);
+    // Offline AI finishes in seconds; free-tier real models may need several minutes.
+    await waitForText(page.locator('main'), /has finished|Start your review|Finished/i, Number(process.env.PF_JUDGE_TIMEOUT_MS ?? 900_000));
   });
 
   await test.step('12. The integrity report shows the hidden instruction in FixIt', async () => {
