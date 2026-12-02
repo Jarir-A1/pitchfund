@@ -4,18 +4,42 @@ Who may call what (SPEC 5):
   team members      upload the proposal / slides, set the video link, remove a slot
                     (while the campaign is open or funding)
   members, lecturer read the current version and the version history
+
+Files reach the server in one of two ways:
+  multipart   POST .../submission/proposal|slides with the file (local storage; small files)
+  direct      (S3 storage, decision D10) POST .../submission/<slot>/direct-upload for a signed
+              upload form, the browser POSTs the file straight to S3, then
+              POST .../submission/<slot>/direct-upload/complete. A file never passes through
+              the web server, so the API also fits AWS Lambda's 6 MB request limit.
 """
 
 from __future__ import annotations
 
+import uuid
+from typing import Literal
+
+from pydantic import BaseModel
+
 from app.core.context import Scope
-from app.schemas.submissions import SubmissionVersion, SubmissionView, VideoRequest
+from app.schemas.submissions import (
+    DirectUploadComplete,
+    DirectUploadRequest,
+    DirectUploadTicket,
+    SubmissionVersion,
+    SubmissionView,
+    VideoRequest,
+)
 from app.services import submissions as service
 from app.web.forms import ProposalUploadForm, SlidesUploadForm, uploaded
 from app.web.params import TeamPath, TeamSlotPath
 from app.web.routing import ROOM, STUDENT, PFBlueprint
 
 bp = PFBlueprint("submissions", __name__, tag="submissions")
+
+
+class TeamFilePath(BaseModel):
+    team_id: uuid.UUID
+    slot: Literal["proposal", "slides"]
 
 
 @bp.get(
@@ -40,6 +64,23 @@ async def upload_proposal(s: Scope, path: TeamPath, form: ProposalUploadForm) ->
 )
 async def upload_slides(s: Scope, path: TeamPath, form: SlidesUploadForm) -> SubmissionVersion:
     return await service.upload_slides(s, path.team_id, uploaded(form.file))
+
+
+@bp.post(
+    "/teams/<team_id>/submission/<slot>/direct-upload", response_model=DirectUploadTicket, roles=STUDENT,
+    summary="Ask to upload the proposal or slides straight to storage; returns a signed upload form "
+    "(or direct=false: use the multipart route) (members, D10)",
+)
+async def direct_upload(s: Scope, path: TeamFilePath, body: DirectUploadRequest) -> DirectUploadTicket:
+    return await service.direct_upload_ticket(s, path.team_id, path.slot, body.filename, body.size)
+
+
+@bp.post(
+    "/teams/<team_id>/submission/<slot>/direct-upload/complete", response_model=SubmissionVersion, roles=STUDENT,
+    summary="Confirm a direct upload: the file is checked and saved as the new version (members, D10)",
+)
+async def complete_direct_upload(s: Scope, path: TeamFilePath, body: DirectUploadComplete) -> SubmissionVersion:
+    return await service.complete_direct_upload(s, path.team_id, path.slot, body.token)
 
 
 @bp.put(

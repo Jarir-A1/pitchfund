@@ -23,19 +23,21 @@ import zipfile
 from pathlib import PurePath
 from urllib.parse import urlsplit
 
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy import func, select
 
 from app.config import settings
 from app.core import audit, events
 from app.core.context import Scope
 from app.core.errors import AppError, Conflict
-from app.core.storage import get_storage, make_key
+from app.core.storage import INCOMING_PREFIX, get_storage, make_key
 from app.core.uploads import UploadedFile
 from app.db.enums import JobKind, ProcessingStatus
 from app.db.models import Campaign, Submission, Team, User
 from app.rag.extract import KIND_DOCX, KIND_PDF, MIME_BY_KIND, detect_kind
 from app.rag.ingest import advisory_lock, copy_proposal_chunks
 from app.schemas.submissions import (
+    DirectUploadTicket,
     ProposalSlot,
     SanitisationSummary,
     SlidesSlot,
@@ -99,17 +101,22 @@ def _ext_list(exts: tuple[str, ...]) -> str:
     return ", ".join(exts[:-1]) + f" or {exts[-1]}" if len(exts) > 1 else exts[0]
 
 
+def checked_name(raw: str | None, *, allowed: tuple[str, ...], what: str) -> str:
+    """The cleaned filename, if its extension is one of `allowed`."""
+    filename = clean_filename(raw)
+    if PurePath(filename.lower()).suffix not in allowed:
+        raise _file_error(
+            "UNSUPPORTED_FILE_TYPE", f"Upload the {what} as a {_ext_list(allowed)} file. '{filename}' is not one of these."
+        )
+    return filename
+
+
 async def read_upload(file: UploadedFile, *, max_mb: int, allowed: tuple[str, ...], what: str) -> tuple[bytes, str, str | None]:
     """Read an upload with a hard size limit. Returns (data, clean filename, client MIME).
 
     The extension is checked first (cheap, clear message); the CONTENT is checked against
     it afterwards (magic bytes), so a renamed file is refused too."""
-    filename = clean_filename(file.filename)
-    ext = PurePath(filename.lower()).suffix
-    if ext not in allowed:
-        raise _file_error(
-            "UNSUPPORTED_FILE_TYPE", f"Upload the {what} as a {_ext_list(allowed)} file. '{filename}' is not one of these."
-        )
+    filename = checked_name(file.filename, allowed=allowed, what=what)
     limit = max_mb * 1024 * 1024
     data = await file.read(limit + 1)
     if len(data) > limit:
@@ -298,6 +305,13 @@ async def upload_proposal(s: Scope, team_id: uuid.UUID, file: UploadedFile) -> S
     mime = check_proposal(data, filename, client_mime)
     key = make_key("submissions", campaign.id, team.id, filename=filename)
     await get_storage().put(key, data, mime)
+    return await _save_proposal(s, team, campaign, data, filename, mime, key)
+
+
+async def _save_proposal(
+    s: Scope, team: Team, campaign: Campaign, data: bytes, filename: str, mime: str, key: str
+) -> SubmissionVersion:
+    """A checked proposal, already in storage at `key`, becomes the new current version."""
     new, _ = await _new_version(s, team, campaign, keep={"slides", "video"}, summary=f"New proposal: {filename}")
     sha256 = hashlib.sha256(data).hexdigest()
     new.proposal_filename = filename
@@ -322,6 +336,13 @@ async def upload_slides(s: Scope, team_id: uuid.UUID, file: UploadedFile) -> Sub
     mime = check_slides(data, filename)
     key = make_key("submissions", campaign.id, team.id, filename=filename)
     await get_storage().put(key, data, mime)
+    return await _save_slides(s, team, campaign, data, filename, mime, key)
+
+
+async def _save_slides(
+    s: Scope, team: Team, campaign: Campaign, data: bytes, filename: str, mime: str, key: str
+) -> SubmissionVersion:
+    """Checked slides, already in storage at `key`, become the new current version."""
     new, _ = await _new_version(s, team, campaign, keep={"proposal", "video"}, summary=f"New slides: {filename}")
     new.slides_filename = filename
     new.slides_storage_key = key
@@ -330,6 +351,90 @@ async def upload_slides(s: Scope, team_id: uuid.UUID, file: UploadedFile) -> Sub
     await _record(s, campaign, team, new, "submission.uploaded", {"slot": "slides", "filename": filename, "size": len(data)})
     await s.session.flush()
     return await version_out(s, new, lecturer=False)
+
+
+# =============================================================================
+# Direct uploads to S3 (decision D10): ticket -> browser uploads -> complete
+# =============================================================================
+DIRECT_UPLOAD_EXPIRES_S = 900       # the upload form is valid for 15 minutes (big slides, slow Wi-Fi)
+DIRECT_TOKEN_MAX_AGE_S = 3600       # ... and the file must be confirmed within an hour
+_DIRECT_SALT = "pitchfund-direct-upload-v1"
+
+
+def _slot_rules(slot: str) -> tuple[tuple[str, ...], int, str]:
+    """(allowed extensions, limit in bytes, what to call it) for a file slot."""
+    if slot == "proposal":
+        return PROPOSAL_EXTS, settings.max_upload_mb_proposal * 1024 * 1024, "proposal"
+    return SLIDES_EXTS, settings.max_upload_mb_slides * 1024 * 1024, "slides"
+
+
+def _signer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(settings.secret_key, salt=_DIRECT_SALT)
+
+
+async def direct_upload_ticket(s: Scope, team_id: uuid.UUID, slot: str, filename: str, size: int) -> DirectUploadTicket:
+    """Step 1. The same checks as an ordinary upload, BEFORE any byte is sent: a member of
+    the team, the campaign open or funding, an allowed file type, within the size limit."""
+    team, campaign = await _load_for_upload(s, team_id)
+    allowed, limit, what = _slot_rules(slot)
+    name = checked_name(filename, allowed=allowed, what=what)
+    if size > limit:
+        raise _file_error("FILE_TOO_LARGE", f"The {what} must be {limit // (1024 * 1024)} MB or smaller.", status=413)
+    if size <= 0:
+        raise _file_error("FILE_EMPTY", f"'{name}' is empty. Choose the file again and re-upload it.")
+    storage = get_storage()
+    if not storage.direct_uploads:
+        return DirectUploadTicket(direct=False, url=None, fields={}, token=None, max_bytes=limit, expires_in=0)
+    key = make_key(INCOMING_PREFIX, campaign.id, team.id, filename=name)
+    url, fields = await storage.presigned_post(key, max_bytes=limit, expires_s=DIRECT_UPLOAD_EXPIRES_S)
+    token = _signer().dumps({"key": key, "team": str(team.id), "slot": slot, "user": str(s.user.id), "name": name})
+    return DirectUploadTicket(
+        direct=True, url=url, fields=fields, token=token, max_bytes=limit, expires_in=DIRECT_UPLOAD_EXPIRES_S
+    )
+
+
+def _read_token(token: str, *, team_id: uuid.UUID, slot: str, user_id: uuid.UUID) -> tuple[str, str]:
+    """(storage key, filename) from a ticket token, if it was issued to this user, for this
+    team and slot, within the last hour. The key can only be one the server made."""
+    try:
+        data = _signer().loads(token, max_age=DIRECT_TOKEN_MAX_AGE_S)
+    except SignatureExpired as exc:
+        raise _file_error("UPLOAD_EXPIRED", "This upload took too long and has expired. Choose the file again.", 410) from exc
+    except BadSignature as exc:
+        raise _file_error("UPLOAD_INVALID", "This upload could not be confirmed. Choose the file again.", 400) from exc
+    if (data.get("team"), data.get("slot"), data.get("user")) != (str(team_id), slot, str(user_id)):
+        raise _file_error("UPLOAD_INVALID", "This upload belongs to another team, slot or person.", 403)
+    key, name = str(data.get("key") or ""), str(data.get("name") or "upload")
+    if not key.startswith(f"{INCOMING_PREFIX}/"):
+        raise _file_error("UPLOAD_INVALID", "This upload could not be confirmed. Choose the file again.", 400)
+    return key, name
+
+
+async def complete_direct_upload(s: Scope, team_id: uuid.UUID, slot: str, token: str) -> SubmissionVersion:
+    """Step 3. The file is in storage: check its real size and contents (magic bytes, as for
+    an ordinary upload), copy it to its permanent key and save the new version. A file that
+    fails a check is deleted at once."""
+    team, campaign = await _load_for_upload(s, team_id)
+    incoming, name = _read_token(token, team_id=team.id, slot=slot, user_id=s.user.id)
+    _, limit, what = _slot_rules(slot)
+    storage = get_storage()
+    size = await storage.size(incoming)
+    if size is None:
+        raise Conflict(f"The {what} did not arrive in storage. Choose the file again.", code="UPLOAD_MISSING")
+    try:
+        if size > limit:
+            raise _file_error("FILE_TOO_LARGE", f"The {what} must be {limit // (1024 * 1024)} MB or smaller.", status=413)
+        data = await storage.get(incoming)
+        mime = check_proposal(data, name, None) if slot == "proposal" else check_slides(data, name)
+    except AppError:
+        await storage.delete(incoming)
+        raise
+    key = make_key("submissions", campaign.id, team.id, filename=name)
+    await storage.copy(incoming, key, mime)
+    await storage.delete(incoming)
+    if slot == "proposal":
+        return await _save_proposal(s, team, campaign, data, name, mime, key)
+    return await _save_slides(s, team, campaign, data, name, mime, key)
 
 
 async def set_video(s: Scope, team_id: uuid.UUID, url: str) -> SubmissionVersion:

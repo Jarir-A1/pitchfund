@@ -9,7 +9,7 @@ import { ToastService } from './toast';
  * Typed client for the PitchFund API.
  *
  * - Same-origin requests to /api/* (the dev server proxy and the production web server
- *   pass them on to FastAPI), so the httpOnly session cookie travels automatically.
+ *   pass them on to the Flask API), so the httpOnly session cookie travels automatically.
  * - Every state-changing request carries `X-PF-Request: 1` (see `apiInterceptor`), which
  *   the backend requires as CSRF protection.
  * - Errors arrive as {"error": {code, message, field, details}} and are thrown as ApiError,

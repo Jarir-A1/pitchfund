@@ -1,0 +1,56 @@
+# Optional: try the AWS upload path on a laptop.
+#
+# On AWS, browsers send proposals and slides STRAIGHT to Amazon S3 (decision D10); the
+# normal laptop setup keeps files in a Docker volume instead. This override adds LocalStack,
+# a local stand-in for S3, so the direct-upload path can be tested without an AWS account:
+#
+#     docker compose -f docker-compose.yml -f docker-compose.s3.yml up -d --build
+#
+# Then use the site at http://localhost:3000 as usual. Files appear in LocalStack's bucket
+# "pitchfund" (http://localhost:4566). Stop with the same two -f options and `down`.
+
+configs:
+  s3-bucket:
+    content: |
+      #!/bin/bash
+      # Runs once LocalStack is ready: the bucket, and CORS so browsers may POST to it.
+      awslocal s3 mb s3://pitchfund
+      awslocal s3api put-bucket-cors --bucket pitchfund --cors-configuration '{"CORSRules":[{"AllowedOrigins":["*"],"AllowedMethods":["POST","PUT","GET","HEAD"],"AllowedHeaders":["*"],"ExposeHeaders":["ETag"]}]}'
+
+x-s3-env: &s3-env
+  STORAGE_BACKEND: s3
+  S3_BUCKET: pitchfund
+  S3_REGION: us-east-1
+  S3_ENDPOINT_URL: http://s3:4566             # the server reaches LocalStack inside Docker
+  S3_PUBLIC_ENDPOINT_URL: http://localhost:4566 # browsers reach it on the laptop
+  S3_ACCESS_KEY_ID: test                       # LocalStack accepts any key
+  S3_SECRET_ACCESS_KEY: test
+
+services:
+  s3:
+    # 4.4 is the last community release checked to run without an account; newer
+    # LocalStack images stop at start-up unless LOCALSTACK_AUTH_TOKEN is set.
+    image: localstack/localstack:4.4
+    environment:
+      SERVICES: s3
+    ports:
+      - "127.0.0.1:4566:4566"
+    configs:
+      - source: s3-bucket
+        target: /etc/localstack/init/ready.d/make-bucket.sh
+        mode: 0755
+    healthcheck:
+      # healthy once the init script (the bucket) has run
+      test: ["CMD-SHELL", "curl -fs localhost:4566/_localstack/init/ready | grep -q '\"completed\": true'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  backend:
+    environment: *s3-env
+    depends_on:
+      s3:
+        condition: service_healthy
+
+  worker:
+    environment: *s3-env
