@@ -39,14 +39,22 @@ $Template = Join-Path $PSScriptRoot "pitchfund-stack.yaml"
 function Step([string]$text) { Write-Host ""; Write-Host "==> $text" -ForegroundColor Cyan }
 function Fail([string]$text) { Write-Host ""; Write-Host "ERROR: $text" -ForegroundColor Red; exit 1 }
 
+# The AWS CLI program itself. (A function must never be called "aws": PowerShell prefers functions
+# over programs, so it would call itself instead of the CLI.)
+$AwsCli = (Get-Command aws -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+$env:AWS_PAGER = ""
+# The AWS CLI is written in Python: make it print Unicode (e.g. arrows in Docker's output) on Windows.
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
+
 # Runs the AWS CLI and returns its standard output as text; throws with the CLI's message on
 # failure. Windows PowerShell 5.1 turns anything a program writes to stderr into an error
 # record (fatal under 'Stop'), so stderr goes to a temporary file and the exit code decides.
-function Aws {
+function Invoke-Aws {
   $ErrorActionPreference = "Continue"
   $errFile = [IO.Path]::GetTempFileName()
   try {
-    $stdout = & aws @args --region $Region 2> $errFile
+    $stdout = & $AwsCli @args --region $Region 2> $errFile
     $code = $LASTEXITCODE
     $stderr = Get-Content $errFile -Raw -ErrorAction SilentlyContinue
   } finally {
@@ -74,14 +82,14 @@ function Put-Parameter([string]$name, [string]$value, [string]$type) {
   try {
     $body = @{ Name = $name; Value = $value; Type = $type; Overwrite = $true } | ConvertTo-Json -Compress
     Write-Utf8 $file $body
-    Aws ssm put-parameter --cli-input-json "file://$file" | Out-Null
+    Invoke-Aws ssm put-parameter --cli-input-json "file://$file" | Out-Null
   } finally {
     Remove-Item $file -Force -ErrorAction SilentlyContinue
   }
 }
 
 function Test-Parameter([string]$name) {
-  try { Aws ssm get-parameter --name $name --query Parameter.Name --output text | Out-Null; return $true }
+  try { Invoke-Aws ssm get-parameter --name $name --query Parameter.Name --output text | Out-Null; return $true }
   catch { return $false }
 }
 
@@ -95,9 +103,9 @@ function Run([string]$what, [scriptblock]$block) {
 
 # ------------------------------------------------------------------------------- checks
 Step "Checking the tools"
-if (-not (Get-Command aws -ErrorAction SilentlyContinue)) { Fail "The AWS CLI is not installed. See the guide, section 'Install the tools'." }
+if (-not $AwsCli) { Fail "The AWS CLI is not installed. See the guide, section 'Install the tools'." }
 if (-not $SkipBuild -and -not (Get-Command docker -ErrorAction SilentlyContinue)) { Fail "Docker is not installed." }
-try { $who = Aws sts get-caller-identity --query Arn --output text } catch { Fail "The AWS CLI is not signed in. Run:  aws login   and try again." }
+try { $who = Invoke-Aws sts get-caller-identity --query Arn --output text } catch { Fail "The AWS CLI is not signed in. Run:  aws login   and try again." }
 Write-Host "Signed in to AWS as: $who"
 if (-not $SkipBuild) {
   $ErrorActionPreference = "Continue"
@@ -112,12 +120,12 @@ if ($CreateStack) {
   Step "Creating or updating the CloudFormation stack '$StackName' in $Region (5-10 minutes)"
   $prefixList = ""
   try {
-    $prefixList = Aws ec2 describe-managed-prefix-lists --filters "Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing" --query "PrefixLists[0].PrefixListId" --output text
+    $prefixList = Invoke-Aws ec2 describe-managed-prefix-lists --filters "Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing" --query "PrefixLists[0].PrefixListId" --output text
     if ($prefixList -eq "None") { $prefixList = "" }
   } catch { $prefixList = "" }
   if ($prefixList) { Write-Host "Only CloudFront may reach the server (prefix list $prefixList)." }
   Run "The stack could not be created. Open CloudFormation -> $StackName -> Events to see why." {
-    aws cloudformation deploy --template-file $Template --stack-name $StackName --region $Region `
+    & $AwsCli cloudformation deploy --template-file $Template --stack-name $StackName --region $Region `
       --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset `
       --parameter-overrides "InstanceType=$InstanceType" "CloudFrontPrefixListId=$prefixList"
   }
@@ -125,7 +133,7 @@ if ($CreateStack) {
 
 Step "Reading the stack outputs"
 try {
-  $outputsJson = Aws cloudformation describe-stacks --stack-name $StackName --query "Stacks[0].Outputs" --output json
+  $outputsJson = Invoke-Aws cloudformation describe-stacks --stack-name $StackName --query "Stacks[0].Outputs" --output json
 } catch {
   Fail "Stack '$StackName' was not found in $Region. Create it first (console, or run with -CreateStack)."
 }
@@ -168,7 +176,7 @@ foreach ($name in @("GEMINI_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY", "ANTHROP
 # ------------------------------------------------------------------------------- images
 if ($SkipBuild) {
   if (-not $Tag) {
-    try { $Tag = Aws ssm get-parameter --name "$prefix/IMAGE_TAG" --query Parameter.Value --output text }
+    try { $Tag = Invoke-Aws ssm get-parameter --name "$prefix/IMAGE_TAG" --query Parameter.Value --output text }
     catch { Fail "No earlier deployment was found. Run without -SkipBuild." }
   }
   Write-Host "Redeploying version $Tag."
@@ -194,12 +202,23 @@ if ($SkipBuild) {
   Run "The web image did not build." { docker build --platform linux/amd64 -t "${webRepo}:$Tag" $frontendDir }
 
   Step "Uploading the images to Amazon ECR"
-  $password = Aws ecr get-login-password
-  $ErrorActionPreference = "Continue"
-  $password | & docker login --username AWS --password-stdin $registry > $null 2> $null
-  $loginOk = ($LASTEXITCODE -eq 0)
-  $ErrorActionPreference = "Stop"
-  $password = $null
+  # The registry password goes to docker through a temporary file, not a PowerShell pipe:
+  # Windows PowerShell 5.1 appends a line break when it pipes text to a program, which breaks it.
+  $password = Invoke-Aws ecr get-login-password
+  $pwFile = [IO.Path]::GetTempFileName()
+  $outFile = [IO.Path]::GetTempFileName()
+  $errFile = [IO.Path]::GetTempFileName()
+  try {
+    Write-Utf8 $pwFile $password
+    $login = Start-Process -FilePath "docker" -ArgumentList @("login", "--username", "AWS", "--password-stdin", $registry) `
+      -RedirectStandardInput $pwFile -RedirectStandardOutput $outFile -RedirectStandardError $errFile `
+      -NoNewWindow -Wait -PassThru
+    $loginOk = ($login.ExitCode -eq 0)
+    if (-not $loginOk) { Write-Host (Get-Content $errFile -Raw) -ForegroundColor Red }
+  } finally {
+    Remove-Item $pwFile, $outFile, $errFile -Force -ErrorAction SilentlyContinue
+    $password = $null
+  }
   if (-not $loginOk) { Fail "Could not log in to ECR." }
   Run "Could not upload the backend image." { docker push "${backendRepo}:$Tag" }
   Run "Could not upload the web image." { docker push "${webRepo}:$Tag" }
@@ -214,7 +233,7 @@ Copy-Item (Join-Path $PSScriptRoot "server\*") (Join-Path $stage "server")
 $bundle = Join-Path ([IO.Path]::GetTempPath()) "pitchfund-bundle-$Tag.tar.gz"
 Run "Could not pack the server files (tar)." { tar -czf $bundle -C $stage . }
 $bundleKey = "deploy/bundle-$Tag.tar.gz"
-Aws s3 cp $bundle "s3://$bucket/$bundleKey" --only-show-errors | Out-Null
+Invoke-Aws s3 cp $bundle "s3://$bucket/$bundleKey" --only-show-errors | Out-Null
 Remove-Item $stage -Recurse -Force
 Remove-Item $bundle -Force
 
@@ -223,7 +242,7 @@ Step "Waiting for the server to be reachable through Systems Manager"
 $online = $false
 for ($i = 0; $i -lt 60; $i++) {
   $ping = ""
-  try { $ping = Aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$instance" --query "InstanceInformationList[0].PingStatus" --output text } catch { $ping = "" }
+  try { $ping = Invoke-Aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$instance" --query "InstanceInformationList[0].PingStatus" --output text } catch { $ping = "" }
   if ($ping -eq "Online") { $online = $true; break }
   Start-Sleep -Seconds 10
 }
@@ -252,15 +271,15 @@ $status = ""
 for ($attempt = 1; $attempt -le 20; $attempt++) {
   Step "Starting version $Tag on the server (attempt $attempt)"
   Write-Utf8 $requestFile $request
-  $commandId = Aws ssm send-command --cli-input-json "file://$requestFile" --query Command.CommandId --output text
+  $commandId = Invoke-Aws ssm send-command --cli-input-json "file://$requestFile" --query Command.CommandId --output text
   do {
     Start-Sleep -Seconds 5
     try {
-      $status = Aws ssm get-command-invocation --command-id $commandId --instance-id $instance --query Status --output text
+      $status = Invoke-Aws ssm get-command-invocation --command-id $commandId --instance-id $instance --query Status --output text
     } catch { $status = "Pending" }
   } while (@("Pending", "InProgress", "Delayed") -contains $status)
-  $stdout = Aws ssm get-command-invocation --command-id $commandId --instance-id $instance --query StandardOutputContent --output text
-  $stderr = Aws ssm get-command-invocation --command-id $commandId --instance-id $instance --query StandardErrorContent --output text
+  $stdout = Invoke-Aws ssm get-command-invocation --command-id $commandId --instance-id $instance --query StandardOutputContent --output text
+  $stderr = Invoke-Aws ssm get-command-invocation --command-id $commandId --instance-id $instance --query StandardErrorContent --output text
   Write-Host $stdout
   if ($status -eq "Success") { break }
   if ($stdout -match "NOT_READY") {
