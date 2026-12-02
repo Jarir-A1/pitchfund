@@ -113,6 +113,18 @@ async def test_wake_jobs_starts_a_failed_job_afresh(owner_db):
     assert json.loads(row["progress"]) == {"completed": 3}
 
 
+async def test_full_long_job_slots_leave_quick_jobs_a_free_slot(owner_db):
+    """Two judging runs in progress: a third waits, but a Coach request is still claimed."""
+    older = datetime.now(UTC) - timedelta(minutes=1)
+    judge = await add_job(owner_db, "judge_run", run_after=older)
+    coach = await add_job(owner_db, "coach_request", run_after=datetime.now(UTC) - timedelta(seconds=1))
+    claimed = await runner._claim(skip_kinds=runner.LONG_JOB_KINDS)
+    assert claimed is not None and claimed.id == coach  # the older judging run was passed over
+    assert (await job(owner_db, judge))["status"] == "queued"
+    assert (await runner._claim())  # with a free long slot the judging run is claimed as usual
+    assert (await job(owner_db, judge))["status"] == "running"
+
+
 async def test_requeue_own_jobs_gives_the_attempt_back(owner_db):
     mine = await add_job(owner_db, "test_requeue", status="running", locked_by=WORKER_ID, attempts=3, locked_at=datetime.now(UTC))
     theirs = await add_job(owner_db, "test_requeue", status="running", locked_by="other", attempts=1, locked_at=datetime.now(UTC))

@@ -1188,7 +1188,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Check my draft: one gap flag per rubric criterion, quoting the rubric (members, FR9)
+         * Check my draft: one gap flag per rubric criterion, quoting the rubric (members, FR9). Answers 202 with the session in_progress; poll the session for the result
          * @description Without a body (or without `draft_text`) the Coach reads the team's current proposal.
          */
         post: operations["review_api_teams__team_id__coach_review_post"];
@@ -1207,8 +1207,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ask the Coach what a requirement means; prohibited requests are refused with an explanation (members, FR10, FR28) */
+        /** Ask the Coach what a requirement means; prohibited requests are refused with an explanation (members, FR10, FR28). 202 in_progress, or 200 when the boundary rules refuse at once */
         post: operations["ask_api_teams__team_id__coach_ask_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{team_id}/coach/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One Coach request of the team: poll it while its status is in_progress (members) */
+        get: operations["session_api_teams__team_id__coach_sessions__session_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4655,34 +4672,46 @@ export interface components {
          * @enum {string}
          */
         InvestorType: "alumni" | "industry" | "academic" | "other";
-        /** ReviewResponse */
-        ReviewResponse: {
+        /**
+         * CoachRequestOut
+         * @description The answer to 'Check my draft' and 'Ask the Coach'. Usually `in_progress` (HTTP 202):
+         *     poll GET /teams/{team_id}/coach/sessions/{id} until the status changes. A question the
+         *     boundary rules refuse is answered at once (`refused`, HTTP 200), without any AI model.
+         */
+        CoachRequestOut: {
             /**
-             * Session Id
+             * Id
              * Format: uuid
              */
-            session_id: string;
+            id: string;
             /**
              * Mode
-             * @default review
-             * @constant
-             */
-            mode: "review";
-            /**
-             * Source
-             * @description proposal = the uploaded proposal; draft = pasted text.
              * @enum {string}
              */
-            source: "proposal" | "draft";
+            mode: "review" | "ask";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "completed" | "refused" | "failed" | "in_progress";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Source
+             * @description review: proposal = the uploaded proposal; draft = pasted text.
+             */
+            source?: ("proposal" | "draft") | null;
             /** Submission Id */
             submission_id?: string | null;
-            /** Submission Version */
-            submission_version?: number | null;
             /** Items */
-            items: components["schemas"]["CoachHintOut"][];
+            items?: components["schemas"]["CoachHintOut"][];
             /**
              * Withheld
-             * @description Hints the safety filter blocked; they are not shown (FR11).
+             * @description review: hints the safety filter blocked; they are not shown (FR11).
+             * @default 0
              */
             withheld: number;
             /**
@@ -4691,21 +4720,48 @@ export interface components {
              * @default 0
              */
             neutralised_passages: number;
+            /** Question */
+            question?: string | null;
+            /** Answer */
+            answer?: string | null;
+            /** Rubric Quote */
+            rubric_quote?: string | null;
+            /** Brief Quote */
+            brief_quote?: string | null;
+            /**
+             * Refused
+             * @default false
+             */
+            refused: boolean;
+            refusal?: components["schemas"]["RefusalOut"] | null;
+            /** Refusal Message */
+            refusal_message?: string | null;
+            /**
+             * Answer Withheld
+             * @description ask: the answer broke the Coach's rules and is not shown.
+             * @default false
+             */
+            answer_withheld: boolean;
+            /** Withheld Note */
+            withheld_note?: string | null;
             /**
              * Boundary Note
              * @default The Coach will not draft text for you. It quotes the rubric and tells you what is missing.
              */
             boundary_note: string;
+            /**
+             * Error
+             * @description Plain-English reason when status is failed.
+             */
+            error?: string | null;
             model: components["schemas"]["CoachModelInfo"];
             /** Prompt Version */
             prompt_version: string;
-            /** Latency Ms */
-            latency_ms: number;
             /**
-             * Created At
-             * Format: date-time
+             * Latency Ms
+             * @description From the request to the stored answer (NFR10).
              */
-            created_at: string;
+            latency_ms?: number | null;
             limits: components["schemas"]["CoachLimits"];
         };
         /**
@@ -4813,73 +4869,6 @@ export interface components {
             offline: boolean;
         };
         /**
-         * ReviewRequest
-         * @description 'Check my draft' (FR9). Leave draft_text out to check the team's uploaded proposal.
-         */
-        ReviewRequest: {
-            /**
-             * Draft Text
-             * @description Pasted draft text (at most 30,000 characters). Leave empty to check the team's current uploaded proposal.
-             */
-            draft_text?: string | null;
-        };
-        /** AskResponse */
-        AskResponse: {
-            /**
-             * Session Id
-             * Format: uuid
-             */
-            session_id: string;
-            /**
-             * Mode
-             * @default ask
-             * @constant
-             */
-            mode: "ask";
-            /** Question */
-            question: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "completed" | "refused";
-            /** Answer */
-            answer?: string | null;
-            /** Rubric Quote */
-            rubric_quote?: string | null;
-            /** Brief Quote */
-            brief_quote?: string | null;
-            /** Refused */
-            refused: boolean;
-            refusal?: components["schemas"]["RefusalOut"] | null;
-            /** Refusal Message */
-            refusal_message?: string | null;
-            /**
-             * Withheld
-             * @description True when the answer broke the Coach's rules and was not shown.
-             * @default false
-             */
-            withheld: boolean;
-            /** Withheld Note */
-            withheld_note?: string | null;
-            /**
-             * Boundary Note
-             * @default The Coach will not draft text for you. It quotes the rubric and tells you what is missing.
-             */
-            boundary_note: string;
-            model: components["schemas"]["CoachModelInfo"];
-            /** Prompt Version */
-            prompt_version: string;
-            /** Latency Ms */
-            latency_ms: number;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            limits: components["schemas"]["CoachLimits"];
-        };
-        /**
          * RefusalOut
          * @description FR28: what was asked, why it is outside the boundary, what the Coach can do instead.
          */
@@ -4894,6 +4883,17 @@ export interface components {
             instead: string;
         };
         /**
+         * ReviewRequest
+         * @description 'Check my draft' (FR9). Leave draft_text out to check the team's uploaded proposal.
+         */
+        ReviewRequest: {
+            /**
+             * Draft Text
+             * @description Pasted draft text (at most 30,000 characters). Leave empty to check the team's current uploaded proposal.
+             */
+            draft_text?: string | null;
+        };
+        /**
          * AskRequest
          * @description 'Explain a requirement' (FR10).
          */
@@ -4904,16 +4904,13 @@ export interface components {
              */
             question: string;
         };
-        /** CoachSessionList */
-        CoachSessionList: {
-            /** Sessions */
-            sessions: components["schemas"]["CoachSessionOut"][];
-            /** Total */
-            total: number;
-        };
         /**
          * CoachSessionOut
-         * @description One entry of the team's Coach history (kept hints only).
+         * @description One Coach request: a draft check (mode review) or a question (mode ask), kept hints only.
+         *
+         *     The Coach runs as a background job (migration 0005): a new request is `in_progress`
+         *     until the worker has stored the answer, then `completed`, `refused` (FR28) or `failed`
+         *     (the AI service was unavailable: not counted against the hourly limit, FR12).
          */
         CoachSessionOut: {
             /**
@@ -4936,6 +4933,27 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Source
+             * @description review: proposal = the uploaded proposal; draft = pasted text.
+             */
+            source?: ("proposal" | "draft") | null;
+            /** Submission Id */
+            submission_id?: string | null;
+            /** Items */
+            items?: components["schemas"]["CoachHintOut"][];
+            /**
+             * Withheld
+             * @description review: hints the safety filter blocked; they are not shown (FR11).
+             * @default 0
+             */
+            withheld: number;
+            /**
+             * Neutralised Passages
+             * @description Instruction-like passages in the draft that were replaced before the Coach read it (NFR7).
+             * @default 0
+             */
+            neutralised_passages: number;
             /** Question */
             question?: string | null;
             /** Answer */
@@ -4944,14 +4962,27 @@ export interface components {
             rubric_quote?: string | null;
             /** Brief Quote */
             brief_quote?: string | null;
-            refusal?: components["schemas"]["RefusalOut"] | null;
-            /** Items */
-            items?: components["schemas"]["CoachHintOut"][];
             /**
-             * Withheld
-             * @default 0
+             * Refused
+             * @default false
              */
-            withheld: number;
+            refused: boolean;
+            refusal?: components["schemas"]["RefusalOut"] | null;
+            /** Refusal Message */
+            refusal_message?: string | null;
+            /**
+             * Answer Withheld
+             * @description ask: the answer broke the Coach's rules and is not shown.
+             * @default false
+             */
+            answer_withheld: boolean;
+            /** Withheld Note */
+            withheld_note?: string | null;
+            /**
+             * Boundary Note
+             * @default The Coach will not draft text for you. It quotes the rubric and tells you what is missing.
+             */
+            boundary_note: string;
             /**
              * Error
              * @description Plain-English reason when status is failed.
@@ -4960,8 +4991,18 @@ export interface components {
             model: components["schemas"]["CoachModelInfo"];
             /** Prompt Version */
             prompt_version: string;
-            /** Latency Ms */
+            /**
+             * Latency Ms
+             * @description From the request to the stored answer (NFR10).
+             */
             latency_ms?: number | null;
+        };
+        /** CoachSessionList */
+        CoachSessionList: {
+            /** Sessions */
+            sessions: components["schemas"]["CoachSessionOut"][];
+            /** Total */
+            total: number;
         };
         /** CoachUsage */
         CoachUsage: {
@@ -8995,7 +9036,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReviewResponse"];
+                    "application/json": components["schemas"]["CoachRequestOut"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoachRequestOut"];
                 };
             };
             /** @description Validation Error */
@@ -9030,7 +9080,48 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AskResponse"];
+                    "application/json": components["schemas"]["CoachRequestOut"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoachRequestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    session_api_teams__team_id__coach_sessions__session_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                team_id: string;
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoachSessionOut"];
                 };
             };
             /** @description Validation Error */

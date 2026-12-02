@@ -46,6 +46,7 @@ from sqlalchemy import text
 
 from app.ai.base import ProviderConfigError, ProviderUnavailable
 from app.config import settings
+from app.db.enums import JobKind
 from app.db.session import SecurityContext, tenant_session
 from app.worker.dispatch import send_jobs, sqs_enabled
 from app.worker.queue import (
@@ -65,13 +66,19 @@ from app.worker.queue import (
 
 log = logging.getLogger("pitchfund.worker")
 
-MAX_CONCURRENT_JOBS = 2
+MAX_CONCURRENT_JOBS = 3
+# Judging runs take minutes. They may use at most MAX_LONG_JOBS of the slots, so one slot
+# always stays free for the quick jobs someone is waiting for: a Pitch Coach answer, an
+# uploaded proposal, an email.
+LONG_JOB_KINDS: tuple[str, ...] = (str(JobKind.JUDGE_RUN),)
+MAX_LONG_JOBS = 2
 WORKER_ID = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:6]}"
 SHUTDOWN_GRACE_S = 20.0  # how long stop_worker() lets running jobs finish before cancelling them
 
 _task: asyncio.Task[None] | None = None
 _stop: asyncio.Event | None = None
 _running: set[asyncio.Task[None]] = set()
+_running_long: set[asyncio.Task[None]] = set()
 
 
 def _backoff(attempts: int) -> float:
@@ -99,8 +106,9 @@ async def recover_stale_jobs() -> int:
     return int(result.rowcount or 0)
 
 
-async def _claim(job_id: uuid.UUID | None = None) -> JobInfo | None:
-    """Claim the next due job, or (job_id given, the SQS path) that job if it is due."""
+async def _claim(job_id: uuid.UUID | None = None, skip_kinds: tuple[str, ...] = ()) -> JobInfo | None:
+    """Claim the next due job, or (job_id given, the SQS path) that job if it is due.
+    Jobs of `skip_kinds` are left for later (the long-job slots are full)."""
     await recover_stale_jobs()
     async with tenant_session(SecurityContext.system(())) as session:
         row = (
@@ -112,12 +120,13 @@ async def _claim(job_id: uuid.UUID | None = None) -> JobInfo | None:
                      WHERE id = (SELECT id FROM jobs
                                   WHERE status IN ('queued', 'waiting') AND run_after <= now()
                                     AND (CAST(:job AS uuid) IS NULL OR id = CAST(:job AS uuid))
+                                    AND kind <> ALL (CAST(:skip AS varchar[]))
                                   ORDER BY run_after, created_at
                                   FOR UPDATE SKIP LOCKED LIMIT 1)
                     RETURNING id, kind, campaign_id, owner_lecturer_id, payload, attempts, max_attempts, progress
                     """
                 ),
-                {"w": WORKER_ID, "job": job_id},
+                {"w": WORKER_ID, "job": job_id, "skip": list(skip_kinds)},
             )
         ).first()
     if row is None:
@@ -296,11 +305,14 @@ async def _loop() -> None:
     while not _stop.is_set():
         try:
             if len(_running) < MAX_CONCURRENT_JOBS:
-                job = await _claim()
+                job = await _claim(skip_kinds=LONG_JOB_KINDS if len(_running_long) >= MAX_LONG_JOBS else ())
                 if job is not None:
                     task = asyncio.create_task(_process(job), name=f"job-{job.kind}-{job.id}")
                     _running.add(task)
                     task.add_done_callback(_running.discard)
+                    if job.kind in LONG_JOB_KINDS:
+                        _running_long.add(task)
+                        task.add_done_callback(_running_long.discard)
                     continue
         except Exception:  # pragma: no cover - database hiccup; keep the loop alive
             log.exception("worker loop error")

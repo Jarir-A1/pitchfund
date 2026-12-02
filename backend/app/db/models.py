@@ -588,6 +588,10 @@ class CoachSession(Base):
     items_generated: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default="0")
     items_filtered: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default="0")
     error: Mapped[str | None] = mapped_column(sa.Text)
+    # Migration 0005 (the Coach runs as a background job): a pasted draft waits here for the
+    # worker and is cleared as soon as the request finishes; never copied into jobs.payload.
+    pending_input: Mapped[str | None] = mapped_column(sa.Text)
+    neutralised_passages: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default="0")
     created_at: Mapped[datetime] = created_at_col()
 
     hints: Mapped[list[CoachHint]] = relationship(back_populates="session", order_by="CoachHint.position")

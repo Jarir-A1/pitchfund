@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, type WritableSignal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal, type WritableSignal } from '@angular/core';
 import { QueryClient, injectMutation } from '@tanstack/angular-query';
 import { LucideListChecks, LucideShieldAlert } from '@lucide/angular';
 import { Api, ApiError, errorMessage } from '../../../core/api';
@@ -8,11 +8,9 @@ import {
   injectCoachLimits,
   injectCoachSessions,
   injectSubmission,
-  type AskResponse,
   type CoachHint,
-  type CoachLimits,
+  type CoachRequest,
   type CoachSession,
-  type ReviewResponse,
 } from '../../../core/queries/participant';
 import { ToastService } from '../../../core/toast';
 import { pluralize } from '../../../core/utils';
@@ -46,34 +44,6 @@ type View = {
   source?: 'proposal' | 'draft';
 };
 
-const fromReview = (r: ReviewResponse): View => ({
-  id: r.session_id,
-  mode: 'review',
-  status: 'completed',
-  at: r.created_at,
-  items: r.items,
-  withheld: r.withheld,
-  neutralised: r.neutralised_passages,
-  model: r.model,
-  boundary: r.boundary_note,
-  source: r.source,
-});
-const fromAsk = (r: AskResponse): View => ({
-  id: r.session_id,
-  mode: 'ask',
-  status: r.status,
-  at: r.created_at,
-  question: r.question,
-  answer: r.answer,
-  rubricQuote: r.rubric_quote,
-  briefQuote: r.brief_quote,
-  refusal: r.refusal,
-  items: [],
-  withheld: r.withheld ? 1 : 0,
-  withheldNote: r.withheld_note,
-  model: r.model,
-  boundary: r.boundary_note,
-});
 const fromSession = (s: CoachSession): View => ({
   id: s.id,
   mode: s.mode,
@@ -85,10 +55,21 @@ const fromSession = (s: CoachSession): View => ({
   briefQuote: s.brief_quote,
   refusal: s.refusal,
   items: s.items ?? [],
-  withheld: s.withheld,
+  // review: how many hints the filter withheld; ask: whether the answer itself was withheld
+  withheld: s.mode === 'ask' ? (s.answer_withheld ? 1 : 0) : (s.withheld ?? 0),
+  withheldNote: s.withheld_note,
+  neutralised: s.neutralised_passages,
   error: s.error,
   model: s.model,
+  boundary: s.boundary_note,
+  source: s.source ?? undefined,
 });
+
+/* The Coach answers in a background job: poll the session until it has finished. */
+const POLL_FAST_MS = 1500; // the first half minute
+const POLL_SLOW_MS = 3000; // after that (free AI services can take a minute or two)
+const POLL_GIVE_UP_MS = 6 * 60_000; // the server stops trying after 5 minutes
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const GROUPS: { status: CoachHint['status']; title: string; tone: BadgeTone; text: string }[] = [
   { status: 'not_addressed', title: 'Not addressed', tone: 'danger', text: 'A marker would not find this in your draft.' },
@@ -113,7 +94,9 @@ const ASK_STEPS = ['Reading your question', 'Looking in the rubric and the brief
   host: { class: 'block' },
   template: `
     @let v = view();
-    @if (v.status === 'failed') {
+    @if (v.status === 'in_progress') {
+      <p class="text-[13.5px] text-fg-muted" aria-live="polite">The Coach is still working on this. The answer appears here when it is ready.</p>
+    } @else if (v.status === 'failed') {
       <pf-notice tone="danger" title="This request did not finish">{{ v.error ?? 'Something went wrong. It was not counted against your limit.' }}</pf-notice>
     } @else if (v.mode === 'ask') {
       <div class="space-y-3">
@@ -309,7 +292,12 @@ export class CoachSessionView {
                 <svg lucideListChecks></svg>{{ latest()?.mode === 'review' ? 'Check my draft again' : 'Check my draft' }}
               </button>
               @if (review.isPending()) {
-                <div class="rounded-[var(--r-lg)] border border-ai-line bg-ai-soft p-3.5"><pf-progress-lines [lines]="reviewLines()" active /></div>
+                <div class="space-y-2 rounded-[var(--r-lg)] border border-ai-line bg-ai-soft p-3.5">
+                  <pf-progress-lines [lines]="reviewLines()" active />
+                  @if (slow()) {
+                    <p class="text-[12.5px] text-fg-muted" aria-live="polite">{{ slowNote }}</p>
+                  }
+                </div>
               }
             } @else {
               <pf-field label="Your question" htmlFor="coach-question" [error]="fieldError()" hint="Ask about the brief or the rubric. The Coach will not write answers for you.">
@@ -327,7 +315,12 @@ export class CoachSessionView {
               </pf-field>
               <button pfButton [loading]="ask.isPending()" [disabled]="blocked() || review.isPending() || question().trim().length < 3" (click)="ask.mutate()">Ask the Coach</button>
               @if (ask.isPending()) {
-                <div class="rounded-[var(--r-lg)] border border-ai-line bg-ai-soft p-3.5"><pf-progress-lines [lines]="askLines()" active /></div>
+                <div class="space-y-2 rounded-[var(--r-lg)] border border-ai-line bg-ai-soft p-3.5">
+                  <pf-progress-lines [lines]="askLines()" active />
+                  @if (slow()) {
+                    <p class="text-[12.5px] text-fg-muted" aria-live="polite">{{ slowNote }}</p>
+                  }
+                </div>
               }
             }
           </div>
@@ -363,6 +356,9 @@ export class CoachSessionView {
                       @if (v.status === 'failed') {
                         <pf-badge tone="danger">Failed</pf-badge>
                       }
+                      @if (v.status === 'in_progress') {
+                        <pf-badge tone="ai">Working</pf-badge>
+                      }
                       <span class="text-fg-subtle">{{ relative(v.at) }}</span>
                     </summary>
                     <div class="border-t border-line p-3"><pf-coach-session [view]="v" /></div>
@@ -380,6 +376,7 @@ export class CoachPanel {
   private readonly api = inject(Api);
   private readonly qc = inject(QueryClient);
   private readonly toast = inject(ToastService);
+  private alive = true;
   readonly tid = input.required<string>();
   readonly canUse = input(false);
   protected readonly relative = relative;
@@ -405,6 +402,12 @@ export class CoachPanel {
   protected readonly latest = signal<View | null>(null);
   protected readonly error = signal<string | null>(null);
   protected readonly fieldError = signal<string | null>(null);
+  /** The request the panel is waiting for (kept out of the history list meanwhile). */
+  private readonly pendingId = signal<string | null>(null);
+  /** True once a request has run for 15 seconds: free AI services can be slow. */
+  protected readonly slow = signal(false);
+  protected readonly slowNote =
+    'Still working. The free AI service can take a minute. You can leave this page: the answer is saved under "Your earlier requests".';
   private readonly reviewStep = signal(0);
   private readonly askStep = signal(0);
 
@@ -424,7 +427,9 @@ export class CoachPanel {
     return 'Upload a proposal first, or paste some text instead.';
   });
   protected readonly history = computed(() =>
-    (this.sessions.data()?.sessions ?? []).filter((s) => s.id !== this.latest()?.id).map(fromSession),
+    (this.sessions.data()?.sessions ?? [])
+      .filter((s) => s.id !== this.latest()?.id && s.id !== this.pendingId())
+      .map(fromSession),
   );
   protected readonly shown = computed(() => {
     const l = this.latest();
@@ -435,43 +440,79 @@ export class CoachPanel {
 
   protected readonly review = injectMutation(() => ({
     mutationFn: () =>
-      this.api.post<ReviewResponse>(`/teams/${this.tid()}/coach/review`, this.source() === 'paste' ? { draft_text: this.draft() } : {}),
-    onMutate: () => {
-      this.error.set(null);
-      this.fieldError.set(null);
-    },
-    onSuccess: (r: ReviewResponse) => {
-      this.latest.set(fromReview(r));
-      this.done(r.limits);
-      this.toast.success('Your draft check is ready.');
+      this.request(`/teams/${this.tid()}/coach/review`, this.source() === 'paste' ? { draft_text: this.draft() } : {}),
+    onMutate: () => this.started(),
+    onSuccess: (s: CoachSession) => {
+      this.finished(s);
+      if (s.status === 'completed') this.toast.success('Your draft check is ready.');
     },
     onError: (e: Error) => this.failed(e),
   }));
 
   protected readonly ask = injectMutation(() => ({
-    mutationFn: () => this.api.post<AskResponse>(`/teams/${this.tid()}/coach/ask`, { question: this.question().trim() }),
-    onMutate: () => {
-      this.error.set(null);
-      this.fieldError.set(null);
-    },
-    onSuccess: (r: AskResponse) => {
-      this.latest.set(fromAsk(r));
-      this.done(r.limits);
-      if (!r.refused) this.question.set('');
+    mutationFn: () => this.request(`/teams/${this.tid()}/coach/ask`, { question: this.question().trim() }),
+    onMutate: () => this.started(),
+    onSuccess: (s: CoachSession) => {
+      this.finished(s);
+      if (s.status === 'completed') this.question.set('');
     },
     onError: (e: Error) => this.failed(e),
   }));
 
   constructor() {
-    // Step through the progress lines while a request runs (the server answers in one go).
+    inject(DestroyRef).onDestroy(() => (this.alive = false));
+    // Step through the progress lines while a request runs (the worker answers in one go).
     this.stepper(() => this.review.isPending(), this.reviewStep, REVIEW_STEPS.length);
     this.stepper(() => this.ask.isPending(), this.askStep, ASK_STEPS.length);
+    effect((onCleanup) => {
+      if (!this.review.isPending() && !this.ask.isPending()) return;
+      const t = setTimeout(() => this.slow.set(true), 15_000);
+      onCleanup(() => {
+        clearTimeout(t);
+        this.slow.set(false);
+      });
+    });
+  }
+
+  /**
+   * Sends the request, then polls the session until the worker has stored the answer.
+   * The POST answers at once (HTTP 202, status in_progress), so no web request ever waits
+   * for the AI model; a question the boundary rules refuse comes back final (HTTP 200).
+   */
+  private async request(path: string, body: unknown): Promise<CoachSession> {
+    const accepted = await this.api.post<CoachRequest>(path, body);
+    this.qc.setQueryData(['coach-limits', this.tid()], accepted.limits);
+    let session: CoachSession = accepted;
+    this.pendingId.set(session.id);
+    const began = Date.now();
+    while (session.status === 'in_progress' && this.alive) {
+      const waited = Date.now() - began;
+      if (waited > POLL_GIVE_UP_MS) {
+        throw new Error('The Coach is taking much longer than usual. Its answer will appear under "Your earlier requests" when it is ready.');
+      }
+      await sleep(waited < 30_000 ? POLL_FAST_MS : POLL_SLOW_MS);
+      session = await this.api.get<CoachSession>(`/teams/${this.tid()}/coach/sessions/${session.id}`);
+    }
+    return session;
+  }
+
+  private started(): void {
+    this.error.set(null);
+    this.fieldError.set(null);
+  }
+
+  private finished(s: CoachSession): void {
+    this.latest.set(fromSession(s));
+    this.pendingId.set(null);
+    // A request that failed is not counted (FR12), so read the allowance again.
+    void this.qc.invalidateQueries({ queryKey: ['coach-limits', this.tid()] });
+    void this.qc.invalidateQueries({ queryKey: ['coach-sessions', this.tid()] });
   }
 
   private stepper(running: () => boolean, step: WritableSignal<number>, steps: number): void {
     effect((onCleanup) => {
       if (!running()) return;
-      const t = setInterval(() => step.update((s) => Math.min(s + 1, steps - 1)), 1400);
+      const t = setInterval(() => step.update((s) => Math.min(s + 1, steps - 1)), 2500);
       onCleanup(() => {
         clearInterval(t);
         step.set(0);
@@ -483,13 +524,10 @@ export class CoachPanel {
     return labels.map((text, i) => ({ text, state: i < step ? 'done' : i === step ? 'active' : 'pending' }));
   }
 
-  private done(l: CoachLimits): void {
-    this.qc.setQueryData(['coach-limits', this.tid()], l);
-    void this.qc.invalidateQueries({ queryKey: ['coach-sessions', this.tid()] });
-  }
-
   private failed(e: unknown): void {
+    this.pendingId.set(null);
     void this.qc.invalidateQueries({ queryKey: ['coach-limits', this.tid()] });
+    void this.qc.invalidateQueries({ queryKey: ['coach-sessions', this.tid()] });
     if (e instanceof ApiError && e.field) this.fieldError.set(e.message);
     else this.error.set(errorMessage(e));
   }
@@ -497,6 +535,7 @@ export class CoachPanel {
   protected summaryOf(v: View): string {
     if (v.mode === 'ask') return v.question ?? '';
     if (v.status === 'failed') return 'Did not finish';
+    if (v.status === 'in_progress') return 'Still working';
     return `${pluralize(v.items.length, 'hint')}${v.withheld ? `, ${v.withheld} withheld` : ''}`;
   }
 }
