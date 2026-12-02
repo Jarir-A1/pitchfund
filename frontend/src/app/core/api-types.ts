@@ -939,6 +939,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/{team_id}/submission/{slot}/direct-upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask to upload the proposal or slides straight to storage; returns a signed upload form (or direct=false: use the multipart route) (members, D10) */
+        post: operations["direct_upload_api_teams__team_id__submission__slot__direct_upload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{team_id}/submission/{slot}/direct-upload/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm a direct upload: the file is checked and saved as the new version (members, D10) */
+        post: operations["complete_direct_upload_api_teams__team_id__submission__slot__direct_upload_complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams/{team_id}/submission/video": {
         parameters: {
             query?: never;
@@ -3807,6 +3841,59 @@ export interface components {
              * @description The slides (.pdf, .ppt or .pptx).
              */
             file: string;
+        };
+        /**
+         * DirectUploadTicket
+         * @description `direct` false: this server keeps files itself - send the file to the normal upload
+         *     route (multipart). `direct` true: POST `fields` and then the file (as the last part,
+         *     named `file`) to `url`, then call .../direct-upload/complete with `token`.
+         */
+        DirectUploadTicket: {
+            /** Direct */
+            direct: boolean;
+            /** Url */
+            url?: string | null;
+            /** Fields */
+            fields?: {
+                [key: string]: string;
+            };
+            /**
+             * Token
+             * @description Signed proof of this ticket, for the complete call.
+             */
+            token?: string | null;
+            /** Max Bytes */
+            max_bytes: number;
+            /**
+             * Expires In
+             * @description Seconds the upload form stays valid.
+             * @default 0
+             */
+            expires_in: number;
+        };
+        /**
+         * DirectUploadRequest
+         * @description Step 1: ask to upload one file straight to storage.
+         */
+        DirectUploadRequest: {
+            /**
+             * Filename
+             * @description The file's name, as the browser has it.
+             */
+            filename: string;
+            /**
+             * Size
+             * @description The file's size in bytes (checked against the limit before uploading).
+             */
+            size: number;
+        };
+        /**
+         * DirectUploadComplete
+         * @description Step 3: the file is in storage; check it and save the new version.
+         */
+        DirectUploadComplete: {
+            /** Token */
+            token: string;
         };
         /** VideoRequest */
         VideoRequest: {
@@ -8557,6 +8644,78 @@ export interface operations {
         requestBody: {
             content: {
                 "multipart/form-data": components["schemas"]["Body_upload_slides_api_teams__team_id__submission_slides_post"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionVersion"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    direct_upload_api_teams__team_id__submission__slot__direct_upload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                team_id: string;
+                slot: "proposal" | "slides";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectUploadTicket"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    complete_direct_upload_api_teams__team_id__submission__slot__direct_upload_complete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                team_id: string;
+                slot: "proposal" | "slides";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectUploadComplete"];
             };
         };
         responses: {

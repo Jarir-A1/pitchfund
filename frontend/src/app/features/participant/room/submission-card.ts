@@ -14,10 +14,12 @@ import { Api, ApiError, errorMessage } from '../../../core/api';
 import { dateTime, num, relative } from '../../../core/format';
 import { injectSubmission, type SubmissionVersion } from '../../../core/queries/participant';
 import { ToastService } from '../../../core/toast';
+import { FileUploads } from '../../../core/uploads';
 import { checkUpload } from '../../../core/utils';
 import { Badge } from '../../../ui/badge';
 import { Button, IconButton } from '../../../ui/button';
 import { Card, CardBody, CardHeader, IconTile } from '../../../ui/card';
+import { Meter } from '../../../ui/data';
 import { ConfirmService } from '../../../ui/dialog';
 import { Notice, Skeleton, Spinner } from '../../../ui/feedback';
 import { Field, Input } from '../../../ui/field';
@@ -65,6 +67,7 @@ export class SlotRow {
     CardBody,
     CardHeader,
     IconTile,
+    Meter,
     Notice,
     Skeleton,
     Spinner,
@@ -136,6 +139,12 @@ export class SlotRow {
                   <p class="mt-2 text-[12.5px] font-medium text-danger" role="alert">{{ fe.message }}</p>
                 }
               }
+              @if (busy() === 'proposal' && progress() !== null) {
+                <div class="mt-2 max-w-sm space-y-1">
+                  <pf-meter [value]="percent()" [max]="100" size="sm" label="Proposal upload progress" />
+                  <p class="num text-[12.5px] text-fg-muted" aria-live="polite">{{ percent() < 100 ? 'Uploading ' + percent() + '%' : 'Checking the file...' }}</p>
+                </div>
+              }
               @if (open()) {
                 <ng-container actions>
                   <button pfButton size="sm" [variant]="proposal ? 'secondary' : 'primary'" [loading]="busy() === 'proposal' && upload.isPending()" [disabled]="!!busy()" (click)="proposalFile.click()">
@@ -170,6 +179,12 @@ export class SlotRow {
                 @if (fe.slot === 'slides') {
                   <p class="mt-2 text-[12.5px] font-medium text-danger" role="alert">{{ fe.message }}</p>
                 }
+              }
+              @if (busy() === 'slides' && progress() !== null) {
+                <div class="mt-2 max-w-sm space-y-1">
+                  <pf-meter [value]="percent()" [max]="100" size="sm" label="Slides upload progress" />
+                  <p class="num text-[12.5px] text-fg-muted" aria-live="polite">{{ percent() < 100 ? 'Uploading ' + percent() + '%' : 'Checking the file...' }}</p>
+                </div>
               }
               @if (open()) {
                 <ng-container actions>
@@ -287,6 +302,10 @@ export class SubmissionCard {
   protected readonly videoUrl = signal('');
   protected readonly videoError = signal<string | null>(null);
   protected readonly busy = signal<Slot | null>(null);
+  /** Share of the file sent so far (0-1) during a direct upload; null when unknown. */
+  protected readonly progress = signal<number | null>(null);
+  protected readonly percent = computed(() => Math.round((this.progress() ?? 0) * 100));
+  private readonly uploads = inject(FileUploads);
   /** Why the last chosen file was not sent, shown under the slot it was meant for. */
   protected readonly fileError = signal<{ slot: 'proposal' | 'slides'; message: string } | null>(null);
   protected readonly open = computed(() => this.canUpload() && !!this.query.data()?.can_upload);
@@ -302,18 +321,22 @@ export class SubmissionCard {
   }
 
   protected readonly upload = injectMutation(() => ({
-    mutationFn: ({ slot, file }: UploadVars) => {
-      const form = new FormData();
-      form.append('file', file);
-      return this.api.upload<SubmissionVersion>(`/teams/${this.tid()}/submission/${slot}`, form);
+    // Straight to S3 with progress on AWS; the usual multipart upload on a laptop (core/uploads.ts).
+    mutationFn: ({ slot, file }: UploadVars) =>
+      this.uploads.send<SubmissionVersion>(`/teams/${this.tid()}/submission/${slot}`, file, (f) => this.progress.set(f)),
+    onMutate: ({ slot }: UploadVars) => {
+      this.busy.set(slot);
+      this.progress.set(null);
     },
-    onMutate: ({ slot }: UploadVars) => this.busy.set(slot),
     onSuccess: (_d: SubmissionVersion, { slot }: UploadVars) => {
       this.toast.success(slot === 'proposal' ? 'Proposal uploaded. We are checking it now.' : 'Slides uploaded.');
       this.refresh();
     },
     onError: (e: Error) => this.toast.error(errorMessage(e)),
-    onSettled: () => this.busy.set(null),
+    onSettled: () => {
+      this.busy.set(null);
+      this.progress.set(null);
+    },
   }));
 
   protected readonly saveVideo = injectMutation(() => ({

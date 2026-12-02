@@ -10,7 +10,7 @@ Browser ──HTTPS──> CloudFront (free *.cloudfront.net address and certifi
                       │  HTTP + secret header (X-PF-Origin-Verify)
                       ▼
                  EC2 t3.micro, Ubuntu 24.04, Docker Compose          Session Manager shell
-                   web (Caddy + Angular) :80 ──> backend (FastAPI + worker) ──> db (PostgreSQL 17 + pgvector)
+                   web (Caddy + Angular) :80 ──> backend (Flask API) + worker ──> db (PostgreSQL 17 + pgvector)
                       │ IAM role (no access keys)
                       ├── S3 bucket: uploads (versioned) + nightly database backups
                       ├── ECR: pitchfund/backend, pitchfund/web images

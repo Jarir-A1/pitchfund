@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# PitchFund API (FastAPI). Python 3.12, dependencies pinned by uv.lock.
+# PitchFund API (Flask on gunicorn) and background worker (same image). Python 3.12, dependencies pinned by uv.lock.
 #
 # Two stages keep the image small (it is pushed to Amazon ECR and pulled by small servers):
 #   build  installs the dependencies and downloads the embedding model

@@ -109,6 +109,9 @@ class Settings(BaseSettings):
     storage_backend: Literal["local", "s3"] = "local"
     storage_local_dir: str = str(BACKEND_DIR / "data" / "uploads")
     s3_endpoint_url: str | None = None
+    # The S3 address BROWSERS use for direct uploads, when it differs from S3_ENDPOINT_URL
+    # (MinIO in Docker: http://minio:9000 for the server, http://localhost:9000 for browsers).
+    s3_public_endpoint_url: str | None = None
     s3_bucket: str | None = None
     s3_region: str | None = None
     s3_access_key_id: str | None = None
@@ -229,8 +232,8 @@ class Settings(BaseSettings):
 
     @field_validator(
         "bootstrap_admin_email", "bootstrap_admin_password",
-        "s3_endpoint_url", "s3_bucket", "s3_region", "s3_access_key_id", "s3_secret_access_key",
-        "smtp_host", "smtp_username", "smtp_password", "resend_api_key",
+        "s3_endpoint_url", "s3_public_endpoint_url", "s3_bucket", "s3_region", "s3_access_key_id",
+        "s3_secret_access_key", "smtp_host", "smtp_username", "smtp_password", "resend_api_key",
         "ai_coach_provider", "ai_coach_model", "ai_coach_fallback_model", "ai_coach_effort",
         "ai_judge_provider", "ai_judge_model", "ai_judge_fallback_model", "ai_judge_effort", "ai_judge_concurrency",
         "openai_api_key", "openai_base_url", "anthropic_api_key", "gemini_api_key", "groq_api_key", "sqs_queue_url",

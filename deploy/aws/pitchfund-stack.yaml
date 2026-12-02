@@ -139,6 +139,12 @@ Resources:
             Status: Enabled
             Prefix: backups/
             ExpirationInDays: 30
+          # Direct uploads (D10) wait in incoming/ until the API has checked them; a file the
+          # browser sent but nobody confirmed (closed tab, failed check) is removed after a day.
+          - Id: expire-unconfirmed-uploads
+            Status: Enabled
+            Prefix: incoming/
+            ExpirationInDays: 1
           - Id: expire-old-deploy-bundles
             Status: Enabled
             Prefix: deploy/

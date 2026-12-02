@@ -1,6 +1,6 @@
 # PitchFund web app inside its container.
 #
-# Caddy serves the built Angular files and forwards every /api request to the FastAPI
+# Caddy serves the built Angular files and forwards every /api request to the Flask
 # backend. The browser only ever talks to this one origin, so the session cookie stays
 # first-party and the live funding stream (Server-Sent Events) uses the same address.
 #
@@ -63,7 +63,7 @@
 			header_up -X-PF-Origin-Verify
 			flush_interval -1
 			transport http {
-				# Shorter than uvicorn's keep-alive (75 s), so a closed connection is never reused.
+				# Shorter than gunicorn's keep-alive (75 s), so a closed connection is never reused.
 				keepalive 30s
 			}
 		}

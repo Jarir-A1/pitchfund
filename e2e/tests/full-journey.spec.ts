@@ -75,13 +75,20 @@ async function acceptInvite(page: Page, link: string, fullName?: string): Promis
 }
 
 /** Waits for one API answer (by method and path) and returns its JSON body. */
-async function apiJson<T = any>(page: Page, method: string, pathPart: string | RegExp, action: () => Promise<unknown>): Promise<T> {
+async function apiJson<T = any>(
+  page: Page,
+  method: string,
+  pathPart: string | RegExp,
+  action: () => Promise<unknown>,
+  timeout = 20_000,
+): Promise<T> {
   const [response] = await Promise.all([
     page.waitForResponse(
       (r) =>
         r.request().method() === method &&
         (typeof pathPart === 'string' ? r.url().includes(pathPart) : pathPart.test(r.url())) &&
         r.status() < 500,
+      { timeout },
     ),
     action(),
   ]);
@@ -345,13 +352,15 @@ test('the full TST101 journey works for every role', async ({ browser }) => {
   });
 
   async function prepareRoom(student: Persona, proposal: string, slides: string): Promise<void> {
+    // Waits for the call that SAVES each file: the multipart upload (local storage) or, on AWS,
+    // .../direct-upload/complete after the browser has sent the file straight to S3 (D10).
     const page = student.page;
     await page.goto(`/student/c/${campaignId}/room`);
     await acknowledgeNotice(page);
-    await apiJson(page, 'POST', /\/submission\/proposal/, () =>
+    await apiJson(page, 'POST', /\/submission\/proposal(\/direct-upload\/complete)?$/, () =>
       page.locator('input[type=file][aria-label="Choose proposal file"]').setInputFiles(file(proposal)),
     );
-    await apiJson(page, 'POST', /\/submission\/slides/, () =>
+    await apiJson(page, 'POST', /\/submission\/slides(\/direct-upload\/complete)?$/, () =>
       page.locator('input[type=file][aria-label="Choose slides file"]').setInputFiles(file(slides)),
     );
     await page.getByLabel('Video link').fill(VIDEO);
@@ -441,7 +450,7 @@ test('the full TST101 journey works for every role', async ({ browser }) => {
       const dialog = page.locator('[role=alertdialog]').last();
       await dialog.waitFor({ state: 'visible', timeout: 3_000 }).catch(() => undefined);
       if (await dialog.isVisible()) await dialog.getByRole('button').last().click();
-    });
+    }, 60_000); // a busy small server (t3.micro, swap) may take longer than usual to commit
     // Offline AI finishes in seconds; free-tier real models may need several minutes.
     await waitForText(page.locator('main'), /has finished|Start your review|Finished/i, Number(process.env.PF_JUDGE_TIMEOUT_MS ?? 900_000));
   });
