@@ -25,8 +25,10 @@ export AWS_REGION="$PF_REGION" AWS_DEFAULT_REGION="$PF_REGION"
 # ---------------------------------------------------------------- 1. settings and secrets
 # Every parameter under /<project>/<stage>/ becomes NAME='value' in .env (readable by root only).
 umask 077
+# IMAGE_TAG in Parameter Store only records the last release (for deploy.ps1 -SkipBuild); the tag
+# to run always comes from the command line, so it is left out of .env.
 params=$(aws ssm get-parameters-by-path --path "$PF_PARAM_PREFIX/" --recursive --with-decryption \
-  --query 'Parameters[*].{n:Name,v:Value}' --output json)
+  --query 'Parameters[*].{n:Name,v:Value}' --output json | jq '[.[] | select(.n | endswith("/IMAGE_TAG") | not)]')
 bad=$(echo "$params" | jq -r --arg q "'" '.[] | select((.v | contains($q)) or (.v | test("[\n\r]"))) | .n')
 if [ -n "$bad" ]; then
   echo "These settings contain a single quote or a line break, which .env cannot hold: $bad"
