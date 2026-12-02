@@ -3,6 +3,8 @@
 ingest_submission  extract -> sanitise -> chunk -> embed one proposal version (IR 3.7.1, NFR7)
 judge_run          score every (submission, criterion) task of one AI Judge run
                    (IR 3.7.4, FR22-FR24, NFR14) - the logic lives in app.services.judge
+coach_request      answer one Pitch Coach request (FR9-FR12) - app.services.coach; it runs
+                   as the student who asked, not in the system context
 
 Handlers run in a SYSTEM security context limited to the job's tenant
 (`job.system_context()`): staff rights inside one lecturer's data, nothing else (NFR1).
@@ -23,6 +25,7 @@ from app.db.models import Submission
 from app.db.session import tenant_session
 from app.rag.ingest import ingest_proposal
 from app.services import auth as _auth  # noqa: F401 - see below
+from app.services import coach as coach_service
 from app.services.judge import execute_run, fail_run_of_job
 from app.worker.queue import JobContext, JobInfo, JobOutcome, handler, on_failure
 
@@ -96,7 +99,19 @@ async def judge_run_failed(job: JobInfo, message: str) -> None:
     await fail_run_of_job(job, message)
 
 
-__all__ = ["ingest_submission", "judge_run", "judge_run_failed"]
+@handler(JobKind.COACH_REQUEST)
+async def coach_request(job: JobInfo, ctx: JobContext) -> JobOutcome:
+    """One Pitch Coach request (check my draft / ask): the model call, the output filter
+    and the stored answer. The logic lives in app.services.coach.run_request."""
+    return await coach_service.run_request(job)
+
+
+@on_failure(JobKind.COACH_REQUEST)
+async def coach_request_failed(job: JobInfo, message: str) -> None:
+    await coach_service.request_failed(job, message)
+
+
+__all__ = ["coach_request", "coach_request_failed", "ingest_submission", "judge_run", "judge_run_failed"]
 
 
 @on_failure(JobKind.INGEST_SUBMISSION)

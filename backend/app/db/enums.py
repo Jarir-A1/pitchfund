@@ -172,6 +172,7 @@ class JobKind(StrEnum):
     JUDGE_RUN = "judge_run"
     PURGE_RETENTION = "purge_retention"
     SEND_EMAIL = "send_email"  # one message of the email outbox (app/worker/email_jobs.py)
+    COACH_REQUEST = "coach_request"  # one Pitch Coach request (app/services/coach.py run_request)
 
 
 class EmailKind(StrEnum):

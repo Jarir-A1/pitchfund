@@ -12,6 +12,7 @@ from app.ai import providers
 from app.ai.base import (
     OFFLINE_COACH,
     LLMResponse,
+    ModelSpec,
     ProviderConfigError,
     ProviderModelNotFound,
     ProviderOutputError,
@@ -243,6 +244,51 @@ async def test_fallback_client_keeps_the_model_for_other_errors(error: Exception
     with pytest.raises(type(error)):
         await client.generate_json(system="s", user="u", schema={}, schema_name="t")
     assert fallback.calls == 0 and client.model == "gpt-x"
+
+
+async def test_a_busy_coach_model_lets_the_fallback_answer_for_a_while(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Coach only: an overloaded primary (Gemini "504 DEADLINE_EXCEEDED") does not keep
+    students waiting. The lighter fallback answers, and keeps answering for BUSY_COOLDOWN_S
+    so nobody pays the same timeout again; then the primary is tried again."""
+    providers.reset_clients()
+    clock = [1000.0]
+    monkeypatch.setattr(providers.time, "monotonic", lambda: clock[0])
+    primary = _Scripted("gemini-flash", ProviderUnavailable("Gemini is unavailable right now (HTTP 504 DEADLINE_EXCEEDED)."))
+    fallback = _Scripted("gemini-flash-lite")
+    client = providers.FallbackClient(primary, fallback, fallback_when_busy=True)
+    response = await client.generate_json(system="s", user="u", schema={}, schema_name="t")
+    assert response.model == "gemini-flash-lite" and response.applied["fallback_used"] is True  # NFR13
+    primary.error = None
+    clock[0] += providers.BUSY_COOLDOWN_S - 1
+    assert (await client.generate_json(system="s", user="u", schema={}, schema_name="t")).model == "gemini-flash-lite"
+    assert primary.calls == 1  # resting: not asked again
+    clock[0] += 2
+    assert (await client.generate_json(system="s", user="u", schema={}, schema_name="t")).model == "gemini-flash"
+    providers.reset_clients()
+
+
+async def test_when_both_models_are_busy_the_primarys_wait_is_kept() -> None:
+    providers.reset_clients()
+    primary = _Scripted("gemini-flash", ProviderUnavailable("primary busy", retry_after=41))
+    fallback = _Scripted("gemini-flash-lite", ProviderUnavailable("fallback busy"))
+    client = providers.FallbackClient(primary, fallback, fallback_when_busy=True)
+    with pytest.raises(ProviderUnavailable) as caught:
+        await client.generate_json(system="s", user="u", schema={}, schema_name="t")
+    assert caught.value.retry_after == 41 and fallback.calls == 1
+
+
+def test_only_the_coach_falls_back_when_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Judge keeps one model per run (FR24); only the Coach trades model for speed."""
+    monkeypatch.setattr(providers.settings, "openai_api_key", "sk-test")
+    monkeypatch.setattr(providers.settings, "anthropic_api_key", "sk-ant-test")
+    coach = providers._new_client(ModelSpec("coach", "openai", "gpt-a", fallback_model="gpt-b"), interactive=False)
+    judge = providers._new_client(ModelSpec("judge", "anthropic", "claude-a", fallback_model="claude-b"), interactive=False)
+    assert isinstance(coach.inner, providers.FallbackClient) and coach.inner.fallback_when_busy is True
+    assert isinstance(judge.inner, providers.FallbackClient) and judge.inner.fallback_when_busy is False
+    # The Coach's primary gets one short try (the fallback is its retry); the Judge's does not.
+    assert coach.inner.primary._client.timeout == providers.COACH_PRIMARY_TIMEOUT_S
+    assert coach.inner.primary._client.max_retries == 0
+    assert judge.inner.primary._client.max_retries == providers.BACKGROUND_SDK_RETRIES
 
 
 async def test_fallback_client_does_not_hide_a_bad_key() -> None:

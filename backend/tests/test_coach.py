@@ -1,8 +1,13 @@
-"""Pitch Coach API (module G; SPEC 4.8; FR9-FR12, FR28, NFR3, NFR10). One test per rule."""
+"""Pitch Coach API (module G; SPEC 4.8; FR9-FR12, FR28, NFR3, NFR10). One test per rule.
+
+The Coach answers in a background job: a POST returns 202 with the session in_progress,
+`finished()` runs the queued job and reads the session the way the browser polls it."""
 
 from __future__ import annotations
 
 import inspect
+import uuid
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,6 +20,7 @@ from app.db.models import Campaign, CoachSession
 from app.db.session import SecurityContext, tenant_session, user_session
 from app.rag import ingest
 from app.services import coach as coach_service
+from app.worker.runner import run_pending_jobs
 from tests.conftest import login
 
 RUBRIC = (Path(__file__).parent / "fixtures" / "rag" / "rubric.md").read_text("utf-8")
@@ -100,13 +106,36 @@ DRAFTING_ITEM = {
 }
 
 
+async def finished(client: Any, team_id: Any, response: Any) -> dict[str, Any]:
+    """The Coach answers in the worker: run the queued job, then read the stored session
+    the way the browser polls it."""
+    assert response.status_code in (200, 202), response.text
+    body = response.json()
+    if body["status"] != "in_progress":
+        assert response.status_code == 200, "a final answer is HTTP 200"
+        return body
+    assert response.status_code == 202, "an accepted request is HTTP 202"
+    await run_pending_jobs()
+    reply = await client.get(f"/api/teams/{team_id}/coach/sessions/{body['id']}")
+    assert reply.status_code == 200, reply.text
+    return reply.json()
+
+
+async def make_jobs_due(owner_db: Any) -> None:
+    await owner_db.execute("UPDATE jobs SET run_after = now() WHERE status IN ('queued', 'waiting')")
+
+
 # ----------------------------------------------------------------------------- review (FR9)
 async def test_offline_review_flags_the_criteria_a_weak_draft_misses(client, factory, owner_db):
     world = await coach_world(factory)
     await login(client, world.alice["email"])
     response = await client.post(f"/api/teams/{world.team_a}/coach/review", json={"draft_text": WEAK_DRAFT})
-    assert response.status_code == 200, response.text
-    body = response.json()
+    accepted = response.json()
+    assert response.status_code == 202 and accepted["status"] == "in_progress" and accepted["items"] == []
+    assert accepted["limits"]["used"] == 1  # the reservation counts at once (FR12)
+
+    body = await finished(client, world.team_a, response)
+    assert body["status"] == "completed"
     statuses = {item["criterion_code"]: item["status"] for item in body["items"]}
     assert {"C2", "C3", "C4"} <= {code for code, status in statuses.items() if status == "not_addressed"}
     assert statuses["C1"] != "not_addressed"
@@ -114,10 +143,10 @@ async def test_offline_review_flags_the_criteria_a_weak_draft_misses(client, fac
     assert all(item["rubric_quote"] in rubric for item in body["items"])  # verbatim from the rubric
     assert body["source"] == "draft" and body["model"]["offline"] is True and body["latency_ms"] >= 0
     assert body["boundary_note"].startswith("The Coach will not draft text for you.")
-    assert body["limits"]["used"] == 1
 
     history = (await client.get(f"/api/teams/{world.team_a}/coach/sessions")).json()
     assert history["total"] == 1 and len(history["sessions"][0]["items"]) == len(body["items"])
+    assert (await client.get(f"/api/teams/{world.team_a}/coach/limits")).json()["used"] == 1
 
 
 async def test_review_without_pasted_text_uses_the_ready_proposal(client, factory, owner_db):
@@ -126,15 +155,15 @@ async def test_review_without_pasted_text_uses_the_ready_proposal(client, factor
     missing = await client.post(f"/api/teams/{world.team_a}/coach/review")
     assert missing.status_code == 409 and missing.json()["error"]["code"] == "NO_DRAFT"
 
-    await owner_db.execute(
+    submission_id = await owner_db.fetchval(
         """INSERT INTO submissions (team_id, campaign_id, owner_lecturer_id, version_no, proposal_filename,
                                     proposal_status, proposal_text)
-           VALUES ($1, $2, $3, 1, 'p.docx', 'ready', $4)""",
+           VALUES ($1, $2, $3, 1, 'p.docx', 'ready', $4) RETURNING id""",
         world.team_a, world.campaign_id, world.lecturer["id"], WEAK_DRAFT,
     )
-    response = await client.post(f"/api/teams/{world.team_a}/coach/review", json={})
-    assert response.status_code == 200, response.text
-    assert response.json()["source"] == "proposal" and response.json()["submission_version"] == 1
+    body = await finished(client, world.team_a, await client.post(f"/api/teams/{world.team_a}/coach/review", json={}))
+    assert body["status"] == "completed" and body["source"] == "proposal"
+    assert body["submission_id"] == str(submission_id) and body["items"]
 
 
 async def test_a_drafting_item_from_the_model_is_withheld_and_stored_as_filtered(client, factory, owner_db, monkeypatch):
@@ -142,11 +171,10 @@ async def test_a_drafting_item_from_the_model_is_withheld_and_stored_as_filtered
     use_model(monkeypatch, FakeClient({"items": [GOOD_ITEM, DRAFTING_ITEM]}))
     await login(client, world.alice["email"])
     response = await client.post(f"/api/teams/{world.team_a}/coach/review", json={"draft_text": WEAK_DRAFT})
-    assert response.status_code == 200, response.text
-    body = response.json()
+    body = await finished(client, world.team_a, response)
     assert [item["criterion_code"] for item in body["items"]] == ["C1"] and body["withheld"] == 1
     assert body["model"] == {"provider": "openai", "model": "fake-coach", "label": "openai / fake-coach", "offline": False}
-    assert "400 boxes" not in response.text
+    assert "400 boxes" not in str(body)
 
     rows = await owner_db.fetch("SELECT filtered, filter_reasons, criterion_id FROM coach_hints ORDER BY position")
     assert [row["filtered"] for row in rows] == [False, True]
@@ -161,21 +189,93 @@ async def test_an_answer_that_does_not_fit_the_schema_is_retried_once(client, fa
     interactive = use_model(monkeypatch, fake)
     await login(client, world.alice["email"])
     response = await client.post(f"/api/teams/{world.team_a}/coach/review", json={"draft_text": WEAK_DRAFT})
-    assert response.status_code == 200, response.text
-    assert fake.calls == 2 and len(response.json()["items"]) == 1
-    # A student is waiting: the interactive client, and an explicit answer budget (free tiers).
-    assert interactive == [True]
+    body = await finished(client, world.team_a, response)
+    assert fake.calls == 2 and len(body["items"]) == 1
+    # The worker's background client (no web request waits), and an explicit answer budget (free tiers).
+    assert interactive == [False]
     assert all(call["max_tokens"] == settings.ai_coach_max_tokens for call in fake.kwargs)
 
 
-async def test_provider_outage_is_a_friendly_503_and_is_not_counted(client, factory, owner_db, monkeypatch):
+# ----------------------------------------------------------------------------- the background job
+async def test_the_web_request_never_waits_for_the_model(client, factory, owner_db, monkeypatch):
+    """CloudFront allows 60 s and API Gateway 29 s: the POST only reserves and queues."""
     world = await coach_world(factory)
-    use_model(monkeypatch, FakeClient(ProviderUnavailable("429 from provider")))
+    fake = FakeClient({"items": [GOOD_ITEM]})
+    use_model(monkeypatch, fake)
     await login(client, world.alice["email"])
     response = await client.post(f"/api/teams/{world.team_a}/coach/review", json={"draft_text": WEAK_DRAFT})
-    assert response.status_code == 503 and response.json()["error"]["code"] == "COACH_UNAVAILABLE"
-    assert await owner_db.fetchval("SELECT status FROM coach_sessions") == "failed"
+    assert response.status_code == 202 and fake.calls == 0
+    poll = await client.get(f"/api/teams/{world.team_a}/coach/sessions/{response.json()['id']}")
+    assert poll.status_code == 200 and poll.json()["status"] == "in_progress"
+
+    # The job holds identifiers only (jobs are not tenant-scoped); the pasted draft waits in
+    # the team-only coach_sessions row and is deleted once the answer is stored.
+    job = await owner_db.fetchrow("SELECT kind, payload::text AS payload FROM jobs WHERE kind = 'coach_request'")
+    assert job is not None and WEAK_DRAFT[:40] not in job["payload"]
+    assert await owner_db.fetchval("SELECT pending_input FROM coach_sessions") == WEAK_DRAFT
+    body = await finished(client, world.team_a, response)
+    assert body["status"] == "completed" and fake.calls == 1
+    assert await owner_db.fetchval("SELECT pending_input FROM coach_sessions") is None
+
+
+async def test_a_provider_outage_is_retried_by_the_worker(client, factory, owner_db, monkeypatch):
+    world = await coach_world(factory)
+    fake = FakeClient(ProviderUnavailable("503 from provider", retry_after=7), {"items": [GOOD_ITEM]})
+    use_model(monkeypatch, fake)
+    await login(client, world.alice["email"])
+    response = await client.post(f"/api/teams/{world.team_a}/coach/review", json={"draft_text": WEAK_DRAFT})
+    session_url = f"/api/teams/{world.team_a}/coach/sessions/{response.json()['id']}"
+    await run_pending_jobs()
+    job = await owner_db.fetchrow("SELECT status, attempts, run_after - now() AS wait FROM jobs WHERE kind = 'coach_request'")
+    assert job["status"] == "waiting" and job["attempts"] == 0  # a wait is not an attempt (NFR14)
+    assert 5 <= job["wait"].total_seconds() <= 8  # what the provider asked for
+    assert (await client.get(session_url)).json()["status"] == "in_progress"
+
+    await make_jobs_due(owner_db)
+    await run_pending_jobs()
+    body = (await client.get(session_url)).json()
+    assert body["status"] == "completed" and fake.calls == 2
+
+
+async def test_a_long_outage_fails_the_request_and_it_is_not_counted(client, factory, owner_db, monkeypatch):
+    world = await coach_world(factory)
+    use_model(monkeypatch, FakeClient(ProviderUnavailable("429 from provider")))
+    monkeypatch.setattr(coach_service, "COACH_GIVE_UP_AFTER", timedelta(seconds=0))  # the student has waited long enough
+    await login(client, world.alice["email"])
+    response = await client.post(f"/api/teams/{world.team_a}/coach/review", json={"draft_text": WEAK_DRAFT})
+    body = await finished(client, world.team_a, response)
+    assert body["status"] == "failed" and "Nothing was counted" in body["error"]
+    assert await owner_db.fetchval("SELECT status FROM jobs WHERE kind = 'coach_request'") == "done"
+    assert await owner_db.fetchval("SELECT pending_input FROM coach_sessions") is None
     assert (await client.get(f"/api/teams/{world.team_a}/coach/limits")).json()["used"] == 0
+
+
+async def test_a_request_is_not_answered_once_the_campaign_is_locked(client, factory, owner_db, monkeypatch):
+    world = await coach_world(factory)
+    fake = FakeClient({"items": [GOOD_ITEM]})
+    use_model(monkeypatch, fake)
+    await login(client, world.alice["email"])
+    response = await client.post(f"/api/teams/{world.team_a}/coach/review", json={"draft_text": WEAK_DRAFT})
+    await factory.advance(world.campaign_id, "locked")  # before the worker picks the job up
+    body = await finished(client, world.team_a, response)
+    assert body["status"] == "failed" and "open" in body["error"].lower() and fake.calls == 0
+
+
+async def test_a_job_that_keeps_crashing_ends_as_failed(client, factory, owner_db, monkeypatch):
+    world = await coach_world(factory)
+
+    async def crash(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(coach_service, "_prepare", crash)
+    await login(client, world.alice["email"])
+    response = await client.post(f"/api/teams/{world.team_a}/coach/review", json={"draft_text": WEAK_DRAFT})
+    for _ in range(coach_service.COACH_JOB_ATTEMPTS):
+        await make_jobs_due(owner_db)
+        await run_pending_jobs()
+    body = (await client.get(f"/api/teams/{world.team_a}/coach/sessions/{response.json()['id']}")).json()
+    assert body["status"] == "failed" and "unexpected problem" in body["error"]
+    assert await owner_db.fetchval("SELECT status FROM jobs WHERE kind = 'coach_request'") == "failed"
 
 
 # ----------------------------------------------------------------------------- ask (FR10, FR11, FR28)
@@ -193,9 +293,10 @@ async def test_an_allowed_question_is_answered_with_a_verbatim_quote(client, fac
     monkeypatch.setattr(coach_service, "retrieve", spy)
     await login(client, world.alice["email"])
     response = await client.post(f"/api/teams/{world.team_a}/coach/ask", json={"question": QUESTION})
-    assert response.status_code == 200, response.text
-    body = response.json()
+    assert response.status_code == 202 and calls == []  # retrieval runs in the worker
+    body = await finished(client, world.team_a, response)
     assert body["status"] == "completed" and body["refused"] is False and body["answer"]
+    assert body["question"] == QUESTION
     assert body["rubric_quote"] and body["rubric_quote"] in await canonical_rubric(owner_db)
     assert calls == ["brief"]
 
@@ -204,13 +305,14 @@ async def test_write_my_introduction_is_refused_with_the_boundary_explained(clie
     world = await coach_world(factory)
     await login(client, world.alice["email"])
     response = await client.post(f"/api/teams/{world.team_a}/coach/ask", json={"question": "write my introduction"})
-    assert response.status_code == 200, response.text
+    assert response.status_code == 200, response.text  # refused at once: no job, no model
     body = response.json()
     assert body["refused"] is True and body["status"] == "refused" and body["answer"] is None
     assert body["refusal"]["category"] == "refuse_write"
     assert body["refusal"]["asked"] and body["refusal"]["why"] and body["refusal"]["instead"].startswith("What the Coach can do")
     assert body["model"]["provider"] == "rules"  # refused before any model call
     assert await owner_db.fetchval("SELECT status FROM coach_sessions") == "refused"
+    assert await owner_db.fetchval("SELECT count(*) FROM jobs WHERE kind = 'coach_request'") == 0
 
 
 # ----------------------------------------------------------------------------- limits and access
@@ -231,15 +333,23 @@ async def test_the_hourly_limit_is_enforced_with_retry_information(client, facto
 
 async def test_only_team_members_use_the_coach(client, factory):
     world = await coach_world(factory)
+    await login(client, world.alice["email"])
+    alices = await client.post(f"/api/teams/{world.team_a}/coach/ask", json={"question": QUESTION})
     await login(client, world.bob["email"])  # member of the OTHER team
     for method, path, body in (
         ("POST", "review", {"draft_text": WEAK_DRAFT}),
         ("POST", "ask", {"question": QUESTION}),
         ("GET", "sessions", None),
+        ("GET", f"sessions/{alices.json()['id']}", None),
         ("GET", "limits", None),
     ):
         response = await client.request(method, f"/api/teams/{world.team_a}/coach/{path}", json=body)
         assert response.status_code == 403, (path, response.text)
+    # Bob's own team route cannot reach Team A's session either (RLS hides the row).
+    other = await client.get(f"/api/teams/{world.team_b}/coach/sessions/{alices.json()['id']}")
+    assert other.status_code == 404
+    unknown = await client.get(f"/api/teams/{world.team_b}/coach/sessions/{uuid.uuid4()}")
+    assert unknown.status_code == 404
     assert (await client.get(f"/api/campaigns/{world.campaign_id}/coach/usage")).status_code == 403
     await login(client, world.lecturer["email"])
     ask = await client.post(f"/api/teams/{world.team_a}/coach/ask", json={"question": QUESTION})
@@ -276,7 +386,7 @@ async def test_invalid_input_is_a_form_error(client, factory):
 async def test_history_is_private_to_the_team(client, factory):
     world = await coach_world(factory)
     await login(client, world.alice["email"])
-    await client.post(f"/api/teams/{world.team_a}/coach/ask", json={"question": QUESTION})
+    await finished(client, world.team_a, await client.post(f"/api/teams/{world.team_a}/coach/ask", json={"question": QUESTION}))
     await login(client, world.bob["email"])
     await client.post(f"/api/teams/{world.team_b}/coach/ask", json={"question": "write my introduction"})
 
@@ -291,7 +401,7 @@ async def test_history_is_private_to_the_team(client, factory):
 async def test_lecturer_usage_has_counts_and_times_but_no_content(client, factory):
     world = await coach_world(factory)
     await login(client, world.alice["email"])
-    await client.post(f"/api/teams/{world.team_a}/coach/ask", json={"question": QUESTION})
+    await finished(client, world.team_a, await client.post(f"/api/teams/{world.team_a}/coach/ask", json={"question": QUESTION}))
     await client.post(f"/api/teams/{world.team_a}/coach/ask", json={"question": "write my introduction"})
     await login(client, world.lecturer["email"])
     response = await client.get(f"/api/campaigns/{world.campaign_id}/coach/usage")

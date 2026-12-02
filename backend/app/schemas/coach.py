@@ -130,64 +130,51 @@ class CoachLimits(BaseModel):
 # =============================================================================
 # Responses
 # =============================================================================
-class ReviewResponse(BaseModel):
-    session_id: uuid.UUID
-    mode: Literal["review"] = "review"
-    source: Literal["proposal", "draft"] = Field(description="proposal = the uploaded proposal; draft = pasted text.")
-    submission_id: uuid.UUID | None = None
-    submission_version: int | None = None
-    items: list[CoachHintOut]
-    withheld: int = Field(description="Hints the safety filter blocked; they are not shown (FR11).")
-    neutralised_passages: int = Field(
-        0, description="Instruction-like passages in the draft that were replaced before the Coach read it (NFR7)."
-    )
-    boundary_note: str = BOUNDARY_NOTE
-    model: CoachModelInfo
-    prompt_version: str
-    latency_ms: int
-    created_at: datetime
-    limits: CoachLimits
-
-
-class AskResponse(BaseModel):
-    session_id: uuid.UUID
-    mode: Literal["ask"] = "ask"
-    question: str
-    status: Literal["completed", "refused"]
-    answer: str | None = None
-    rubric_quote: str | None = None
-    brief_quote: str | None = None
-    refused: bool
-    refusal: RefusalOut | None = None
-    refusal_message: str | None = None
-    withheld: bool = Field(False, description="True when the answer broke the Coach's rules and was not shown.")
-    withheld_note: str | None = None
-    boundary_note: str = BOUNDARY_NOTE
-    model: CoachModelInfo
-    prompt_version: str
-    latency_ms: int
-    created_at: datetime
-    limits: CoachLimits
-
-
 class CoachSessionOut(BaseModel):
-    """One entry of the team's Coach history (kept hints only)."""
+    """One Coach request: a draft check (mode review) or a question (mode ask), kept hints only.
+
+    The Coach runs as a background job (migration 0005): a new request is `in_progress`
+    until the worker has stored the answer, then `completed`, `refused` (FR28) or `failed`
+    (the AI service was unavailable: not counted against the hourly limit, FR12)."""
 
     id: uuid.UUID
     mode: Literal["review", "ask"]
     status: SessionStatus
     created_at: datetime
+    # review mode
+    source: Literal["proposal", "draft"] | None = Field(
+        None, description="review: proposal = the uploaded proposal; draft = pasted text."
+    )
+    submission_id: uuid.UUID | None = None
+    items: list[CoachHintOut] = Field(default_factory=list)
+    withheld: int = Field(0, description="review: hints the safety filter blocked; they are not shown (FR11).")
+    neutralised_passages: int = Field(
+        0, description="Instruction-like passages in the draft that were replaced before the Coach read it (NFR7)."
+    )
+    # ask mode
     question: str | None = None
     answer: str | None = None
     rubric_quote: str | None = None
     brief_quote: str | None = None
+    refused: bool = False
     refusal: RefusalOut | None = None
-    items: list[CoachHintOut] = Field(default_factory=list)
-    withheld: int = 0
+    refusal_message: str | None = None
+    answer_withheld: bool = Field(False, description="ask: the answer broke the Coach's rules and is not shown.")
+    withheld_note: str | None = None
+    # both
+    boundary_note: str = BOUNDARY_NOTE
     error: str | None = Field(None, description="Plain-English reason when status is failed.")
     model: CoachModelInfo
     prompt_version: str
-    latency_ms: int | None = None
+    latency_ms: int | None = Field(None, description="From the request to the stored answer (NFR10).")
+
+
+class CoachRequestOut(CoachSessionOut):
+    """The answer to 'Check my draft' and 'Ask the Coach'. Usually `in_progress` (HTTP 202):
+    poll GET /teams/{team_id}/coach/sessions/{id} until the status changes. A question the
+    boundary rules refuse is answered at once (`refused`, HTTP 200), without any AI model."""
+
+    limits: CoachLimits
 
 
 class CoachSessionList(BaseModel):
@@ -235,16 +222,15 @@ __all__ = [
     "MAX_DRAFT_CHARS",
     "MAX_QUESTION_CHARS",
     "AskRequest",
-    "AskResponse",
     "CoachHintOut",
     "CoachLimits",
     "CoachModelInfo",
+    "CoachRequestOut",
     "CoachSessionList",
     "CoachSessionOut",
     "CoachUsage",
     "CoachUsageTotals",
     "RefusalOut",
     "ReviewRequest",
-    "ReviewResponse",
     "TeamCoachUsage",
 ]

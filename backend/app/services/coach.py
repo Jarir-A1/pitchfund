@@ -1,24 +1,37 @@
 """Hint-only Pitch Coach (SPEC 4.8; IR 3.7.3; FR9-FR12, FR28, NFR3, NFR7, NFR10).
 
-Both modes follow the same four steps, so a slow AI provider never holds a database
-transaction open (SPEC 3):
+A Coach request is a BACKGROUND JOB (migration 0005), so a slow AI provider never holds a
+web request or a database transaction open (SPEC 3), and the API stays inside the time
+limits of CloudFront (60 s) and API Gateway (29 s, for a later move to AWS Lambda):
 
-    1. short user_session  access and lifecycle checks, the confirmed rubric, the brief
-                           excerpts and the draft; then RESERVE a coach_sessions row under a
-                           per-team advisory lock, so two browser tabs cannot both use the
-                           last request of the hour (FR12)
-    2. no transaction      the built-in offline heuristics or the provider model, with one
-                           retry when the answer does not fit the JSON schema
-    3. no transaction      the output filter (app.ai.coach_filter): drafted prose, new
+  web request (review / ask)
+    1. short user_session  access and lifecycle checks, the confirmed rubric and the draft;
+                           then RESERVE a coach_sessions row under a per-team advisory lock,
+                           so two browser tabs cannot both use the last request of the hour
+                           (FR12), and queue a `coach_request` job. Answers at once with the
+                           session `in_progress` (HTTP 202). A question the boundary rules
+                           refuse is answered there and then, without any model (FR11, FR28).
+
+  worker (run_request), acting as the student who asked: the same row-level security
+    2. short user_session  the rubric, the draft and the brief excerpts (hybrid retrieval)
+    3. no transaction      the built-in offline heuristics or the provider model, with one
+                           retry when the answer does not fit the JSON schema. Provider down:
+                           the job waits and tries again for at most COACH_GIVE_UP_AFTER,
+                           then the request is marked failed (not counted, FR12)
+    4. no transaction      the output filter (app.ai.coach_filter): drafted prose, new
                            figures, grade predictions, team comparisons and non-verbatim
                            quotes are withheld (FR11)
-    4. short user_session  store the result in the reserved row, with EVERY hint, including
+    5. short user_session  store the result in the reserved row, with EVERY hint, including
                            the withheld ones and their reasons, so the guardrail can be
-                           audited (SPEC 4.8)
+                           audited (SPEC 4.8); a pasted draft is deleted from the row
 
-Privacy: coach rows are readable only by the team (RLS layer 3, FR6). The lecturer gets
-counts and timestamps from `usage()`, never content. NFR3: this module never reads judge
-data, and the Judge never reads coach data.
+  browser                  polls GET /teams/{team}/coach/sessions/{id} until the status is
+                           completed, refused or failed.
+
+Privacy: coach rows are readable only by the team (RLS layer 3, FR6). A pasted draft waits
+for the worker in coach_sessions.pending_input (team-only), never in jobs.payload (ids
+only). The lecturer gets counts and timestamps from `usage()`, never content. NFR3: this
+module never reads judge data, and the Judge never reads coach data.
 
 Audit: coaching is formative and private, and changes no marks, money, settings or
 publication state, so it is not written to the lecturer-readable audit trail (SPEC 3,
@@ -28,10 +41,11 @@ app/core/audit.py). The coach_sessions table is its own record.
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -78,24 +92,23 @@ from app.ai.schemas import (
 )
 from app.config import settings
 from app.core.context import CurrentUser, Scope
-from app.core.errors import AppError, Conflict, InvalidState, NotFound, RateLimited, ServiceUnavailable
-from app.db.enums import CoachMode, CoachStatus, ProcessingStatus
-from app.db.models import Campaign, CoachHint, CoachSession, DocumentChunk, RubricCriterion, Team
-from app.db.session import user_session
+from app.core.errors import AppError, Conflict, InvalidState, NotFound, RateLimited
+from app.db.enums import CoachMode, CoachStatus, JobKind, ProcessingStatus
+from app.db.models import Campaign, CoachHint, CoachSession, DocumentChunk, RubricCriterion, Submission, Team
+from app.db.session import tenant_session, user_session
 from app.rag.ingest import advisory_lock, load_criteria
 from app.rag.retrieval import RetrievedChunk, retrieve
 from app.rag.sanitize import sanitize_text
 from app.schemas.coach import (
-    AskResponse,
     CoachHintOut,
     CoachLimits,
     CoachModelInfo,
+    CoachRequestOut,
     CoachSessionList,
     CoachSessionOut,
     CoachUsage,
     CoachUsageTotals,
     RefusalOut,
-    ReviewResponse,
     TeamCoachUsage,
 )
 from app.services.access import (
@@ -107,10 +120,16 @@ from app.services.access import (
 )
 from app.services.rubric import confirmed_rubric, current_brief
 from app.services.submissions import current_submission
+from app.worker.queue import WAITS, JobInfo, JobOutcome, enqueue
+
+log = logging.getLogger("pitchfund.coach")
 
 WINDOW = timedelta(hours=1)           # FR12: a rolling hour, not a clock hour
 IN_PROGRESS = "in_progress"           # coach_sessions.error while a reserved request is running
-STALE_AFTER = timedelta(minutes=10)   # a reservation older than this did not finish (crash, restart)
+STALE_AFTER = timedelta(minutes=10)   # a reservation older than this did not finish (worker down, crash)
+COACH_GIVE_UP_AFTER = timedelta(minutes=5)  # a student is waiting: stop retrying a provider after this
+COACH_RETRY_MIN_S, COACH_RETRY_MAX_S = 5.0, 30.0  # wait between two tries of an unavailable provider
+COACH_JOB_ATTEMPTS = 3                # unexpected crashes only; provider waits are not attempts
 MODEL_ATTEMPTS = 2                    # one retry when the answer does not fit the schema
 BRIEF_WHOLE_MAX_CHARS = 6_000         # a short brief is sent whole; a long one is retrieved per criterion
 BRIEF_TOP_K_PER_CRITERION = 2
@@ -444,7 +463,7 @@ async def _reserve(s: Scope, team: Team, campaign: Campaign, **fields: Any) -> C
 
 
 # =============================================================================
-# Steps 2: offline heuristics or the provider model (no transaction is open here)
+# Step 3 (worker): offline heuristics or the provider model (no transaction is open here)
 # =============================================================================
 async def _call_model(
     client: LLMClient, spec: ModelSpec, prompt: PromptPair, schema_name: str, model_cls: type[OutputT], usage: _Usage
@@ -470,8 +489,9 @@ async def _call_model(
 
 
 async def _generate_review(req: _Request, draft: _Draft) -> tuple[CoachReviewOutput, _Usage]:
-    # A student is waiting: the interactive client answers within AI_INTERACTIVE_TIMEOUT_S.
-    client = None if req.spec.is_offline else get_client(req.spec, interactive=True)
+    # The worker's background client: AI_REQUEST_TIMEOUT_S per call and the SDK's own
+    # retries. Nobody holds a web request open while the model thinks.
+    client = None if req.spec.is_offline else get_client(req.spec)
     usage = _Usage(req.spec.provider, req.spec.model)
     if client is None:
         output = offline_coach_review(req.rubric.criteria, draft.text, req.brief_excerpts, req.rubric.text)
@@ -481,7 +501,7 @@ async def _generate_review(req: _Request, draft: _Draft) -> tuple[CoachReviewOut
 
 
 async def _generate_ask(req: _Request, question: str) -> tuple[CoachAskOutput, _Usage]:
-    client = None if req.spec.is_offline else get_client(req.spec, interactive=True)
+    client = None if req.spec.is_offline else get_client(req.spec)
     usage = _Usage(req.spec.provider, req.spec.model)
     if client is None:
         output = offline_coach_answer(question, req.rubric.criteria, req.brief_excerpts, req.rubric.text)
@@ -490,50 +510,9 @@ async def _generate_ask(req: _Request, question: str) -> tuple[CoachAskOutput, _
     return await _call_model(client, req.spec, prompt, COACH_ASK, CoachAskOutput, usage), usage
 
 
-async def _mark_failed(user: CurrentUser, ip: str | None, session_id: uuid.UUID, message: str, latency_ms: int) -> None:
-    """Its own transaction, so the failure is stored even though the request then fails."""
-    async with _scope(user, ip) as s:
-        row = await s.session.get(CoachSession, session_id)
-        if row is not None:
-            row.status, row.error, row.latency_ms = CoachStatus.FAILED.value, message, latency_ms
-
-
-async def _generate_safely(
-    user: CurrentUser,
-    ip: str | None,
-    req: _Request,
-    started: float,
-    generate: Callable[[], Awaitable[tuple[OutputT, _Usage]]],
-) -> tuple[OutputT, _Usage]:
-    """Run step 2; on failure store a failed session and answer 503 COACH_UNAVAILABLE (NFR14)."""
-    try:
-        return await generate()
-    except ProviderError as exc:
-        if isinstance(exc, ProviderUnavailable):
-            reason, message = "unavailable", _UNAVAILABLE
-        elif isinstance(exc, ProviderOutputError):
-            reason, message = "invalid_output", _BAD_OUTPUT
-        else:
-            reason, message = "misconfigured", _MISCONFIGURED
-        await _mark_failed(user, ip, req.session_id, message, _elapsed_ms(started))
-        raise ServiceUnavailable(
-            message, code="COACH_UNAVAILABLE", details={"reason": reason, "session_id": str(req.session_id)}
-        ) from exc
-    except Exception:
-        await _mark_failed(user, ip, req.session_id, _UNEXPECTED, _elapsed_ms(started))
-        raise
-
-
 # =============================================================================
-# Step 4: storing and presenting
+# Step 5 (worker): storing; and presenting a session
 # =============================================================================
-async def _reserved_row(s: Scope, session_id: uuid.UUID) -> CoachSession:
-    row = await s.session.get(CoachSession, session_id)
-    if row is None:  # e.g. the student left the team while the Coach was thinking (RLS hides it)
-        raise NotFound("This Coach request is no longer available to you.")
-    return row
-
-
 def _complete(row: CoachSession, usage: _Usage, latency_ms: int) -> None:
     row.status, row.error, row.latency_ms = CoachStatus.COMPLETED.value, None, latency_ms
     row.model_provider, row.model_name = usage.provider[:40], usage.model[:120]
@@ -603,179 +582,58 @@ def _answer_record(result: AskFilterResult, decision: RequestClass) -> dict[str,
 def _ask_fields(row: CoachSession) -> dict[str, Any]:
     """What a team may see of an ask session: the answer only when it passed the filter."""
     data = row.answer or {}
-    withheld = bool(data.get("withheld"))
+    withheld = bool(data.get("withheld")) and row.status == CoachStatus.COMPLETED.value
     show = row.status == CoachStatus.COMPLETED.value and not withheld
     refused = row.status == CoachStatus.REFUSED.value
     return {
         "answer": data.get("answer") if show else None,
         "rubric_quote": data.get("rubric_quote") if show else None,
         "brief_quote": data.get("brief_quote") if show else None,
+        "refused": refused,
         "refusal": _refusal_out(row.refusal_category) if refused else None,
-        "withheld": withheld and row.status == CoachStatus.COMPLETED.value,
+        "refusal_message": row.refusal_message if refused else None,
+        "answer_withheld": withheld,
+        "withheld_note": _WITHHELD_ANSWER if withheld else None,
     }
 
 
-async def _ask_response(s: Scope, row: CoachSession, campaign_id: uuid.UUID, team_id: uuid.UUID) -> AskResponse:
-    campaign = await load_campaign(s, campaign_id)
-    fields = _ask_fields(row)
-    refused = row.status == CoachStatus.REFUSED.value
-    return AskResponse(
-        session_id=row.id,
-        question=row.question or "",
-        status="refused" if refused else "completed",
-        refused=refused,
-        refusal_message=row.refusal_message if refused else None,
-        withheld_note=_WITHHELD_ANSWER if fields["withheld"] else None,
-        model=_model_info(row.model_provider, row.model_name),
-        prompt_version=row.prompt_version,
-        latency_ms=row.latency_ms or 0,
-        created_at=row.created_at,
-        limits=await _team_limits(s.session, campaign, team_id),
-        **fields,
-    )
+def _running(row: CoachSession) -> bool:
+    """Reserved and not finished yet: the worker has not stored an answer."""
+    return row.status == CoachStatus.FAILED.value and row.error == IN_PROGRESS
 
 
 def _display_status(row: CoachSession, now: datetime) -> tuple[str, str | None]:
-    if row.status == CoachStatus.FAILED.value and row.error == IN_PROGRESS:
+    if _running(row):
         if now - row.created_at < STALE_AFTER:
             return "in_progress", None
         return "failed", _DID_NOT_FINISH
     return row.status, row.error if row.status == CoachStatus.FAILED.value else None
 
 
-# =============================================================================
-# Public API
-# =============================================================================
-async def review(user: CurrentUser, ip: str | None, team_id: uuid.UUID, draft_text: str | None) -> ReviewResponse:
-    """'Check my draft' (FR9): one gap flag per rubric criterion, never drafted text."""
-    started = time.perf_counter()
-    spec = _coach_spec()
-    async with _scope(user, ip) as s:  # step 1
-        team, campaign = await _coach_team(s, team_id)
-        rubric = await _load_rubric(s, campaign.id)
-        draft = await _load_draft(s, team.id, draft_text)
-        queries = [f"{c.title}. {c.descriptor}" for c in rubric.criteria]
-        brief = await _brief_excerpts(s, campaign.id, queries, BRIEF_TOP_K_PER_CRITERION)
-        row = await _reserve(
-            s, team, campaign, mode=CoachMode.REVIEW.value, submission_id=draft.submission_id,
-            input_sha256=_sha256(draft.text), **_engine(spec),
-        )
-        req = _Request(row.id, campaign.id, spec, rubric, brief)
-
-    output, usage = await _generate_safely(user, ip, req, started, lambda: _generate_review(req, draft))  # step 2
-    kept, rejected = filter_review_items(  # step 3
-        output, rubric_canonical_text=rubric.text, criterion_spans=rubric.spans, draft_text=draft.text,
-        brief_text=req.brief_text,
+def _session_out(row: CoachSession, items: list[CoachHintOut], now: datetime) -> CoachSessionOut:
+    status, error = _display_status(row, now)
+    review = row.mode == CoachMode.REVIEW.value
+    return CoachSessionOut(
+        id=row.id,
+        mode=row.mode,  # type: ignore[arg-type]
+        status=status,  # type: ignore[arg-type]
+        created_at=row.created_at,
+        source=("proposal" if row.submission_id else "draft") if review else None,
+        submission_id=row.submission_id,
+        items=items,
+        withheld=row.items_filtered if review and row.status == CoachStatus.COMPLETED.value else 0,
+        neutralised_passages=row.neutralised_passages or 0,
+        question=row.question,
+        error=error,
+        model=_model_info(row.model_provider, row.model_name),
+        prompt_version=row.prompt_version,
+        latency_ms=row.latency_ms,
+        **({} if review else _ask_fields(row)),
     )
-    latency_ms = _elapsed_ms(started)
-
-    async with _scope(user, ip) as s:  # step 4
-        row = await _reserved_row(s, req.session_id)
-        _complete(row, usage, latency_ms)
-        row.items_generated, row.items_filtered = len(kept) + len(rejected), len(rejected)
-        hints = _hint_rows(row, rubric, [*kept, *rejected])
-        s.session.add_all(hints)
-        await s.session.flush()
-        await s.session.refresh(row, ["created_at"])
-        campaign = await load_campaign(s, req.campaign_id)
-        code_of = {criterion_id: code for code, criterion_id in rubric.ids.items()}
-        items = [
-            _hint_out(hint, code_of[hint.criterion_id], rubric.titles[code_of[hint.criterion_id]])
-            for hint in hints
-            if not hint.filtered and hint.criterion_id in code_of  # kept hints always name a known criterion
-        ]
-        return ReviewResponse(
-            session_id=row.id,
-            source=draft.source,  # type: ignore[arg-type]
-            submission_id=draft.submission_id,
-            submission_version=draft.submission_version,
-            items=items,
-            withheld=len(rejected),
-            neutralised_passages=draft.neutralised,
-            model=_model_info(row.model_provider, row.model_name),
-            prompt_version=row.prompt_version,
-            latency_ms=latency_ms,
-            created_at=row.created_at,
-            limits=await _team_limits(s.session, campaign, team_id),
-        )
 
 
-async def ask(user: CurrentUser, ip: str | None, team_id: uuid.UUID, question: str) -> AskResponse:
-    """'Explain a requirement' (FR10). Prohibited requests are refused with the FR28
-    explanation: by the rules before any model call, or by the model's own classification."""
-    started = time.perf_counter()
-    decision = classify_request(question)
-    if not decision.allowed:
-        return await _refuse_by_rules(user, ip, team_id, question, decision, started)
-
-    spec = _coach_spec()
-    async with _scope(user, ip) as s:  # step 1
-        team, campaign = await _coach_team(s, team_id)
-        rubric = await _load_rubric(s, campaign.id)
-        brief = await _brief_excerpts(s, campaign.id, [question], ASK_BRIEF_TOP_K)
-        row = await _reserve(
-            s, team, campaign, mode=CoachMode.ASK.value, question=question, input_sha256=_sha256(question),
-            **_engine(spec),
-        )
-        req = _Request(row.id, campaign.id, spec, rubric, brief)
-
-    output, usage = await _generate_safely(user, ip, req, started, lambda: _generate_ask(req, question))  # step 2
-    result = filter_ask_answer(output, rubric_canonical_text=rubric.text, brief_text=req.brief_text)  # step 3
-    latency_ms = _elapsed_ms(started)
-
-    async with _scope(user, ip) as s:  # step 4
-        row = await _reserved_row(s, req.session_id)
-        _complete(row, usage, latency_ms)
-        if result.refused:  # the model classified the request as prohibited (FR11)
-            row.status = CoachStatus.REFUSED.value
-            row.refusal_category = result.output.request_type
-            row.refusal_message = refusal_explanation(result.output.request_type).message
-        row.answer = _answer_record(result, decision)
-        row.items_generated, row.items_filtered = 1, 0 if result.ok else 1
-        await s.session.flush()
-        await s.session.refresh(row, ["created_at"])
-        return await _ask_response(s, row, req.campaign_id, team_id)
-
-
-async def _refuse_by_rules(
-    user: CurrentUser, ip: str | None, team_id: uuid.UUID, question: str, decision: RequestClass, started: float
-) -> AskResponse:
-    """FR11 + FR28 without any model call. The refusal still counts towards FR12, so the
-    limit cannot be dodged by probing the boundary with many rephrased requests."""
-    explanation = refusal_explanation(decision.category)
-    async with _scope(user, ip) as s:
-        team, campaign = await _coach_team(s, team_id)
-        row = await _reserve(
-            s, team, campaign,
-            mode=CoachMode.ASK.value, question=question, input_sha256=_sha256(question),
-            status=CoachStatus.REFUSED.value, error=None,
-            refusal_category=decision.category, refusal_message=explanation.message,
-            answer={"request_type": decision.category, "classified_by": "rules", "rule": decision.matched_rule},
-            model_provider=RULES_PROVIDER, model_name=RULES_MODEL, prompt_version=RULES_VERSION,
-            latency_ms=_elapsed_ms(started),
-        )
-        await s.session.refresh(row, ["created_at"])
-        return await _ask_response(s, row, campaign.id, team.id)
-
-
-async def session_history(s: Scope, team_id: uuid.UUID, *, limit: int, offset: int) -> CoachSessionList:
-    """The team's own Coach history, newest first: kept hints only, plus how many were
-    withheld. Lecturers cannot read this (formative privacy, FR6); they use usage()."""
-    await require_team_member(s, team_id)
-    total = (
-        await s.session.execute(select(func.count(CoachSession.id)).where(CoachSession.team_id == team_id))
-    ).scalar_one()
-    rows = list(
-        (
-            await s.session.execute(
-                select(CoachSession)
-                .where(CoachSession.team_id == team_id)
-                .order_by(CoachSession.created_at.desc(), CoachSession.id.desc())
-                .limit(limit)
-                .offset(offset)
-            )
-        ).scalars()
-    )
+async def _sessions_out(s: Scope, rows: Sequence[CoachSession]) -> list[CoachSessionOut]:
+    """Sessions with their KEPT hints (withheld ones are only counted, SPEC 4.8)."""
     hints_by_session: dict[uuid.UUID, list[CoachHint]] = {row.id: [] for row in rows}
     hint_rows = await s.session.execute(
         select(CoachHint)
@@ -796,34 +654,289 @@ async def session_history(s: Scope, team_id: uuid.UUID, *, limit: int, offset: i
             )
         )
     }
-    now: datetime = (await s.session.execute(select(func.now()))).scalar_one()
-
-    out: list[CoachSessionOut] = []
-    for row in rows:
-        status, error = _display_status(row, now)
-        items = [
-            _hint_out(h, *criteria.get(h.criterion_id, ("?", "Unknown criterion")))
-            for h in hints_by_session[row.id]
-            if h.criterion_id is not None
-        ]
-        extra = _ask_fields(row) if row.mode == CoachMode.ASK.value else {}
-        out.append(
-            CoachSessionOut(
-                id=row.id,
-                mode=row.mode,  # type: ignore[arg-type]
-                status=status,  # type: ignore[arg-type]
-                created_at=row.created_at,
-                question=row.question,
-                items=items,
-                withheld=row.items_filtered if row.status == CoachStatus.COMPLETED.value else 0,
-                error=error,
-                model=_model_info(row.model_provider, row.model_name),
-                prompt_version=row.prompt_version,
-                latency_ms=row.latency_ms,
-                **{k: v for k, v in extra.items() if k != "withheld"},
-            )
+    now = await _db_now(s.session)
+    return [
+        _session_out(
+            row,
+            [
+                _hint_out(h, *criteria.get(h.criterion_id, ("?", "Unknown criterion")))
+                for h in hints_by_session[row.id]
+                if h.criterion_id is not None
+            ],
+            now,
         )
-    return CoachSessionList(sessions=out, total=total)
+        for row in rows
+    ]
+
+
+async def _accepted(s: Scope, row: CoachSession, campaign: Campaign) -> CoachRequestOut:
+    """The answer to the POST: the session as it is now, plus the team's allowance."""
+    await s.session.refresh(row)  # server defaults (created_at) and every column, loaded once
+    out = (await _sessions_out(s, [row]))[0]
+    limits = await _team_limits(s.session, campaign, row.team_id)
+    return CoachRequestOut.model_validate({**out.model_dump(), "limits": limits.model_dump()})
+
+
+async def _enqueue(s: Scope, row: CoachSession) -> None:
+    """Queue the worker job. The payload holds identifiers only (jobs are not tenant-scoped)."""
+    await enqueue(
+        s.session,
+        JobKind.COACH_REQUEST,
+        {"session_id": row.id, "user_id": s.user.id, "role": s.user.role},
+        campaign_id=row.campaign_id,
+        owner_lecturer_id=row.owner_lecturer_id,
+        max_attempts=COACH_JOB_ATTEMPTS,
+    )
+
+
+async def _db_now(session: AsyncSession) -> datetime:
+    return (await session.execute(select(func.now()))).scalar_one()  # type: ignore[no-any-return]
+
+
+def _waited_ms(created_at: datetime, now: datetime) -> int:
+    """NFR10: how long the student waited, from the request to the stored answer."""
+    return max(0, int((now - created_at).total_seconds() * 1000))
+
+
+# =============================================================================
+# Public API (web requests)
+# =============================================================================
+async def review(user: CurrentUser, ip: str | None, team_id: uuid.UUID, draft_text: str | None) -> CoachRequestOut:
+    """'Check my draft' (FR9): one gap flag per rubric criterion, never drafted text.
+    Returns the reserved session `in_progress`; the worker answers it (run_request)."""
+    spec = _coach_spec()
+    async with _scope(user, ip) as s:
+        team, campaign = await _coach_team(s, team_id)
+        await _load_rubric(s, campaign.id)  # RUBRIC_NOT_CONFIRMED now, not a failed job later
+        draft = await _load_draft(s, team.id, draft_text)
+        row = await _reserve(
+            s, team, campaign, mode=CoachMode.REVIEW.value, submission_id=draft.submission_id,
+            input_sha256=_sha256(draft.text), neutralised_passages=draft.neutralised,
+            pending_input=draft.text if draft.source == "draft" else None, **_engine(spec),
+        )
+        await _enqueue(s, row)
+        return await _accepted(s, row, campaign)
+
+
+async def ask(user: CurrentUser, ip: str | None, team_id: uuid.UUID, question: str) -> CoachRequestOut:
+    """'Explain a requirement' (FR10). Prohibited requests are refused with the FR28
+    explanation: by the rules at once (no model call), or later by the model's own
+    classification in the worker."""
+    started = time.perf_counter()
+    decision = classify_request(question)
+    spec = _coach_spec()
+    async with _scope(user, ip) as s:
+        team, campaign = await _coach_team(s, team_id)
+        if not decision.allowed:
+            # FR11 + FR28 without any model call. The refusal still counts towards FR12, so
+            # the limit cannot be dodged by probing the boundary with rephrased requests.
+            explanation = refusal_explanation(decision.category)
+            row = await _reserve(
+                s, team, campaign,
+                mode=CoachMode.ASK.value, question=question, input_sha256=_sha256(question),
+                status=CoachStatus.REFUSED.value, error=None,
+                refusal_category=decision.category, refusal_message=explanation.message,
+                answer={"request_type": decision.category, "classified_by": "rules", "rule": decision.matched_rule},
+                model_provider=RULES_PROVIDER, model_name=RULES_MODEL, prompt_version=RULES_VERSION,
+                latency_ms=_elapsed_ms(started),
+            )
+            return await _accepted(s, row, campaign)
+        await _load_rubric(s, campaign.id)
+        row = await _reserve(
+            s, team, campaign, mode=CoachMode.ASK.value, question=question, input_sha256=_sha256(question),
+            **_engine(spec),
+        )
+        await _enqueue(s, row)
+        return await _accepted(s, row, campaign)
+
+
+async def get_session(s: Scope, team_id: uuid.UUID, session_id: uuid.UUID) -> CoachSessionOut:
+    """One request of the team, for the browser to poll while it is in_progress."""
+    await require_team_member(s, team_id)
+    row = await s.session.get(CoachSession, session_id)
+    if row is None or row.team_id != team_id:
+        raise NotFound("This Coach request was not found.")
+    return (await _sessions_out(s, [row]))[0]
+
+
+async def session_history(s: Scope, team_id: uuid.UUID, *, limit: int, offset: int) -> CoachSessionList:
+    """The team's own Coach history, newest first: kept hints only, plus how many were
+    withheld. Lecturers cannot read this (formative privacy, FR6); they use usage()."""
+    await require_team_member(s, team_id)
+    total = (
+        await s.session.execute(select(func.count(CoachSession.id)).where(CoachSession.team_id == team_id))
+    ).scalar_one()
+    rows = list(
+        (
+            await s.session.execute(
+                select(CoachSession)
+                .where(CoachSession.team_id == team_id)
+                .order_by(CoachSession.created_at.desc(), CoachSession.id.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+        ).scalars()
+    )
+    return CoachSessionList(sessions=await _sessions_out(s, rows), total=total)
+
+
+# =============================================================================
+# The worker job (app.worker.handlers: JobKind.COACH_REQUEST)
+# =============================================================================
+@dataclass(frozen=True)
+class _Prepared:
+    req: _Request
+    draft: _Draft | None = None   # review mode
+    question: str | None = None   # ask mode
+
+
+def _job_user(job: JobInfo) -> CurrentUser:
+    """The student who asked. The worker opens the same user_session as the web request
+    did, so row-level security is exactly the same (a student who has left the team in the
+    meantime no longer sees the row, and the job then ends quietly)."""
+    return CurrentUser(
+        id=uuid.UUID(str(job.payload["user_id"])),
+        role=str(job.payload.get("role") or "student"),
+        email="",
+        full_name="",
+        session_id=uuid.UUID(int=0),
+    )
+
+
+async def _draft_of(s: Scope, row: CoachSession) -> _Draft:
+    """The text the student asked about: the pasted draft kept in the row, or the exact
+    proposal version recorded when the request was made."""
+    if row.submission_id is None:
+        if not row.pending_input:
+            raise Conflict("The pasted draft is no longer available. Please paste it again.", code="NO_DRAFT")
+        return _Draft(row.pending_input, "draft", neutralised=row.neutralised_passages or 0)
+    submission = await s.session.get(Submission, row.submission_id)
+    if submission is None or not submission.proposal_text:
+        raise Conflict("Your proposal is no longer available. Upload it again.", code="NO_DRAFT")
+    return _Draft(
+        submission.proposal_text, "proposal", submission.id, submission.version_no, row.neutralised_passages or 0
+    )
+
+
+async def _prepare(s: Scope, row: CoachSession) -> _Prepared:
+    """Step 2: everything the model needs, read in the student's own session (RLS)."""
+    campaign = await load_campaign(s, row.campaign_id)
+    require_status(campaign, COACH_STATES, "use the Pitch Coach")  # locked in the meantime: not answered
+    rubric = await _load_rubric(s, campaign.id)
+    spec = _coach_spec()
+    if row.mode == CoachMode.REVIEW.value:
+        draft = await _draft_of(s, row)
+        queries = [f"{c.title}. {c.descriptor}" for c in rubric.criteria]
+        brief = await _brief_excerpts(s, campaign.id, queries, BRIEF_TOP_K_PER_CRITERION)
+        return _Prepared(_Request(row.id, campaign.id, spec, rubric, brief), draft=draft)
+    question = row.question or ""
+    brief = await _brief_excerpts(s, campaign.id, [question], ASK_BRIEF_TOP_K)
+    return _Prepared(_Request(row.id, campaign.id, spec, rubric, brief), question=question)
+
+
+async def _fail_row(job: JobInfo, session_id: uuid.UUID, message: str) -> None:
+    """Store 'failed' with a plain-English reason (not counted, FR12). Runs in the job's
+    system context (staff rights in this tenant only), so it works even when the student
+    can no longer see the row."""
+    async with tenant_session(job.system_context()) as session:
+        row = await session.get(CoachSession, session_id, with_for_update=True)
+        if row is None or not _running(row):
+            return
+        row.status, row.error = CoachStatus.FAILED.value, message
+        row.latency_ms = _waited_ms(row.created_at, await _db_now(session))
+        row.pending_input = None
+
+
+def _retry_delay(exc: ProviderUnavailable, waits: int) -> float:
+    """What the provider asked for, else 10, 20, 30 s: short, because a student is waiting."""
+    delay = exc.retry_after if exc.retry_after is not None else 10.0 * (waits + 1)
+    return float(min(COACH_RETRY_MAX_S, max(COACH_RETRY_MIN_S, delay)))
+
+
+async def run_request(job: JobInfo) -> JobOutcome:
+    """Answer one reserved Coach request (steps 2-5). Idempotent: a job picked up again
+    after a crash finds the answer stored and ends without calling the model again."""
+    session_id = uuid.UUID(str(job.payload["session_id"]))
+    user = _job_user(job)
+
+    try:  # step 2
+        async with _scope(user, None) as s:
+            row = await s.session.get(CoachSession, session_id)
+            if row is None or not _running(row):
+                return JobOutcome.done("Nothing to do: the request has finished or is no longer visible.")
+            created_at = row.created_at
+            prepared = await _prepare(s, row)
+    except AppError as exc:  # the campaign was locked, or the rubric or the draft has gone
+        await _fail_row(job, session_id, exc.message)
+        return JobOutcome.done(f"Not answered: {exc.message}")
+
+    req = prepared.req
+    review_output: CoachReviewOutput | None = None
+    ask_output: CoachAskOutput | None = None
+    try:  # step 3
+        if prepared.draft is not None:
+            review_output, usage = await _generate_review(req, prepared.draft)
+        else:
+            ask_output, usage = await _generate_ask(req, prepared.question or "")
+    except ProviderUnavailable as exc:
+        async with tenant_session(job.system_context()) as session:
+            now = await _db_now(session)
+        delay = _retry_delay(exc, int(job.progress.get(WAITS) or 0))
+        if now - created_at + timedelta(seconds=delay) >= COACH_GIVE_UP_AFTER:
+            log.warning("coach request %s: gave up waiting for the AI provider: %s", session_id, exc)
+            await _fail_row(job, session_id, _UNAVAILABLE)
+            return JobOutcome.done(f"Gave up waiting for the AI provider: {exc}")
+        log.info("coach request %s: the AI provider is unavailable (%s); trying again in %.0f s", session_id, exc, delay)
+        return JobOutcome.wait(delay, f"The AI provider is unavailable ({exc}). Trying again in {delay:.0f} s.")
+    except ProviderOutputError as exc:
+        log.warning("coach request %s: unusable model output: %s", session_id, exc)
+        await _fail_row(job, session_id, _BAD_OUTPUT)
+        return JobOutcome.done(f"Unusable model output: {exc}")
+    except ProviderError as exc:  # configuration: a rejected key, an unknown model
+        log.error("coach request %s: AI configuration problem: %s", session_id, exc)
+        await _fail_row(job, session_id, _MISCONFIGURED)
+        return JobOutcome.done(f"AI configuration problem: {exc}")
+
+    rubric = req.rubric
+    kept: list[FilterResult] = []
+    rejected: list[FilterResult] = []
+    result: AskFilterResult | None = None
+    if review_output is not None and prepared.draft is not None:  # step 4
+        kept, rejected = filter_review_items(
+            review_output, rubric_canonical_text=rubric.text, criterion_spans=rubric.spans,
+            draft_text=prepared.draft.text, brief_text=req.brief_text,
+        )
+    elif ask_output is not None:
+        result = filter_ask_answer(ask_output, rubric_canonical_text=rubric.text, brief_text=req.brief_text)
+
+    async with _scope(user, None) as s:  # step 5
+        row = await s.session.get(CoachSession, session_id, with_for_update=True)
+        if row is None or not _running(row):
+            return JobOutcome.done("Already answered (or no longer visible).")
+        _complete(row, usage, _waited_ms(row.created_at, await _db_now(s.session)))
+        row.pending_input = None  # a pasted draft is never kept after the answer
+        if result is None:
+            row.items_generated, row.items_filtered = len(kept) + len(rejected), len(rejected)
+            s.session.add_all(_hint_rows(row, rubric, [*kept, *rejected]))
+        else:
+            if result.refused:  # the model classified the request as prohibited (FR11)
+                row.status = CoachStatus.REFUSED.value
+                row.refusal_category = result.output.request_type
+                row.refusal_message = refusal_explanation(result.output.request_type).message
+            row.answer = _answer_record(result, classify_request(prepared.question or ""))
+            row.items_generated, row.items_filtered = 1, 0 if result.ok else 1
+        mode, status = row.mode, row.status
+    log.info("coach request %s (%s) stored: %s", session_id, mode, status)
+    return JobOutcome.done(f"Coach {mode}: {status}.")
+
+
+async def request_failed(job: JobInfo, message: str) -> None:
+    """The job failed for good (it crashed on every attempt): the request must not stay
+    'in progress' until it goes stale."""
+    session_id = job.payload.get("session_id")
+    if session_id:
+        log.error("coach request %s failed for good: %s", session_id, message)
+        await _fail_row(job, uuid.UUID(str(session_id)), _UNEXPECTED)
 
 
 async def team_limits(s: Scope, team_id: uuid.UUID) -> CoachLimits:
@@ -892,9 +1005,13 @@ async def usage(s: Scope, campaign_id: uuid.UUID) -> CoachUsage:
 
 __all__ = [
     "BRIEF_WHOLE_MAX_CHARS",
+    "COACH_GIVE_UP_AFTER",
     "IN_PROGRESS",
     "ask",
+    "get_session",
+    "request_failed",
     "review",
+    "run_request",
     "session_history",
     "team_limits",
     "usage",

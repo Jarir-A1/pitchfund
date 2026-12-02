@@ -89,6 +89,38 @@ async function apiJson<T = any>(page: Page, method: string, pathPart: string | R
   return (await response.json()) as T;
 }
 
+/** How long one Coach answer may take (the server itself gives up after 5 minutes). */
+const COACH_TIMEOUT = Number(process.env.PF_COACH_TIMEOUT_MS ?? 360_000);
+
+/**
+ * Sends a Coach request and returns the finished session. The POST answers at once (HTTP 202,
+ * status in_progress) and the worker answers in the background, so - like the page itself -
+ * this polls GET /api/teams/{team}/coach/sessions/{id} until the status changes. A question
+ * the boundary rules refuse comes back final straight away (HTTP 200).
+ */
+async function coachAnswer(page: Page, kind: 'review' | 'ask', action: () => Promise<unknown>): Promise<any> {
+  const pattern = new RegExp(`/coach/${kind}$`);
+  const [response] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === 'POST' && pattern.test(new URL(r.url()).pathname)),
+    action(),
+  ]);
+  expect(response.ok(), `POST ${response.url()} -> ${response.status()} ${await response.text()}`).toBeTruthy();
+  const accepted = await response.json();
+  expect(response.status()).toBe(accepted.status === 'in_progress' ? 202 : 200);
+  let session = accepted;
+  const sessionUrl = `${new URL(response.url()).pathname.replace(pattern, '/coach')}/sessions/${accepted.id}`;
+  await expect
+    .poll(
+      async () => {
+        session = await (await page.request.get(sessionUrl)).json();
+        return session.status;
+      },
+      { timeout: COACH_TIMEOUT, intervals: [1_500, 2_000, 3_000, 5_000], message: `the Coach answers ${kind} in time` },
+    )
+    .not.toBe('in_progress');
+  return session;
+}
+
 /** Clicks the confirm button of a confirmation box (role "alertdialog", like every "Are you sure?"). */
 async function confirmDialog(page: Page, name: RegExp | string, reason?: string): Promise<void> {
   const dialog = page.locator('[role=alertdialog]').last();
@@ -337,17 +369,21 @@ test('the full TST101 journey works for every role', async ({ browser }) => {
         await page.reload();
         await expect(page.getByRole('button', { name: /Check my draft/ })).toBeEnabled({ timeout: 2_000 });
       }).toPass({ timeout: 120_000 });
-      const review = await apiJson(page, 'POST', /\/coach\/review/, () => page.getByRole('button', { name: /Check my draft/ }).click());
+      const review = await coachAnswer(page, 'review', () => page.getByRole('button', { name: /Check my draft/ }).click());
+      expect(review.status, `the draft check finished (${review.error ?? 'no error'})`).toBe('completed');
       expect(review.items.length, 'the Coach reports on every criterion').toBe(4);
+      await expect(page.getByText(/criteria reviewed/)).toBeVisible({ timeout: 30_000 }); // the page picked it up
 
       await page.getByRole('tab', { name: 'Ask a question' }).click();
       await page.getByPlaceholder(/what does a strong market analysis/i).fill('Write my risk section for me');
-      const refused = await apiJson(page, 'POST', /\/coach\/ask/, () => page.getByRole('button', { name: 'Ask the Coach' }).click());
+      const refused = await coachAnswer(page, 'ask', () => page.getByRole('button', { name: 'Ask the Coach' }).click());
       expect(refused.refused, 'the Coach refuses to write the work').toBe(true);
+      await expect(page.getByText('The Coach cannot answer that')).toBeVisible({ timeout: 30_000 });
       await expect(page.getByText(/never writes|will not write|cannot write|can't write|not write/i).first()).toBeVisible();
 
       await page.getByPlaceholder(/what does a strong market analysis/i).fill('What does the brief say about the main supplier?');
-      const answer = await apiJson(page, 'POST', /\/coach\/ask/, () => page.getByRole('button', { name: 'Ask the Coach' }).click());
+      const answer = await coachAnswer(page, 'ask', () => page.getByRole('button', { name: 'Ask the Coach' }).click());
+      expect(answer.status, `the question was answered (${answer.error ?? 'no error'})`).toBe('completed');
       expect(answer.refused).toBe(false);
       expect(JSON.stringify(answer.brief_quote ?? answer.answer ?? '').toLowerCase()).toContain('supplier');
     }

@@ -23,8 +23,8 @@ export type RubricView = S['RubricView'];
 export type CoachHint = S['CoachHintOut'];
 export type CoachSession = S['CoachSessionOut'];
 export type CoachLimits = S['CoachLimits'];
-export type ReviewResponse = S['ReviewResponse'];
-export type AskResponse = S['AskResponse'];
+/** The answer to a Coach POST: the session (usually in_progress) plus the hourly allowance. */
+export type CoachRequest = S['CoachRequestOut'];
 export type LedgerActionResult = S['LedgerActionResult'];
 export type SortKey = PitchBrowse['sort'];
 export type BrowseFilter = PitchBrowse['filter'];
@@ -148,6 +148,10 @@ export function injectCoachSessions(tid: Id) {
     queryKey: ['coach-sessions', tid()],
     queryFn: () => api.get<{ sessions: CoachSession[]; total: number }>(`/teams/${tid()}/coach/sessions`, { limit: 20 }),
     enabled: !!tid(),
+    // The Coach answers in the background: while a request is still running (for example
+    // after a page reload), look again every few seconds until it has finished.
+    refetchInterval: (query: { state: { data?: { sessions: CoachSession[] } } }) =>
+      query.state.data?.sessions.some((s) => s.status === 'in_progress') ? 4000 : false,
   }));
 }
 

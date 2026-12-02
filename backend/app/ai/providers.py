@@ -87,6 +87,11 @@ _THINK_RE = re.compile(r"<think>.*?(?:</think>|$)", re.DOTALL | re.IGNORECASE)
 DEFAULT_MAX_TOKENS = 4000
 INTERACTIVE_SDK_RETRIES = 1
 BACKGROUND_SDK_RETRIES = 2
+# The Coach with a fallback model (FallbackClient.fallback_when_busy): how long one try of the
+# primary may take before the fallback answers instead, and how long the Coach then keeps
+# using the fallback before it tries the busy primary again.
+COACH_PRIMARY_TIMEOUT_S = 45.0
+BUSY_COOLDOWN_S = 300.0
 # An interactive call waits at most this long for a pacing slot before answering "busy".
 INTERACTIVE_MAX_PACING_WAIT_S = 10.0
 # The smallest answer budget the pacing wrapper will shrink max_tokens to (see PacedClient).
@@ -198,7 +203,8 @@ class _Learned:
     Kept per PROCESS, not per client object: clients are created per event loop (see
     get_client) and a web request may run in its own short-lived loop, so a per-client flag
     would make every request pay the same failed call again. Only clear capability answers
-    are stored here - never the outcome of one bad generation."""
+    are stored here - never the outcome of one bad generation - plus, for the Coach, the
+    time until which a busy primary model is left to rest (FallbackClient)."""
 
     def __init__(self) -> None:
         self._values: dict[tuple[str, ...], Any] = {}
@@ -908,16 +914,27 @@ class BedrockClient:
 # Fallback wrapper: switches to the fallback model if the primary model disappears
 # =============================================================================
 class FallbackClient:
-    """Wraps a primary and a fallback client. Only when the primary model is unknown or
-    retired (ProviderModelNotFound: HTTP 404, model_not_found, "decommissioned") do this
-    and every later call go to the fallback (set AI_*_FALLBACK_MODEL). Any other error -
-    "maximum context length", "Request too large for model", a bad key - is passed on,
-    because another model would not fix it. The response names the model that actually
-    answered, so runs and coach sessions record it (NFR13)."""
+    """Wraps a primary and a fallback client. When the primary model is unknown or retired
+    (ProviderModelNotFound: HTTP 404, model_not_found, "decommissioned"), this and every
+    later call go to the fallback (set AI_*_FALLBACK_MODEL). A bad key, "maximum context
+    length" and the like are passed on, because another model would not fix them.
 
-    def __init__(self, primary: LLMClient, fallback: LLMClient) -> None:
+    `fallback_when_busy` (the Coach only): when the primary is overloaded or out of quota
+    for the moment (ProviderUnavailable, e.g. Gemini's "503 UNAVAILABLE: the model is
+    overloaded" or "504 DEADLINE_EXCEEDED"), the request is answered by the lighter fallback
+    model, and for BUSY_COOLDOWN_S the Coach goes to the fallback first (process-wide), so
+    each student does not wait for the same timeout again; after that the primary is tried
+    again. Free-tier models are often overloaded at busy hours. The Judge never does this:
+    one judging run must be scored by one model (consistency, FR24), so it waits for its
+    own model.
+
+    The response names the model that actually answered, so runs and coach sessions
+    record it (NFR13)."""
+
+    def __init__(self, primary: LLMClient, fallback: LLMClient, *, fallback_when_busy: bool = False) -> None:
         self.primary = primary
         self.fallback = fallback
+        self.fallback_when_busy = fallback_when_busy
 
     # A retired model is retired for the whole process (_Learned), not just for this object.
     @property
@@ -949,15 +966,39 @@ class FallbackClient:
     def supports_temperature(self) -> bool:
         return self.active.supports_temperature
 
+    @property
+    def _busy_key(self) -> tuple[str, ...]:
+        return ("busy_until", self.primary.provider, self.primary.model)
+
+    def _primary_resting(self) -> bool:
+        return self.fallback_when_busy and time.monotonic() < float(_LEARNED.get(self._busy_key, 0.0))
+
     async def generate_json(self, **kwargs: Any) -> LLMResponse:
         if self._use_fallback:
             return self._mark(await self.fallback.generate_json(**kwargs))
+        if self._primary_resting():
+            try:
+                return self._mark(await self.fallback.generate_json(**kwargs))
+            except ProviderUnavailable:
+                pass  # the fallback is busy as well: try the primary after all
         try:
             return await self.primary.generate_json(**kwargs)
         except ProviderModelNotFound as exc:
             log.warning("primary model %s unavailable (%s); switching to fallback %s", self.primary.model, exc, self.fallback.model)
             self._use_fallback = True
             return self._mark(await self.fallback.generate_json(**kwargs))
+        except ProviderUnavailable as busy:
+            if not self.fallback_when_busy:
+                raise
+            _LEARNED.set(self._busy_key, time.monotonic() + BUSY_COOLDOWN_S)
+            log.warning(
+                "primary model %s is busy (%s); %s answers for the next %.0f minutes",
+                self.primary.model, busy, self.fallback.model, BUSY_COOLDOWN_S / 60,
+            )
+            try:
+                return self._mark(await self.fallback.generate_json(**kwargs))
+            except ProviderUnavailable:
+                raise busy from None  # both busy: the caller waits for the primary (and its Retry-After)
 
     @staticmethod
     def _mark(response: LLMResponse) -> LLMResponse:
@@ -1038,9 +1079,13 @@ class PacedClient:
 # =============================================================================
 # Factory
 # =============================================================================
-def _build(provider: str, model: str, *, interactive: bool) -> LLMClient:
+def _build(provider: str, model: str, *, interactive: bool, quick: bool = False) -> LLMClient:
+    """`quick`: the Coach's primary model when a fallback stands by - one short try (at most
+    COACH_PRIMARY_TIMEOUT_S, no SDK retries), because the fallback is the retry."""
     timeout = settings.ai_interactive_timeout_s if interactive else settings.ai_request_timeout_s
     retries = INTERACTIVE_SDK_RETRIES if interactive else BACKGROUND_SDK_RETRIES
+    if quick:
+        timeout, retries = min(timeout, COACH_PRIMARY_TIMEOUT_S), 0
     if provider == "anthropic":
         return AnthropicClient(model, settings.anthropic_api_key or "", timeout, retries)
     if provider == "openai":
@@ -1055,9 +1100,14 @@ def _build(provider: str, model: str, *, interactive: bool) -> LLMClient:
 
 
 def _new_client(spec: ModelSpec, interactive: bool) -> PacedClient:
-    primary = _build(spec.provider, spec.model, interactive=interactive)
+    busy_fallback = spec.role == "coach" and bool(spec.fallback_model)  # never the Judge: one run, one model
+    primary = _build(spec.provider, spec.model, interactive=interactive, quick=busy_fallback)
     inner: LLMClient = (
-        FallbackClient(primary, _build(spec.provider, spec.fallback_model, interactive=interactive))
+        FallbackClient(
+            primary,
+            _build(spec.provider, spec.fallback_model, interactive=interactive),
+            fallback_when_busy=busy_fallback,
+        )
         if spec.fallback_model
         else primary
     )
