@@ -276,7 +276,7 @@ export class EmailOutboxCard {
                     ? 'No AI keys are configured, so the built-in Coach and Judge are in use. They follow the same rules (quoted evidence, hints only) with simple heuristics. '
                     : 'One role uses the built-in offline model. '
                 }}
-                Add API keys to the server's .env file (or the hosting dashboard) and restart to use the paid or free models. The setup guide explains each preset.
+                Add API keys and restart to use the paid or free models: on AWS with set-secret.ps1 and then deploy.ps1 -SkipBuild, on a laptop in the .env file. The setup guide explains each preset.
               </pf-notice>
             } @else if (!d.ai.same_family) {
               <pf-notice tone="success" title="Coach and Judge use different model families.">This meets the independence rule (NFR3).</pf-notice>

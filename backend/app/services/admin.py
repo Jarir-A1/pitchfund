@@ -302,7 +302,7 @@ def deployment_warnings() -> list[str]:
     if weak_secret_key(settings.secret_key):
         warnings.append(
             f"SECRET_KEY is a placeholder or shorter than {MIN_SECRET_KEY_LENGTH} characters. "
-            "Set a long random value (deploy/configure.sh makes one)."
+            "Set a long random value (on AWS deploy.ps1 makes one; on another server deploy/configure.sh)."
         )
     if not settings.cookie_secure:
         warnings.append("COOKIE_SECURE is off: the session cookie could travel over plain HTTP.")
