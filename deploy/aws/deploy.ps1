@@ -295,6 +295,9 @@ if (-not $online) { Fail "The server is not online in Systems Manager. Check EC2
 $commands = @(
   "set -e",
   "export PATH=`$PATH:/snap/bin",
+  # A new server is reachable through Systems Manager before its first-boot set-up has
+  # installed the AWS CLI and Docker: say NOT_READY (the loop below waits and tries again).
+  "if [ ! -f /opt/pitchfund/.bootstrapped ]; then echo 'NOT_READY: the server is still being prepared after its first boot.'; exit 3; fi",
   "aws s3 cp s3://$bucket/$bundleKey /tmp/pitchfund-bundle.tar.gz --region $Region --only-show-errors",
   "mkdir -p /opt/pitchfund",
   "tar -xzf /tmp/pitchfund-bundle.tar.gz -C /opt/pitchfund",
