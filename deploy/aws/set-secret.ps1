@@ -52,7 +52,9 @@ if ($FromEnvFile) {
   if ($Name -match "PASSWORD") {
     $again = Read-Hidden "Type it again to confirm"
     if ($again -ne $value) { Write-Host "The two entries are different; nothing was stored. Please run it again." -ForegroundColor Red; exit 1 }
-    if ($value.Length -lt 8 -or $value -notmatch "[A-Za-z]" -or $value -notmatch "[0-9]") {
+    # The administrator's password follows PitchFund's own password rule. Other passwords
+    # (for example SMTP_PASSWORD, a Gmail App Password of 16 letters) are someone else's format.
+    if ($Name -eq "BOOTSTRAP_ADMIN_PASSWORD" -and ($value.Length -lt 8 -or $value -notmatch "[A-Za-z]" -or $value -notmatch "[0-9]")) {
       Write-Host "Use at least 8 characters with letters and numbers; nothing was stored." -ForegroundColor Red; exit 1
     }
   }

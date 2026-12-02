@@ -10,6 +10,14 @@
 
 Every invocation runs its own event loop (asyncio.run), and the database engine uses
 NullPool (app/db/session.py), so no connection is kept between invocations.
+
+Still to do when the project moves to Lambda (the "certain changes"; see the deployment
+guide, section 5.3): the API function can use this image as it is (the Web Adapter starts
+gunicorn). The three functions below need the AWS Lambda runtime interface client
+(`awslambdaric`, command `python -m awslambdaric app.lambda_handlers.sqs_handler`) in an
+image WITHOUT the Web Adapter (a second Dockerfile target that skips the
+/opt/extensions/lambda-adapter copy), because the adapter would otherwise wait for a web
+server that these functions do not start.
 """
 
 from __future__ import annotations

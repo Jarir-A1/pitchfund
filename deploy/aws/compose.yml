@@ -50,8 +50,9 @@ services:
     oom_score_adj: -500
     logging: *logging
 
-  # The Flask API (gunicorn). One process with threads keeps memory low on a 1 GiB server;
-  # it never loads the embedding model (only the worker does).
+  # The Flask API (gunicorn). One process with threads keeps memory low on a 1 GiB server.
+  # The Pitch Coach and the AI Judge run in the worker; the API loads the embedding model only
+  # when a lecturer uploads a rubric or a brief (to index it).
   backend:
     image: ${PF_REGISTRY:?}/${PF_PROJECT:-pitchfund}/backend:${IMAGE_TAG:?}
     command: ["api"]
@@ -59,7 +60,9 @@ services:
     env_file:
       - .env
     environment: &backend-env
-      DATABASE_URL: postgresql+asyncpg://pitchfund:${POSTGRES_PASSWORD}@db:5432/pitchfund
+      # The database container below, unless DATABASE_URL is set in Parameter Store (for example
+      # Amazon RDS when the project grows; the db service can then be removed).
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://pitchfund:${POSTGRES_PASSWORD}@db:5432/pitchfund}
       ENVIRONMENT: production
       LOG_JSON: "true"
       RUN_WORKER_IN_PROCESS: "false"

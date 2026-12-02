@@ -8,6 +8,10 @@
       .\deploy\aws\deploy.ps1 -CreateStack    first create (or update) the AWS resources too
       .\deploy\aws\deploy.ps1 -SkipBuild      redeploy the last version (after changing settings)
 
+  -CreateStack on an existing stack previews the update first. When it would REPLACE the server
+  (another -InstanceType, or a newer Ubuntu image), the server's disk and database would be lost,
+  so the script stops; after a backup, run it with -AllowServerReplacement and then restore.
+
   Before the first run:
     1. Docker Desktop is running, and the AWS CLI v2 is signed in:  aws login
     2. The CloudFormation stack exists (AWS console, or -CreateStack).
@@ -28,6 +32,7 @@ param(
   [switch]$CreateStack,
   [ValidateSet("t3.micro", "t3.small", "t3.medium", "t3a.micro", "t3a.small", "t3a.medium", "c7i-flex.large", "m7i-flex.large")]
   [string]$InstanceType = "t3.micro",
+  [switch]$AllowServerReplacement,
   [switch]$SkipBuild,
   [string]$Tag
 )
@@ -124,10 +129,49 @@ if ($CreateStack) {
     if ($prefixList -eq "None") { $prefixList = "" }
   } catch { $prefixList = "" }
   if ($prefixList) { Write-Host "Only CloudFront may reach the server (prefix list $prefixList)." }
-  Run "The stack could not be created. Open CloudFormation -> $StackName -> Events to see why." {
-    & $AwsCli cloudformation deploy --template-file $Template --stack-name $StackName --region $Region `
-      --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset `
-      --parameter-overrides "InstanceType=$InstanceType" "CloudFrontPrefixListId=$prefixList"
+
+  $exists = $true
+  try { Invoke-Aws cloudformation describe-stacks --stack-name $StackName --query "Stacks[0].StackStatus" --output text | Out-Null }
+  catch { $exists = $false }
+  # An existing stack keeps its current server size unless -InstanceType is given on purpose
+  # (parameters that are not passed keep their current values).
+  $overrides = @("CloudFrontPrefixListId=$prefixList")
+  if (-not $exists -or $PSBoundParameters.ContainsKey("InstanceType")) { $overrides += "InstanceType=$InstanceType" }
+
+  if (-not $exists) {
+    Run "The stack could not be created. Open CloudFormation -> $StackName -> Events to see why." {
+      & $AwsCli cloudformation deploy --template-file $Template --stack-name $StackName --region $Region `
+        --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset --parameter-overrides @overrides
+    }
+  } else {
+    # Preview the update as a change set first. Some changes (another instance size, a newer
+    # Ubuntu image published since the last update) REPLACE the server, and the new server
+    # starts with an empty disk: the database on it would be lost. Such an update only goes
+    # ahead with -AllowServerReplacement, after a backup.
+    try {
+      $preview = Invoke-Aws cloudformation deploy --template-file $Template --stack-name $StackName `
+        --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset --no-execute-changeset --parameter-overrides @overrides
+    } catch { Fail "The stack update could not be prepared: $($_.Exception.Message)" }
+    $changeSet = [regex]::Match($preview, "arn:aws[\w-]*:cloudformation:\S+:changeSet/\S+").Value
+    if (-not $changeSet) {
+      Write-Host "The stack is already up to date."
+    } else {
+      $replaced = Invoke-Aws cloudformation describe-change-set --change-set-name $changeSet `
+        --query "Changes[?ResourceChange.ResourceType=='AWS::EC2::Instance' && ResourceChange.Replacement!='False'].ResourceChange.LogicalResourceId" --output text
+      if ($replaced -and $replaced -ne "None" -and -not $AllowServerReplacement) {
+        Invoke-Aws cloudformation delete-change-set --change-set-name $changeSet | Out-Null
+        Fail ("This update would REPLACE the server ($replaced), for example because of a new instance size or a " +
+          "newer Ubuntu image. The new server starts with an empty disk, so the database would be lost. Nothing was " +
+          "changed. To go ahead: make a backup (Session Manager: sudo /opt/pitchfund/server/backup.sh), run this again " +
+          "with -AllowServerReplacement, then restore the backup with server/restore.sh. See the guide, section 4.15.")
+      }
+      if ($replaced -and $replaced -ne "None") { Write-Host "The server will be replaced (-AllowServerReplacement)." -ForegroundColor Yellow }
+      Write-Host "Applying the change set..."
+      Invoke-Aws cloudformation execute-change-set --change-set-name $changeSet | Out-Null
+      Run "The stack update failed. Open CloudFormation -> $StackName -> Events to see why." {
+        & $AwsCli cloudformation wait stack-update-complete --stack-name $StackName --region $Region
+      }
+    }
   }
 }
 
