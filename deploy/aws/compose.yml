@@ -51,8 +51,8 @@ services:
     logging: *logging
 
   # The Flask API (gunicorn). One process with threads keeps memory low on a 1 GiB server.
-  # The Pitch Coach and the AI Judge run in the worker; the API loads the embedding model only
-  # when a lecturer uploads a rubric or a brief (to index it).
+  # It never loads the embedding model (about 250 MB): the Pitch Coach, the AI Judge and all
+  # vectors (proposals, and the rubric and brief chunks the API stores) are made by the worker.
   backend:
     image: ${PF_REGISTRY:?}/${PF_PROJECT:-pitchfund}/backend:${IMAGE_TAG:?}
     command: ["api"]
@@ -73,8 +73,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    # A hard ceiling: a runaway request restarts the API, not the whole server. Measured peak
-    # in a full test journey: 365 MiB (one gunicorn process with the embedding model loaded).
+    # A hard ceiling: a runaway request restarts the API, not the whole server. Without the
+    # embedding model one gunicorn process uses about 150 MiB (365 MiB when it still loaded it).
     mem_limit: 480m
     logging: *logging
 

@@ -55,6 +55,12 @@ import httpx  # noqa: E402
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
 
+from app.rag import embeddings as _embeddings  # noqa: E402
+
+# The suite computes vectors inline, like the worker (tests that need the API's deferred
+# path switch this off: tests/test_deferred_embeddings.py).
+_embeddings.enable_local_model()
+
 ADMIN_DSN = f"postgresql://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/postgres"
 TEST_DSN = f"postgresql://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{TEST_DB}"
 

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -35,10 +36,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, InvalidState
 from app.core.storage import get_storage, make_key
-from app.db.enums import ParseMethod, ProcessingStatus, RubricStatus, SourceType
+from app.db.enums import JobKind, ParseMethod, ProcessingStatus, RubricStatus, SourceType
 from app.db.models import Brief, Campaign, DocumentChunk, Rubric, RubricCriterion, Submission
 from app.rag.chunking import Chunk, chunk_brief, chunk_proposal, chunk_rubric
-from app.rag.embeddings import embed_passages, model_name
+from app.rag.embeddings import embed_passages, local_model_enabled, model_name
 from app.rag.extract import extract_document
 from app.rag.rubric_parser import (
     ParsedCriterion,
@@ -50,6 +51,7 @@ from app.rag.rubric_parser import (
 )
 from app.rag.sanitize import sanitize_text
 from app.rag.text import normalize_text, word_count
+from app.worker.queue import enqueue
 
 MAX_CRITERIA = 30
 MAX_SCORE_LIMIT = 1000
@@ -73,7 +75,11 @@ async def _embedded_chunks(
     source_id: uuid.UUID,
     criterion_ids: dict[str, uuid.UUID] | None = None,
 ) -> list[DocumentChunk]:
-    vectors = await embed_passages([chunk.text for chunk in chunks])
+    # In the worker the vectors are computed here. In the API process (which never loads the
+    # embedding model) they stay empty and queue_missing_embeddings() asks the worker for them.
+    vectors: list[list[float] | None] = (
+        list(await embed_passages([chunk.text for chunk in chunks])) if local_model_enabled() else [None] * len(chunks)
+    )
     return [
         DocumentChunk(
             owner_lecturer_id=owner_lecturer_id,
@@ -88,10 +94,50 @@ async def _embedded_chunks(
             char_end=chunk.char_end,
             token_count=chunk.token_count,
             embedding=vector,
-            embedding_model=model_name(),
+            embedding_model=model_name() if vector is not None else None,
         )
         for chunk, vector in zip(chunks, vectors, strict=True)
     ]
+
+
+async def queue_missing_embeddings(
+    session: AsyncSession, rows: Sequence[DocumentChunk], *, campaign_id: uuid.UUID, owner_lecturer_id: uuid.UUID
+) -> int:
+    """Chunks stored without vectors: one `embed_chunks` job per source for the worker (a few
+    seconds later). Until then retrieval still finds them by keywords (hybrid search), and
+    vector search skips them (embedding IS NULL). Returns how many jobs were queued."""
+    sources = sorted({row.source_id for row in rows if row.embedding is None}, key=str)
+    for source_id in sources:
+        await enqueue(
+            session, JobKind.EMBED_CHUNKS, {"source_id": source_id},
+            campaign_id=campaign_id, owner_lecturer_id=owner_lecturer_id, max_attempts=5,
+        )
+    return len(sources)
+
+
+async def embed_missing_chunks(session: AsyncSession, source_ids: Sequence[uuid.UUID]) -> int:
+    """Compute the vectors still missing for these sources (the worker: the `embed_chunks`
+    job, and the Judge before it scores, so retrieval never depends on job order). Rows
+    another worker is embedding right now are skipped. Returns how many were embedded."""
+    if not source_ids:
+        return 0
+    rows = list(
+        (
+            await session.execute(
+                select(DocumentChunk)
+                .where(DocumentChunk.source_id.in_(list(source_ids)), DocumentChunk.embedding.is_(None))
+                .order_by(DocumentChunk.source_id, DocumentChunk.chunk_index)
+                .with_for_update(skip_locked=True)
+            )
+        ).scalars()
+    )
+    if not rows:
+        return 0
+    vectors = await embed_passages([row.content_text for row in rows])
+    for row, vector in zip(rows, vectors, strict=True):
+        row.embedding, row.embedding_model = vector, model_name()
+    await session.flush()
+    return len(rows)
 
 
 async def _extract(data: bytes, filename: str, mime: str | None) -> Any:
@@ -343,6 +389,9 @@ async def confirm_rubric(session: AsyncSession, rubric: Rubric, *, confirmed_by:
     )
     session.add_all(rows)
     await session.flush()
+    await queue_missing_embeddings(
+        session, rows, campaign_id=rubric.campaign_id, owner_lecturer_id=rubric.owner_lecturer_id
+    )
     return rubric
 
 
@@ -437,6 +486,9 @@ async def _create_brief(
     )
     session.add_all(rows)
     await session.flush()
+    await queue_missing_embeddings(
+        session, rows, campaign_id=campaign.id, owner_lecturer_id=campaign.owner_lecturer_id
+    )
     return brief
 
 
@@ -491,6 +543,9 @@ async def ingest_proposal(
     }
     session.add_all(rows)
     await session.flush()
+    await queue_missing_embeddings(  # nothing to queue in the worker, which embeds at once
+        session, rows, campaign_id=submission.campaign_id, owner_lecturer_id=submission.owner_lecturer_id
+    )
     return submission
 
 
@@ -526,12 +581,14 @@ __all__ = [
     "advisory_lock",
     "confirm_rubric",
     "copy_proposal_chunks",
+    "embed_missing_chunks",
     "ingest_brief_text",
     "ingest_brief_upload",
     "ingest_proposal",
     "ingest_rubric_text",
     "ingest_rubric_upload",
     "load_criteria",
+    "queue_missing_embeddings",
     "replace_criteria",
     "validate_criteria",
 ]

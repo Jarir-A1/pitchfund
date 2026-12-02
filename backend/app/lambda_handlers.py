@@ -58,6 +58,9 @@ def sqs_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
     elsewhere or not due yet changes nothing; the job's outcome (including a retry) is kept
     in the jobs table, so every message is acknowledged (no batch item failures)."""
     setup_logging()
+    from app.rag import embeddings
+
+    embeddings.enable_local_model()  # the jobs function plays the worker: it makes the vectors
     records = event.get("Records") or []
     job_ids = [job_id for job_id in (_job_id(record) for record in records) if job_id is not None]
     if len(job_ids) != len(records):
