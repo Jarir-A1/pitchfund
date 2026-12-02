@@ -407,7 +407,8 @@ Resources:
             CustomOriginConfig:
               HTTPPort: 80
               OriginProtocolPolicy: http-only
-              # The Pitch Coach answers within 45 s; 60 s leaves room for slow networks.
+              # Every API request answers within seconds (the Pitch Coach and the AI Judge run as
+              # background jobs); 60 s is a safety margin for a busy server.
               OriginReadTimeout: 60
               OriginKeepaliveTimeout: 60
             OriginCustomHeaders:
@@ -431,7 +432,8 @@ Resources:
             ViewerProtocolPolicy: https-only
             AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
             CachedMethods: [GET, HEAD]
-            # Not compressed, so live updates (Server-Sent Events) flow at once.
+            # Not compressed: API answers are small JSON documents (live updates are short
+            # polls of /api/campaigns/<id>/pulse), so compressing them gains little.
             Compress: false
             CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
             OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # Managed-AllViewerExceptHostHeader

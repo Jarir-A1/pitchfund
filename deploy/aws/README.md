@@ -50,7 +50,7 @@ aws login                                                     # sign in the AWS 
 | Shell on the server | EC2 console -> instance -> Connect -> Session Manager, then `sudo -i; cd /opt/pitchfund` |
 | Logs | `docker compose logs -f backend` (in that shell) |
 | Backup now / restore | `server/backup.sh` / `server/restore.sh <key>` |
-| Bigger server | Update the stack with a new `InstanceType` (the server restarts, data stays) |
+| Bigger server | `deploy.ps1 -CreateStack -InstanceType t3.small`: this REPLACES the server (new empty disk), so back up first, add `-AllowServerReplacement`, then restore |
 | Stop paying for it | Delete the stack. The S3 bucket is kept on purpose: empty and delete it by hand. |
 
 ## Scaling up later

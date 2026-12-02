@@ -2,7 +2,7 @@
 #
 # Caddy serves the built Angular files and forwards every /api request to the Flask
 # backend. The browser only ever talks to this one origin, so the session cookie stays
-# first-party and the live funding stream (Server-Sent Events) uses the same address.
+# first-party, and the live updates (the page polls /api/campaigns/<id>/pulse) use the same address.
 #
 # Settings, read when the container starts:
 #   BACKEND_INTERNAL_URL  where the API runs        (Docker: http://backend:8000)

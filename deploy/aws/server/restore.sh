@@ -25,8 +25,9 @@ fi
 
 echo "Safety copy of the current database first..."
 /opt/pitchfund/server/backup.sh
-docker compose stop backend
+# Both the API and the worker write to the database: stop both while it is replaced.
+docker compose stop backend worker
 aws s3 cp "s3://$PF_BUCKET/$key" - --region "$PF_REGION" \
   | docker compose exec -T db pg_restore -U pitchfund -d pitchfund --clean --if-exists --no-owner
-docker compose start backend
-echo "Restored $key. The API is starting again."
+docker compose start backend worker
+echo "Restored $key. The API and the worker are starting again."
