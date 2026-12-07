@@ -339,7 +339,7 @@ def _sanitisation_explanation(summary: SanitisationSummary) -> str:
         parts.append(f"{summary.hidden_chars} characters of hidden text (white, tiny or off-page) were dropped")
     what = " and ".join(parts) or "The ingestion filter raised a flag"
     return (
-        f"{what} before any AI model read this proposal (NFR7). Removed text can never count as "
+        f"{what} before any AI model read this proposal. Removed text can never count as "
         "evidence; open the original file if it looks deliberate."
     )
 
@@ -466,8 +466,9 @@ def _wallet_completion(
             excluded_wallets += 1
             excluded_amount += invested[wallet.id]
     explanation = (
-        f"A wallet is complete once it backs at least {campaign.min_distinct_allocations} different teams, or every "
-        "team available to its owner if there are fewer (FR15). "
+        f"A wallet is complete once it backs at least {campaign.min_distinct_allocations} different "
+        f"{'team' if campaign.min_distinct_allocations == 1 else 'teams'}, or every "
+        "team available to its owner if there are fewer. "
     )
     if campaign.exclude_incomplete_wallets:
         explanation += "Money in incomplete wallets does not count towards the funding signal used for scoring."
@@ -551,7 +552,7 @@ def _summary(
             lines.append(f"No Judge evidence in the latest run was flagged for keyword stuffing.{stale}")
     active = wallets.students.active + wallets.investors.active
     complete = wallets.students.complete + wallets.investors.complete
-    line = f"{complete} of {active} active wallets are complete (FR15)."
+    line = f"{complete} of {active} active wallets are complete."
     if wallets.exclude_incomplete_wallets and wallets.excluded_amount:
         line += f" {format_vd(wallets.excluded_amount)} in incomplete wallets does not count towards the funding signal."
     lines.append(line)
@@ -609,7 +610,7 @@ async def integrity_report(s: Scope, campaign_id: uuid.UUID) -> IntegrityReport:
             explanation=(
                 "A pair is flagged when both teams' members invested in each other, the two flows are at least "
                 f"{MIN_SYMMETRY:.0%} symmetric, and the smaller flow is at least {MIN_SHARE:.0%} of the smaller team's "
-                "total investing (FR27). A flag is a prompt to look, not proof of collusion."
+                "total investing. A flag is a prompt to look, not proof of collusion."
             ),
         ),
         graph=_graph(flows, teams, members, incoming, flagged_pairs),

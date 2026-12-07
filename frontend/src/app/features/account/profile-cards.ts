@@ -184,7 +184,7 @@ export class ChangePasswordDialog {
           </div>
         </dl>
         <pf-meter [value]="w.distinct_teams" [max]="w.min_required > 1 ? w.min_required : 1" [tone]="w.complete ? 'funding' : 'primary'" size="sm" label="Teams backed">
-          <span value>Backed <span class="num">{{ num(w.distinct_teams) }}</span> of at least <span class="num">{{ num(w.min_required) }}</span> teams</span>
+          <span value>Backed <span class="num">{{ num(w.distinct_teams) }}</span> {{ w.distinct_teams === 1 ? 'team' : 'teams' }} (at least <span class="num">{{ num(w.min_required) }}</span> needed)</span>
           <span value>{{ w.complete ? 'Complete' : num(w.remaining_to_complete) + ' to go' }}</span>
         </pf-meter>
         <a pfButton size="sm" variant="secondary" [routerLink]="m.role === 'investor' ? '/investor/c/' + m.campaign_id + '/portfolio' : '/student/c/' + m.campaign_id + '/wallet'">
@@ -247,7 +247,7 @@ const RESIDENCY_LABEL: Record<string, string> = {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <pf-card>
-      <pf-card-header title="Fairness check (optional)" description="Help us test whether the AI Judge treats everyone equally.">
+      <pf-card-header title="Fairness study (optional)" description="Supports the check that the AI Judge assesses every group of students equally.">
         <pf-icon-tile icon tone="ai"><svg lucideShieldCheck></svg></pf-icon-tile>
         @if (q.data()?.declared) {
           <pf-badge actions tone="success" dot>Shared</pf-badge>

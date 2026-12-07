@@ -376,11 +376,12 @@ export class AgreementSection {
 
 const DIM: Record<string, string> = { language: 'Language background', residency: 'Residency' };
 const GROUP: Record<string, string> = {
-  english_first: 'English first language',
-  english_additional: 'English additional language',
-  domestic: 'Domestic',
-  international: 'International',
+  english_first: 'English as a first language',
+  english_additional: 'English as an additional language',
+  domestic: 'Domestic students',
+  international: 'International students',
   undeclared: 'Not declared',
+  suppressed: 'Hidden (fewer than three teams)',
 };
 
 @Component({
@@ -535,7 +536,7 @@ const MODE: Record<string, string> = { vector: 'Vector', lexical: 'Keyword', hyb
                 <tr pfTr [selected]="best">
                   <td pfTd class="max-w-[240px] truncate" [attr.title]="r.model">
                     @if (r.model === '-') {
-                      <span class="text-fg-subtle">None</span>
+                      <span class="text-fg-subtle">No model (keyword search)</span>
                     } @else {
                       {{ r.model }}
                     }

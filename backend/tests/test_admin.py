@@ -313,13 +313,13 @@ async def test_system_status_reports_configuration(client, owner_db, admin):
     assert body["environment"] == "test" and "demo_mode" not in body
     assert body["ai"]["preset"] == "offline" and body["ai"]["coach"]["provider"] == "offline"
     assert body["ai"]["judge"]["provider"] == "offline" and body["ai"]["errors"] == []
-    assert body["database"]["ok"] is True and body["database"]["pgvector_version"]
-    assert body["database"]["postgres_version"].split(".")[0].isdigit()
+    assert body["database"]["ok"] is True and body["database"]["vector_search"] is True
+    # No software versions leave the server: they only help an attacker pick an exploit.
+    assert "postgres_version" not in body["database"] and "sdk_versions" not in body and "python_version" not in body
     assert body["storage"]["backend"] == "local" and body["email"]["backend"] == "console"
     assert body["embeddings"]["model"] == settings.embedding_model and body["embeddings"]["dimension"] == 384
     assert body["jobs"]["waiting"] == 1 and body["jobs"]["done"] == 1 and body["jobs"]["queued"] == 0
     assert body["users"]["admin"] == 1 and body["users"]["lecturer"] == 0
-    assert body["sdk_versions"]["flask"] and "anthropic" in body["sdk_versions"]
     assert body["warnings"] == []  # nothing to warn about outside production
 
 

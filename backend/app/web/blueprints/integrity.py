@@ -23,5 +23,5 @@ bp = PFBlueprint("integrity", __name__, tag="integrity")
 )
 async def integrity_report(s: Scope, path: CampaignPath) -> IntegrityReport:
     """Read-only and safe to call in any lifecycle state. Before publishing awards the
-    lecturer must acknowledge this report (SPEC 4.10)."""
+    lecturer must acknowledge this report."""
     return await service.integrity_report(s, path.campaign_id)

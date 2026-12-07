@@ -119,7 +119,7 @@ export interface paths {
         put?: never;
         /**
          * Create a student account with a university email
-         * @description Students only (FR1: lecturer accounts come from an admin invitation). Sends a
+         * @description Students only (lecturer accounts come from an admin invitation). Sends a
          *     verification link; an unverified student can sign in but cannot join a team by code.
          *     The answer is the same when the address already has an account (no enumeration).
          */
@@ -354,7 +354,7 @@ export interface paths {
         get: operations["get_demographics_api_me_demographics_get"];
         /**
          * Save my optional fairness-audit declaration
-         * @description Consent must be given explicitly (PDPA). The audit entry records THAT consent was
+         * @description Consent must be given explicitly. The audit entry records THAT consent was
          *     given, never the answers themselves.
          */
         put: operations["put_demographics_api_me_demographics_put"];
@@ -422,7 +422,7 @@ export interface paths {
         put?: never;
         /**
          * Invite a lecturer (creates the account)
-         * @description FR1: the only way to create an account with lecturer rights. While
+         * @description The only way to create an account with lecturer rights. While
          *     EMAIL_BACKEND=console the response carries `dev_link` to copy instead of an email.
          */
         post: operations["invite_lecturer_api_admin_lecturers_post"];
@@ -543,7 +543,7 @@ export interface paths {
         put?: never;
         /**
          * Send one tiny request to the Coach or Judge model
-         * @description Deliberately holds NO database transaction: a model call can take seconds (SPEC 3).
+         * @description Deliberately holds NO database transaction: a model call can take seconds.
          *     Returns ok, provider, model, latency and the provider's error message if it failed.
          */
         post: operations["run_ai_test_api_admin_system_test_ai_post"];
@@ -586,14 +586,36 @@ export interface paths {
         get: operations["get_campaign_api_campaigns__campaign_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a campaign and everything in it (owning lecturer; the audit log keeps a record)
+         * @description Any stage. Once the campaign has left draft or has participants, `confirm_title` must
+         *     repeat its title exactly.
+         */
+        delete: operations["delete_campaign_api_campaigns__campaign_id__delete"];
         options?: never;
         head?: never;
         /**
          * Change campaign settings
-         * @description FR32: every change is audited with its old and new value; after draft a reason is required.
+         * @description Every change is audited with its old and new value; after draft a reason is required.
          */
         patch: operations["update_campaign_api_campaigns__campaign_id__patch"];
+        trace?: never;
+    };
+    "/api/campaigns/{campaign_id}/deletion-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What deleting the campaign would remove (owning lecturer) */
+        get: operations["deletion_preview_api_campaigns__campaign_id__deletion_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/campaigns/{campaign_id}/transition": {
@@ -856,7 +878,7 @@ export interface paths {
         /**
          * Open a team's pitch page
          * @description Card, members (unless anonymised), video with an embeddable player URL, funding as you
-         *     may see it, named backers when widened (FR18) and your own position on the team.
+         *     may see it, named backers when widened and your own position on the team.
          */
         get: operations["pitch_page_api_teams__team_id__pitch_get"];
         put?: never;
@@ -879,7 +901,7 @@ export interface paths {
         put?: never;
         /**
          * Switch low-visibility mode on or off (members)
-         * @description FR20: hides the team from external investors' lists. A reason is required to switch it on.
+         * @description Hides the team from external investors' lists. A reason is required to switch it on.
          */
         post: operations["set_low_visibility_api_teams__team_id__low_visibility_post"];
         delete?: never;
@@ -1017,7 +1039,7 @@ export interface paths {
         /**
          * My wallet in a campaign
          * @description Opening balance, invested, balance, holdings with cap room, history (newest first) and
-         *     progress towards the minimum number of distinct teams (FR15).
+         *     progress towards the minimum number of distinct teams.
          */
         get: operations["my_wallet_api_campaigns__campaign_id__wallet_get"];
         put?: never;
@@ -1061,7 +1083,7 @@ export interface paths {
         put?: never;
         /**
          * Withdraw one of my investments
-         * @description Appends a REVERSAL row mirroring the investment (the ledger is append-only, IR 3.6.3).
+         * @description Appends a REVERSAL row mirroring the investment (the ledger is append-only).
          *     Possible while the campaign is open or funding.
          */
         post: operations["withdraw_api_investments__entry_id__withdraw_post"];
@@ -1080,7 +1102,7 @@ export interface paths {
         };
         /**
          * Every wallet (lecturer)
-         * @description Owner, kind, balance, invested, distinct teams and completeness (FR15) of every wallet.
+         * @description Owner, kind, balance, invested, distinct teams and completeness of every wallet.
          */
         get: operations["campaign_wallets_api_campaigns__campaign_id__wallets_get"];
         put?: never;
@@ -1161,9 +1183,9 @@ export interface paths {
         };
         /**
          * Read a team's full proposal
-         * @description The current proposal's normalised text behind the card (FR16). 404 PROPOSAL_NOT_AVAILABLE
+         * @description The current proposal's normalised text behind the card. 404 PROPOSAL_NOT_AVAILABLE
          *     when no processed proposal exists; 409 PROPOSAL_NOT_YET_VISIBLE for other teams before the
-         *     funding window opens (IR 3.4.5).
+         *     funding window opens.
          */
         get: operations["team_proposal_api_teams__team_id__proposal_get"];
         put?: never;
@@ -1222,7 +1244,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Check my draft: one gap flag per rubric criterion, quoting the rubric (members, FR9). Answers 202 with the session in_progress; poll the session for the result
+         * Check my draft: one gap flag per rubric criterion, quoting the rubric (members). Answers 202 with the session in_progress; poll the session for the result
          * @description Without a body (or without `draft_text`) the Coach reads the team's current proposal.
          */
         post: operations["review_api_teams__team_id__coach_review_post"];
@@ -1241,7 +1263,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ask the Coach what a requirement means; prohibited requests are refused with an explanation (members, FR10, FR28). 202 in_progress, or 200 when the boundary rules refuse at once */
+        /** Ask the Coach what a requirement means; prohibited requests are refused with an explanation (members). 202 in_progress, or 200 when the boundary rules refuse at once */
         post: operations["ask_api_teams__team_id__coach_ask_post"];
         delete?: never;
         options?: never;
@@ -1290,7 +1312,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's Coach allowance for the rolling hour (members, FR12) */
+        /** The team's Coach allowance for the rolling hour (members) */
         get: operations["limits_api_teams__team_id__coach_limits_get"];
         put?: never;
         post?: never;
@@ -1346,7 +1368,7 @@ export interface paths {
         /**
          * Start an official AI Judge run (lecturer; campaign locked or in review)
          * @description Queues the run and returns at once (202); progress shows on the pulse (`judge_progress`).
-         *     Refused while another official run is active or when NFR3 blocks the Judge.
+         *     Refused while another official run is active or when the AI settings do not allow the Judge to run.
          */
         post: operations["start_run_api_campaigns__campaign_id__judging_runs_post"];
         delete?: never;
@@ -1381,7 +1403,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Retry a run that waits for the AI provider or failed (lecturer, NFR14) */
+        /** Retry a run that waits for the AI provider or failed (lecturer) */
         post: operations["retry_run_api_judge_runs__run_id__retry_post"];
         delete?: never;
         options?: never;
@@ -1433,7 +1455,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Override one criterion score or mark an escalated one (lecturer, review; FR30)
+         * Override one criterion score or mark an escalated one (lecturer, review)
          * @description Returns the team's updated scorecard; the award proposals are recalculated.
          */
         post: operations["override_score_api_judge_scores__score_id__override_post"];
@@ -1469,7 +1491,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Confirm and publish the awards (lecturer; review -> published; FR29) */
+        /** Confirm and publish the awards (lecturer; review -> published) */
         post: operations["publish_awards_api_campaigns__campaign_id__awards_publish_post"];
         delete?: never;
         options?: never;
@@ -1539,7 +1561,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Evaluation lab: every study's results, citation accuracy, agreement and fairness (lecturer) */
+        /** Evaluation lab: the run plan, progress and every study's results (lecturer) */
         get: operations["evaluation_summary_api_campaigns__campaign_id__evaluation_get"];
         put?: never;
         post?: never;
@@ -1549,7 +1571,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/campaigns/{campaign_id}/evaluation/consistency": {
+    "/api/campaigns/{campaign_id}/evaluation/runs": {
         parameters: {
             query?: never;
             header?: never;
@@ -1559,17 +1581,17 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Start a consistency study: repeated runs at temperature 0.0 and 0.7 (lecturer, NFR4)
-         * @description An empty body means the default of 5 runs per condition.
+         * Run the evaluation with the Quick or Standard preset: consistency, order and length studies (lecturer)
+         * @description An empty body means the Standard preset.
          */
-        post: operations["start_consistency_api_campaigns__campaign_id__evaluation_consistency_post"];
+        post: operations["start_evaluation_api_campaigns__campaign_id__evaluation_runs_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/campaigns/{campaign_id}/evaluation/order-probe": {
+    "/api/campaigns/{campaign_id}/evaluation/stop": {
         parameters: {
             query?: never;
             header?: never;
@@ -1578,15 +1600,15 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start an order probe: runs with different random submission orders (lecturer, NFR5) */
-        post: operations["start_order_probe_api_campaigns__campaign_id__evaluation_order_probe_post"];
+        /** Stop the running evaluation; finished runs stay in the results (lecturer) */
+        post: operations["stop_evaluation_api_campaigns__campaign_id__evaluation_stop_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/campaigns/{campaign_id}/evaluation/length-probe": {
+    "/api/campaigns/{campaign_id}/evaluation/more-runs": {
         parameters: {
             query?: never;
             header?: never;
@@ -1595,8 +1617,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start a length probe: judge an original, padded and trimmed copy of one proposal (lecturer) */
-        post: operations["start_length_probe_api_campaigns__campaign_id__evaluation_length_probe_post"];
+        /** Add consistency runs to the latest evaluation, for example after the AI quota resets (lecturer) */
+        post: operations["add_runs_api_campaigns__campaign_id__evaluation_more_runs_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1698,7 +1720,7 @@ export interface paths {
         /**
          * Integrity report: reciprocity, flows, sanitisation and stuffing flags (lecturer)
          * @description Read-only and safe to call in any lifecycle state. Before publishing awards the
-         *     lecturer must acknowledge this report (SPEC 4.10).
+         *     lecturer must acknowledge this report.
          */
         get: operations["integrity_report_api_campaigns__campaign_id__integrity_get"];
         put?: never;
@@ -1735,7 +1757,7 @@ export interface paths {
         };
         /**
          * Check the audit hash chain
-         * @description Recomputes sha256(prev_hash || row) for every entry of the lecturer's chain (FR31).
+         * @description Recomputes sha256(prev_hash || row) for every entry of the lecturer's chain.
          */
         get: operations["verify_audit_api_campaigns__campaign_id__audit_verify_get"];
         put?: never;
@@ -2042,7 +2064,7 @@ export interface components {
             wallet_created: boolean;
             /**
              * Notice Required
-             * @description True until the student acknowledges the data notice (FR33).
+             * @description True until the student acknowledges the data notice.
              */
             notice_required: boolean;
         };
@@ -2170,7 +2192,7 @@ export interface components {
         Residency: "domestic" | "international" | "prefer_not";
         /**
          * DemographicsIn
-         * @description Optional self-declaration used ONLY in aggregate by the fairness audit (NFR6).
+         * @description Optional self-declaration used ONLY in aggregate by the fairness audit.
          */
         DemographicsIn: {
             language_background: components["schemas"]["LanguageBackground"];
@@ -2183,7 +2205,7 @@ export interface components {
         };
         /**
          * NoticeOut
-         * @description A campaign's data-handling notice (FR33) and whether this user acknowledged the
+         * @description A campaign's data-handling notice and whether this user acknowledged the
          *     current version. A settings change bumps the version, so participants re-acknowledge.
          */
         NoticeOut: {
@@ -2329,14 +2351,11 @@ export interface components {
         SystemStatusOut: {
             /** Environment */
             environment: string;
-            /** Python Version */
-            python_version: string;
             ai: components["schemas"]["AIConfigOut"];
             database: components["schemas"]["DatabaseOut"];
             storage: components["schemas"]["ComponentOut"];
             email: components["schemas"]["ComponentOut"];
             embeddings: components["schemas"]["EmbeddingsOut"];
-            events: components["schemas"]["EventsOut"];
             /** Jobs */
             jobs: {
                 [key: string]: number;
@@ -2349,10 +2368,6 @@ export interface components {
             campaigns: number;
             /** Live Campaigns */
             live_campaigns: number;
-            /** Sdk Versions */
-            sdk_versions: {
-                [key: string]: string | null;
-            };
             /**
              * Warnings
              * @description Deployment settings that are unsafe for a real cohort.
@@ -2366,7 +2381,7 @@ export interface components {
         };
         /**
          * AIConfigOut
-         * @description Which model plays the Coach and which plays the Judge (NFR3: different families).
+         * @description Which model plays the Coach and which plays the Judge (different families).
          */
         AIConfigOut: {
             /** Preset */
@@ -2412,10 +2427,12 @@ export interface components {
         DatabaseOut: {
             /** Ok */
             ok: boolean;
-            /** Postgres Version */
-            postgres_version?: string | null;
-            /** Pgvector Version */
-            pgvector_version?: string | null;
+            /**
+             * Vector Search
+             * @description The pgvector extension used for retrieval is installed.
+             * @default false
+             */
+            vector_search: boolean;
             /** Database */
             database?: string | null;
             /** Error */
@@ -2427,31 +2444,8 @@ export interface components {
             model: string;
             /** Dimension */
             dimension: number;
-            /**
-             * Loaded
-             * @description None when the retrieval module is not installed yet.
-             */
-            loaded?: boolean | null;
             /** Detail */
             detail?: string | null;
-        };
-        /**
-         * EventsOut
-         * @description Live updates. Since the Flask port browsers poll GET /campaigns/{id}/pulse, so there
-         *     is no listener or open connection any more: `listening` is always true and
-         *     `subscribers` always 0 (kept so older clients keep working).
-         */
-        EventsOut: {
-            /** Listening */
-            listening: boolean;
-            /** Subscribers */
-            subscribers: number;
-            /**
-             * Mode
-             * @description How browsers receive live updates: 'polling' (the pulse endpoint).
-             * @default polling
-             */
-            mode: string;
         };
         /**
          * OutboxOut
@@ -2626,14 +2620,14 @@ export interface components {
         };
         /**
          * CampaignStatus
-         * @description Campaign lifecycle (IR Figure 3). Every transition is triggered by the lecturer.
+         * @description Campaign lifecycle. Every transition is triggered by the lecturer.
          * @enum {string}
          */
         CampaignStatus: "draft" | "open" | "funding" | "locked" | "review" | "published" | "archived";
         /**
          * CampaignDetail
-         * @description GET /campaigns/{id}. Participants receive the rules they play by (FR32 transparency)
-         *     and the data notice (FR33); `manage` is present only for the owning lecturer.
+         * @description GET /campaigns/{id}. Participants receive the rules they play by
+         *     and the data notice; `manage` is present only for the owning lecturer.
          */
         CampaignDetail: {
             /**
@@ -2812,7 +2806,7 @@ export interface components {
         };
         /**
          * CampaignCreate
-         * @description POST /campaigns. Defaults mirror the server defaults of models.Campaign (IR 3.7.5).
+         * @description POST /campaigns. Defaults mirror the server defaults of models.Campaign.
          */
         CampaignCreate: {
             /** Title */
@@ -2901,9 +2895,64 @@ export interface components {
             retention_days: number;
             /**
              * Data Notice
-             * @description Leave empty to use the standard data-handling notice (FR33).
+             * @description Leave empty to use the standard data-handling notice.
              */
             data_notice?: string | null;
+        };
+        /** CampaignDeletionPreview */
+        CampaignDeletionPreview: {
+            /** Title */
+            title: string;
+            /** Status */
+            status: string;
+            /**
+             * Confirmation Required
+             * @description True when the title must be typed to confirm.
+             */
+            confirmation_required: boolean;
+            /** Teams */
+            teams: number;
+            /** Students */
+            students: number;
+            /** Investors */
+            investors: number;
+            /** Submissions */
+            submissions: number;
+            /** Investments */
+            investments: number;
+        };
+        /** CampaignDeleted */
+        CampaignDeleted: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /** Teams */
+            teams: number;
+            /** Students */
+            students: number;
+            /** Investors */
+            investors: number;
+            /** Submissions */
+            submissions: number;
+            /** Investments */
+            investments: number;
+            /**
+             * Files
+             * @description Uploaded files removed from storage.
+             */
+            files: number;
+        };
+        /** CampaignDeleteRequest */
+        CampaignDeleteRequest: {
+            /**
+             * Confirm Title
+             * @description The campaign title, typed to confirm. Required once the campaign has left draft or has participants.
+             */
+            confirm_title?: string | null;
         };
         /** CampaignUpdateResult */
         CampaignUpdateResult: {
@@ -2928,7 +2977,7 @@ export interface components {
         /**
          * CampaignUpdate
          * @description PATCH /campaigns/{id}. Send only the fields that change. `reason` is required once
-         *     the campaign has left draft (FR32: every later change is audited with its reason).
+         *     the campaign has left draft (every later change is audited with its reason).
          */
         CampaignUpdate: {
             /** Title */
@@ -3129,7 +3178,7 @@ export interface components {
         };
         /**
          * TeamFunding
-         * @description FR21: listed alphabetically with no rank or medal, even for the lecturer.
+         * @description Listed alphabetically with no rank or medal, even for the lecturer.
          */
         TeamFunding: {
             /**
@@ -3396,7 +3445,7 @@ export interface components {
         };
         /**
          * SubmissionStatus
-         * @description What the team has handed in, read from its current submission version (FR7, FR8).
+         * @description What the team has handed in, read from its current submission version.
          */
         SubmissionStatus: {
             /**
@@ -3556,7 +3605,7 @@ export interface components {
         };
         /**
          * TeamRoom
-         * @description GET /teams/{id}/room: the private project room header (FR6), members and lecturer only.
+         * @description GET /teams/{id}/room: the private project room header, members and lecturer only.
          */
         TeamRoom: {
             /**
@@ -3735,7 +3784,7 @@ export interface components {
         };
         /**
          * SanitisationSummary
-         * @description What the safety checks removed from the proposal (NFR7). Counts for everyone; the
+         * @description What the safety checks removed from the proposal. Counts for everyone; the
          *     removed text itself only for the lecturer.
          */
         SanitisationSummary: {
@@ -3905,7 +3954,7 @@ export interface components {
         };
         /**
          * MyWallet
-         * @description GET /campaigns/{id}/wallet - the participant's wallet page (FR13-FR15).
+         * @description GET /campaigns/{id}/wallet - the participant's wallet page.
          */
         MyWallet: {
             /**
@@ -3933,7 +3982,7 @@ export interface components {
             balance: number;
             /**
              * Cap
-             * @description Per-team investment cap set by the lecturer (FR3).
+             * @description Per-team investment cap set by the lecturer.
              */
             cap: number;
             /** Distinct Teams */
@@ -4034,7 +4083,7 @@ export interface components {
             team_id: string;
             /**
              * Display Name
-             * @description Team name, or 'Team T04' in anonymised mode (FR19).
+             * @description Team name, or 'Team T04' in anonymised mode.
              */
             display_name: string;
             /** Code */
@@ -4089,7 +4138,7 @@ export interface components {
             display_name: string;
             /**
              * Total
-             * @description Team total, or null when hidden from you (FR17).
+             * @description Team total, or null when hidden from you.
              */
             total: number | null;
             /** Backers */
@@ -4133,12 +4182,12 @@ export interface components {
             balance: number;
             /**
              * Distinct Teams
-             * @description Number of different teams currently backed (FR15).
+             * @description Number of different teams currently backed.
              */
             distinct_teams: number;
             /**
              * Min Required
-             * @description Distinct teams needed before the wallet counts as complete (FR15).
+             * @description Distinct teams needed before the wallet counts as complete.
              */
             min_required: number;
             /**
@@ -4189,7 +4238,7 @@ export interface components {
         };
         /**
          * CampaignWalletRow
-         * @description One wallet in the lecturer's wallet table (SPEC 4.4).
+         * @description One wallet in the lecturer's wallet table.
          */
         CampaignWalletRow: {
             /**
@@ -4246,7 +4295,7 @@ export interface components {
             active: number;
             /**
              * Complete
-             * @description Active wallets that meet the minimum distinct allocations (FR15).
+             * @description Active wallets that meet the minimum distinct allocations.
              */
             complete: number;
             /**
@@ -4400,7 +4449,7 @@ export interface components {
             cap: number;
             /**
              * Anonymised
-             * @description Campaign uses the anonymised display mode (FR19).
+             * @description Campaign uses the anonymised display mode.
              */
             anonymised: boolean;
             /** Can Invest */
@@ -4432,7 +4481,7 @@ export interface components {
         };
         /**
          * PitchBrowseCard
-         * @description One card in the browse grid: the 'one-screen summary' of FR16, shortened.
+         * @description One card in the browse grid: the one-screen pitch summary, shortened.
          */
         PitchBrowseCard: {
             /**
@@ -4442,7 +4491,7 @@ export interface components {
             team_id: string;
             /**
              * Display Name
-             * @description Team name, or 'Team T04' in anonymised mode (FR19).
+             * @description Team name, or 'Team T04' in anonymised mode.
              */
             display_name: string;
             /** Code */
@@ -4467,7 +4516,7 @@ export interface components {
              * @description A processed proposal exists for this team.
              */
             has_proposal: boolean;
-            /** @description Null when funding totals are hidden from you (FR17). */
+            /** @description Null when funding totals are hidden from you. */
             funding: components["schemas"]["FundingFigures"] | null;
             /** My Investment */
             my_investment: number;
@@ -4482,7 +4531,7 @@ export interface components {
             is_mine: boolean;
             /**
              * Low Visibility
-             * @description Only for the lecturer and the team itself (FR20).
+             * @description Only for the lecturer and the team itself.
              */
             low_visibility: boolean | null;
         };
@@ -4600,7 +4649,7 @@ export interface components {
             is_lead: boolean;
             /**
              * Email
-             * @description University email for the lecturer and fellow students; null for external investors (PDPA, NFR11).
+             * @description University email for the lecturer and fellow students; null for external investors.
              */
             email: string | null;
         };
@@ -4637,7 +4686,7 @@ export interface components {
         };
         /**
          * PitchProposal
-         * @description GET /teams/{id}/proposal - the full proposal behind the card (FR16).
+         * @description GET /teams/{id}/proposal - the full proposal behind the card.
          */
         PitchProposal: {
             /**
@@ -4797,13 +4846,13 @@ export interface components {
             items?: components["schemas"]["CoachHintOut"][];
             /**
              * Withheld
-             * @description review: hints the safety filter blocked; they are not shown (FR11).
+             * @description review: hints the safety filter blocked; they are not shown.
              * @default 0
              */
             withheld: number;
             /**
              * Neutralised Passages
-             * @description Instruction-like passages in the draft that were replaced before the Coach read it (NFR7).
+             * @description Instruction-like passages in the draft that were replaced before the Coach read it.
              * @default 0
              */
             neutralised_passages: number;
@@ -4846,7 +4895,7 @@ export interface components {
             prompt_version: string;
             /**
              * Latency Ms
-             * @description From the request to the stored answer (NFR10).
+             * @description From the request to the stored answer.
              */
             latency_ms?: number | null;
             limits: components["schemas"]["CoachLimits"];
@@ -4898,7 +4947,7 @@ export interface components {
         };
         /**
          * CoachLimits
-         * @description The team's Coach allowance (FR12): `hourly_limit` requests per rolling hour.
+         * @description The team's Coach allowance: `hourly_limit` requests per rolling hour.
          */
         CoachLimits: {
             /**
@@ -4939,7 +4988,7 @@ export interface components {
         };
         /**
          * CoachModelInfo
-         * @description Which engine produced the answer (NFR13 transparency): a provider model, the
+         * @description Which engine produced the answer: a provider model, the
          *     built-in offline heuristics, or the boundary rules alone (no model was called).
          */
         CoachModelInfo: {
@@ -4957,7 +5006,7 @@ export interface components {
         };
         /**
          * RefusalOut
-         * @description FR28: what was asked, why it is outside the boundary, what the Coach can do instead.
+         * @description What was asked, why it is outside the boundary, what the Coach can do instead.
          */
         RefusalOut: {
             /** Category */
@@ -4971,7 +5020,7 @@ export interface components {
         };
         /**
          * ReviewRequest
-         * @description 'Check my draft' (FR9). Leave draft_text out to check the team's uploaded proposal.
+         * @description 'Check my draft'. Leave draft_text out to check the team's uploaded proposal.
          */
         ReviewRequest: {
             /**
@@ -4982,7 +5031,7 @@ export interface components {
         };
         /**
          * AskRequest
-         * @description 'Explain a requirement' (FR10).
+         * @description 'Explain a requirement'.
          */
         AskRequest: {
             /**
@@ -4996,8 +5045,8 @@ export interface components {
          * @description One Coach request: a draft check (mode review) or a question (mode ask), kept hints only.
          *
          *     The Coach runs as a background job (migration 0005): a new request is `in_progress`
-         *     until the worker has stored the answer, then `completed`, `refused` (FR28) or `failed`
-         *     (the AI service was unavailable: not counted against the hourly limit, FR12).
+         *     until the worker has stored the answer, then `completed`, `refused` or `failed`
+         *     (the AI service was unavailable: not counted against the hourly limit).
          */
         CoachSessionOut: {
             /**
@@ -5031,13 +5080,13 @@ export interface components {
             items?: components["schemas"]["CoachHintOut"][];
             /**
              * Withheld
-             * @description review: hints the safety filter blocked; they are not shown (FR11).
+             * @description review: hints the safety filter blocked; they are not shown.
              * @default 0
              */
             withheld: number;
             /**
              * Neutralised Passages
-             * @description Instruction-like passages in the draft that were replaced before the Coach read it (NFR7).
+             * @description Instruction-like passages in the draft that were replaced before the Coach read it.
              * @default 0
              */
             neutralised_passages: number;
@@ -5080,7 +5129,7 @@ export interface components {
             prompt_version: string;
             /**
              * Latency Ms
-             * @description From the request to the stored answer (NFR10).
+             * @description From the request to the stored answer.
              */
             latency_ms?: number | null;
         };
@@ -5126,7 +5175,7 @@ export interface components {
         };
         /**
          * TeamCoachUsage
-         * @description Counts and times only: never what was asked or answered (formative privacy, FR6).
+         * @description Counts and times only: never what was asked or answered (formative privacy).
          */
         TeamCoachUsage: {
             /**
@@ -5179,7 +5228,7 @@ export interface components {
             ai_warnings: string[];
             /**
              * Blocked Reason
-             * @description Why the Judge may not run at all (NFR3), if so.
+             * @description Why the Judge may not run at all, if so.
              */
             blocked_reason: string | null;
             /** Can Start Run */
@@ -5211,7 +5260,7 @@ export interface components {
         };
         /**
          * ExcludedTeam
-         * @description A team the run could not judge, and why (FR22): it gets no criterion scores.
+         * @description A team the run could not judge, and why: it gets no criterion scores.
          */
         ExcludedTeam: {
             /**
@@ -5236,7 +5285,7 @@ export interface components {
         };
         /**
          * JudgeRunOut
-         * @description One judging run with everything needed to reproduce it (NFR13) and its progress.
+         * @description One judging run with everything needed to reproduce it and its progress.
          */
         JudgeRunOut: {
             /**
@@ -5293,7 +5342,7 @@ export interface components {
             };
             /**
              * Random Seed
-             * @description Seed of the randomised submission and criterion order (NFR5).
+             * @description Seed of the randomised submission and criterion order.
              */
             random_seed: number;
             /** Submission Order */
@@ -5337,12 +5386,12 @@ export interface components {
             finished_at: string | null;
             /**
              * Excluded Teams
-             * @description Active teams this run did not judge (no processed proposal), with the reason (FR22).
+             * @description Active teams this run did not judge (no processed proposal), with the reason.
              */
             excluded_teams?: components["schemas"]["ExcludedTeam"][];
             /**
              * Models Used
-             * @description Models that actually answered, most used first (NFR13; a fallback model shows here). Filled when the run completes.
+             * @description Models that actually answered, most used first (a fallback model shows here). Filled when the run completes.
              */
             models_used?: string[];
         };
@@ -5376,7 +5425,7 @@ export interface components {
             rubric_score: number | null;
             /**
              * Funding Total
-             * @description Funding signal F in V$ (FR15 rules applied).
+             * @description Funding signal F in V$, counting only wallets that met the minimum allocation rule.
              */
             funding_total: number;
             /** R Norm */
@@ -5419,7 +5468,7 @@ export interface components {
         };
         /**
          * TrustChecks
-         * @description Evidence-gate statistics of the run the proposals come from (FR23, FR24).
+         * @description Evidence-gate statistics of the run the proposals come from.
          */
         TrustChecks: {
             /**
@@ -5501,7 +5550,7 @@ export interface components {
         /**
          * ContextSnippet
          * @description About 300 characters of the proposal around the quotation, so the lecturer (or the
-         *     team) can check that the quote is not taken out of context (FR23).
+         *     team) can check that the quote is not taken out of context.
          */
         ContextSnippet: {
             /** Text */
@@ -5580,7 +5629,7 @@ export interface components {
             ai_score: number | null;
             /**
              * Effective Score
-             * @description Latest override, else the verified score (FR30).
+             * @description Latest override, else the verified score.
              */
             effective_score: number | null;
             /** Overridden */
@@ -5655,7 +5704,7 @@ export interface components {
         PublishRequest: {
             /**
              * Acknowledge Integrity
-             * @description Must be true: the lecturer confirms they have read the integrity report (FR27).
+             * @description Must be true: the lecturer confirms they have read the integrity report.
              */
             acknowledge_integrity: boolean;
         };
@@ -5711,7 +5760,7 @@ export interface components {
             backed_teams: components["schemas"]["BackedTeamResult"][];
             /**
              * Funding
-             * @description Investors: funding per listed team (FR17 rules).
+             * @description Investors: funding per listed team, following the campaign's visibility setting.
              */
             funding: components["schemas"]["FundingEntry"][] | null;
             /** Funding Note */
@@ -5772,7 +5821,7 @@ export interface components {
             award: "1st" | "2nd" | "3rd" | "funding_prize";
             /**
              * Team Id
-             * @description None when the team is hidden from this viewer (FR20).
+             * @description None when the team is hidden from this viewer.
              */
             team_id: string | null;
             /** Display Name */
@@ -5781,7 +5830,7 @@ export interface components {
             is_own_team: boolean;
             /**
              * Funding Total
-             * @description Shown only where funding totals are visible (FR17).
+             * @description Shown only where funding totals are visible.
              */
             funding_total: number | null;
             /**
@@ -5824,6 +5873,13 @@ export interface components {
             can_start_studies: boolean;
             /** Start Problem */
             start_problem: string | null;
+            /** Can Add Runs */
+            can_add_runs: boolean;
+            /** Add Runs Problem */
+            add_runs_problem: string | null;
+            /** @description Present while the evaluation can run (locked or in review). */
+            plan: components["schemas"]["EvaluationPlan"] | null;
+            active: components["schemas"]["ActiveStudy"] | null;
             /** Official Run Id */
             official_run_id: string | null;
             /** Running */
@@ -5845,6 +5901,25 @@ export interface components {
             retrieval_benchmark: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** ActiveStudy */
+        ActiveStudy: {
+            /** Study Id */
+            study_id: string | null;
+            /** Preset */
+            preset: string | null;
+            /** Runs Total */
+            runs_total: number;
+            /** Runs Done */
+            runs_done: number;
+            /** Tasks Total */
+            tasks_total: number;
+            /** Tasks Done */
+            tasks_done: number;
+            /** Minutes Left */
+            minutes_left: number;
+            /** Waiting For Model */
+            waiting_for_model: boolean;
         };
         /** Agreement */
         Agreement: {
@@ -5933,6 +6008,21 @@ export interface components {
             created_at: string;
             /** Model */
             model: string;
+            /**
+             * Preset
+             * @description quick or standard.
+             */
+            preset: string | null;
+            /**
+             * Baseline Run Id
+             * @description The official run counted as the first repeat, if any.
+             */
+            baseline_run_id: string | null;
+            /**
+             * Planned Repeats
+             * @description Judgements of every proposal the preset planned, official run included.
+             */
+            planned_repeats: number;
             /** Complete */
             complete: boolean;
             /** Note */
@@ -5990,10 +6080,40 @@ export interface components {
             /** @description ICC(2,1): submissions as targets, runs as raters. */
             icc: components["schemas"]["StatOut"];
             /**
-             * Passes Nfr4
-             * @description False when any submission varied by more than one band.
+             * Consistent
+             * @description False when any submission's repeated scores spread by more than one band.
              */
-            passes_nfr4: boolean | null;
+            consistent: boolean | null;
+        };
+        /** EvaluationPlan */
+        EvaluationPlan: {
+            /** Proposals */
+            proposals: number;
+            /** Criteria */
+            criteria: number;
+            /**
+             * Official Run Reused
+             * @description The latest official run counts as the first repeat.
+             */
+            official_run_reused: boolean;
+            /** Seconds Per Call */
+            seconds_per_call: number;
+            /**
+             * Speed Measured
+             * @description True when the pace was measured on this model's runs in this campaign.
+             */
+            speed_measured: boolean;
+            /** Daily Token Budget */
+            daily_token_budget: number | null;
+            /** Tokens Used 24H */
+            tokens_used_24h: number;
+            /**
+             * Length Team
+             * @description Code of the team whose proposal the length study uses.
+             */
+            length_team: string | null;
+            /** Presets */
+            presets: components["schemas"]["PresetPlan"][];
         };
         /** Fairness */
         Fairness: {
@@ -6147,6 +6267,47 @@ export interface components {
             /** Note */
             note: string | null;
         };
+        /** PresetPlan */
+        PresetPlan: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "quick" | "standard";
+            /** Label */
+            label: string;
+            /** Description */
+            description: string;
+            /**
+             * Repeats
+             * @description Judgements of every proposal in the consistency study, official run included.
+             */
+            repeats: number;
+            /**
+             * New Runs
+             * @description Judging runs the preset starts, the length run included.
+             */
+            new_runs: number;
+            /** Ai Calls */
+            ai_calls: number;
+            /**
+             * Minutes Low
+             * @description Estimated duration, safety margin included (lower end).
+             */
+            minutes_low: number;
+            /** Minutes High */
+            minutes_high: number;
+            /**
+             * Tokens
+             * @description Estimated tokens (prompt and answer) for all the preset's calls.
+             */
+            tokens: number;
+            /**
+             * Over Budget
+             * @description True when the tokens would exceed the provider's daily allowance.
+             */
+            over_budget: boolean;
+        };
         /** StatOut */
         StatOut: {
             /** Value */
@@ -6203,7 +6364,7 @@ export interface components {
             probe_variants: components["schemas"]["ProbeVariantOut"][];
             /**
              * Note
-             * @description Honest caveat about what the study can measure (NFR13).
+             * @description A caveat about what the study can measure with this model.
              */
             note?: string | null;
         };
@@ -6219,31 +6380,37 @@ export interface components {
             /** Word Count */
             word_count: number;
         };
-        /** ConsistencyRequest */
-        ConsistencyRequest: {
+        /** EvaluationRunRequest */
+        EvaluationRunRequest: {
             /**
-             * Repeats
-             * @description Runs per condition (temperature 0.0 and 0.7).
-             * @default 5
+             * Preset
+             * @description quick: every proposal judged twice; standard: three times.
+             * @default standard
+             * @enum {string}
              */
-            repeats: number;
+            preset: "quick" | "standard";
         };
-        /** OrderProbeRequest */
-        OrderProbeRequest: {
+        /** StudyStopped */
+        StudyStopped: {
             /**
-             * Permutations
-             * @description Number of runs, each with its own random submission order.
-             * @default 3
+             * Cancelled
+             * @description Unfinished runs that were cancelled.
              */
-            permutations: number;
+            cancelled: number;
+            /**
+             * Kept
+             * @description Finished runs of the stopped evaluation; their results stay in the lab.
+             */
+            kept: number;
         };
-        /** LengthProbeRequest */
-        LengthProbeRequest: {
+        /** MoreRunsRequest */
+        MoreRunsRequest: {
             /**
-             * Submission Id
-             * Format: uuid
+             * Runs
+             * @description Extra consistency runs to add to the latest study.
+             * @default 1
              */
-            submission_id: string;
+            runs: number;
         };
         /** CitationSample */
         CitationSample: {
@@ -6254,7 +6421,7 @@ export interface components {
             run_id: string;
             /**
              * Seed
-             * @description The run's seed: the same sample is returned every time (NFR13).
+             * @description The run's seed: the same sample is returned every time.
              */
             seed: number;
             /** Size */
@@ -6607,7 +6774,7 @@ export interface components {
         ReciprocityThresholds: {
             /**
              * Min Symmetry
-             * @description Flag when min(flow)/max(flow) is at least this (SPEC 4.11).
+             * @description Flag when min(flow)/max(flow) is at least this.
              */
             min_symmetry: number;
             /**
@@ -6618,7 +6785,7 @@ export interface components {
         };
         /**
          * SanitisationFlag
-         * @description A current submission from which text was neutralised or dropped before any model read it (NFR7).
+         * @description A current submission from which text was neutralised or dropped before any model read it.
          */
         SanitisationFlag: {
             team: components["schemas"]["IntegrityTeamRef"];
@@ -6716,7 +6883,7 @@ export interface components {
             investors: components["schemas"]["WalletKindStats"];
             /**
              * Excluded Wallets
-             * @description Wallets whose money does not count in the funding signal (FR15).
+             * @description Wallets whose money does not count in the funding signal.
              */
             excluded_wallets: number;
             /** Excluded Amount */
@@ -6736,7 +6903,7 @@ export interface components {
             completion_rate: number;
             /**
              * Min Required
-             * @description Effective minimum for this kind (capped by teams available, SPEC 4.4).
+             * @description Effective minimum for this kind (capped by teams available).
              */
             min_required: number;
         };
@@ -6815,8 +6982,8 @@ export interface components {
          * @description Poll every few seconds; refetch a view when the counter of its kind moved.
          *
          *     `types` holds only the kinds of change this viewer may follow: `funding` (only while
-         *     funding totals are visible to you, FR17), `lifecycle`, `settings`, `results`, and for the
-         *     lecturer and team members `submission` (students: their own team's uploads only, FR6);
+         *     funding totals are visible to you), `lifecycle`, `settings`, `results`, and for the
+         *     lecturer and team members `submission` (students: their own team's uploads only);
          *     `judge_progress` for the lecturer. A counter never carries an amount or a name.
          */
         PulseOut: {
@@ -7836,6 +8003,41 @@ export interface operations {
             };
         };
     };
+    delete_campaign_api_campaigns__campaign_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campaign_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CampaignDeleteRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignDeleted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     update_campaign_api_campaigns__campaign_id__patch: {
         parameters: {
             query?: never;
@@ -7858,6 +8060,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CampaignUpdateResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deletion_preview_api_campaigns__campaign_id__deletion_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campaign_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignDeletionPreview"];
                 };
             };
             /** @description Validation Error */
@@ -9010,7 +9243,7 @@ export interface operations {
     browse_pitches_api_campaigns__campaign_id__pitches_get: {
         parameters: {
             query?: {
-                /** @description shuffled (default) | name | not_backed_first; funding sorts only when allowed (FR21). */
+                /** @description shuffled (default) | name | not_backed_first; funding sorts only when allowed. */
                 sort?: ("shuffled" | "name" | "not_backed_first" | "most_funded" | "least_funded" | "most_backers") | null;
                 /** @description Search the idea, summary and visible name. */
                 q?: string | null;
@@ -9814,7 +10047,7 @@ export interface operations {
             };
         };
     };
-    start_consistency_api_campaigns__campaign_id__evaluation_consistency_post: {
+    start_evaluation_api_campaigns__campaign_id__evaluation_runs_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -9825,7 +10058,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["ConsistencyRequest"] | null;
+                "application/json": components["schemas"]["EvaluationRunRequest"] | null;
             };
         };
         responses: {
@@ -9849,7 +10082,7 @@ export interface operations {
             };
         };
     };
-    start_order_probe_api_campaigns__campaign_id__evaluation_order_probe_post: {
+    stop_evaluation_api_campaigns__campaign_id__evaluation_stop_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -9858,19 +10091,15 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["OrderProbeRequest"] | null;
-            };
-        };
+        requestBody?: never;
         responses: {
-            /** @description Accepted */
-            202: {
+            /** @description OK */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StudyStarted"];
+                    "application/json": components["schemas"]["StudyStopped"];
                 };
             };
             /** @description Validation Error */
@@ -9884,7 +10113,7 @@ export interface operations {
             };
         };
     };
-    start_length_probe_api_campaigns__campaign_id__evaluation_length_probe_post: {
+    add_runs_api_campaigns__campaign_id__evaluation_more_runs_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -9893,9 +10122,9 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
-                "application/json": components["schemas"]["LengthProbeRequest"];
+                "application/json": components["schemas"]["MoreRunsRequest"] | null;
             };
         };
         responses: {

@@ -1,10 +1,13 @@
-"""/api/campaigns: create, list, view, settings, lifecycle, clone and overview (module B)."""
+"""/api/campaigns: create, list, view, settings, lifecycle, clone, overview and delete (module B)."""
 
 from __future__ import annotations
 
 from app.core.context import Scope
 from app.schemas.campaigns import (
     CampaignCreate,
+    CampaignDeleted,
+    CampaignDeleteRequest,
+    CampaignDeletionPreview,
     CampaignDetail,
     CampaignList,
     CampaignOverview,
@@ -16,7 +19,7 @@ from app.schemas.campaigns import (
     TransitionResult,
 )
 from app.services import campaigns as service
-from app.services import lifecycle
+from app.services import deletion, lifecycle
 from app.services.access import load_campaign, require_lecturer, require_participant
 from app.web.params import CampaignPath
 from app.web.routing import LECTURER, MEMBER, PFBlueprint
@@ -45,11 +48,29 @@ async def get_campaign(s: Scope, path: CampaignPath) -> CampaignDetail:
     return await service.build_detail(s, campaign)
 
 
+@bp.get(
+    "/campaigns/<campaign_id>/deletion-preview", response_model=CampaignDeletionPreview, roles=LECTURER,
+    summary="What deleting the campaign would remove (owning lecturer)",
+)
+async def deletion_preview(s: Scope, path: CampaignPath) -> CampaignDeletionPreview:
+    return await deletion.deletion_preview(s, path.campaign_id)
+
+
+@bp.delete(
+    "/campaigns/<campaign_id>", response_model=CampaignDeleted, roles=LECTURER, body_optional=True,
+    summary="Delete a campaign and everything in it (owning lecturer; the audit log keeps a record)",
+)
+async def delete_campaign(s: Scope, path: CampaignPath, body: CampaignDeleteRequest) -> CampaignDeleted:
+    """Any stage. Once the campaign has left draft or has participants, `confirm_title` must
+    repeat its title exactly."""
+    return await deletion.delete_campaign(s, path.campaign_id, body or CampaignDeleteRequest())
+
+
 @bp.patch(
     "/campaigns/<campaign_id>", response_model=CampaignUpdateResult, roles=LECTURER, summary="Change campaign settings"
 )
 async def update_campaign(s: Scope, path: CampaignPath, body: CampaignUpdate) -> CampaignUpdateResult:
-    """FR32: every change is audited with its old and new value; after draft a reason is required."""
+    """Every change is audited with its old and new value; after draft a reason is required."""
     change = await service.update_campaign(s, path.campaign_id, body)
     return CampaignUpdateResult(
         campaign=await service.build_detail(s, change.campaign),

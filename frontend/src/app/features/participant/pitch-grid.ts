@@ -110,7 +110,7 @@ export class PitchCard {
           <pf-stat-row>
             <pf-stat label="In your wallet" [amount]="w.balance" tone="funding" />
             <pf-stat label="Invested" [value]="money(w.invested)" />
-            <pf-stat label="Teams backed" [value]="w.distinct_teams + ' of ' + w.min_required" [hint]="w.complete ? 'Wallet complete' : null" />
+            <pf-stat label="Teams backed" [value]="w.distinct_teams" [hint]="(w.complete ? 'Wallet complete, ' : '') + 'minimum ' + w.min_required" />
           </pf-stat-row>
           <div>
             <pf-meter [value]="w.distinct_teams" [max]="w.min_required > 1 ? w.min_required : 1" [tone]="w.complete ? 'funding' : 'primary'" label="Teams backed so far" />

@@ -13,6 +13,7 @@ import {
 } from '@angular/router';
 import { QueryClient, provideTanStackQuery } from '@tanstack/angular-query';
 import { ApiError, apiInterceptor } from './core/api';
+import { applyGenie } from './core/genie';
 import { PitchFundTitle, routes } from './app.routes';
 
 function createQueryClient(): QueryClient {
@@ -56,10 +57,13 @@ function onViewTransitionCreated({ transition, from, to }: ViewTransitionInfo): 
   }
   // The router scrolls to the top after every navigation (scrollPositionRestoration 'top'). Doing
   // it as soon as the new page is in the DOM means the animated snapshot is taken at its final
-  // position, so it never slides under the floating top bar.
+  // position, so it never slides under the floating top bar. A page opened from the sidebar
+  // then grows out of the clicked link (core/genie.ts).
   transition.updateCallbackDone
     .then(() => {
       if (!location.hash) window.scrollTo(0, 0);
+      const cleanup = applyGenie();
+      if (cleanup) transition.finished.finally(cleanup).catch(() => undefined);
     })
     .catch(() => undefined);
 }

@@ -33,7 +33,7 @@ def _reject_nul(value: str) -> str:
 # Requests
 # =============================================================================
 class ReviewRequest(BaseModel):
-    """'Check my draft' (FR9). Leave draft_text out to check the team's uploaded proposal."""
+    """'Check my draft'. Leave draft_text out to check the team's uploaded proposal."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -59,7 +59,7 @@ class ReviewRequest(BaseModel):
 
 
 class AskRequest(BaseModel):
-    """'Explain a requirement' (FR10)."""
+    """'Explain a requirement'."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -82,7 +82,7 @@ class AskRequest(BaseModel):
 # Building blocks
 # =============================================================================
 class CoachModelInfo(BaseModel):
-    """Which engine produced the answer (NFR13 transparency): a provider model, the
+    """Which engine produced the answer: a provider model, the
     built-in offline heuristics, or the boundary rules alone (no model was called)."""
 
     provider: str
@@ -106,7 +106,7 @@ class CoachHintOut(BaseModel):
 
 
 class RefusalOut(BaseModel):
-    """FR28: what was asked, why it is outside the boundary, what the Coach can do instead."""
+    """What was asked, why it is outside the boundary, what the Coach can do instead."""
 
     category: str
     asked: str
@@ -115,7 +115,7 @@ class RefusalOut(BaseModel):
 
 
 class CoachLimits(BaseModel):
-    """The team's Coach allowance (FR12): `hourly_limit` requests per rolling hour."""
+    """The team's Coach allowance: `hourly_limit` requests per rolling hour."""
 
     available: bool = Field(description="False when the campaign is not open or in funding.")
     reason: str | None = Field(None, description="Why the Coach is unavailable, in plain English.")
@@ -134,8 +134,8 @@ class CoachSessionOut(BaseModel):
     """One Coach request: a draft check (mode review) or a question (mode ask), kept hints only.
 
     The Coach runs as a background job (migration 0005): a new request is `in_progress`
-    until the worker has stored the answer, then `completed`, `refused` (FR28) or `failed`
-    (the AI service was unavailable: not counted against the hourly limit, FR12)."""
+    until the worker has stored the answer, then `completed`, `refused` or `failed`
+    (the AI service was unavailable: not counted against the hourly limit)."""
 
     id: uuid.UUID
     mode: Literal["review", "ask"]
@@ -147,9 +147,9 @@ class CoachSessionOut(BaseModel):
     )
     submission_id: uuid.UUID | None = None
     items: list[CoachHintOut] = Field(default_factory=list)
-    withheld: int = Field(0, description="review: hints the safety filter blocked; they are not shown (FR11).")
+    withheld: int = Field(0, description="review: hints the safety filter blocked; they are not shown.")
     neutralised_passages: int = Field(
-        0, description="Instruction-like passages in the draft that were replaced before the Coach read it (NFR7)."
+        0, description="Instruction-like passages in the draft that were replaced before the Coach read it."
     )
     # ask mode
     question: str | None = None
@@ -166,7 +166,7 @@ class CoachSessionOut(BaseModel):
     error: str | None = Field(None, description="Plain-English reason when status is failed.")
     model: CoachModelInfo
     prompt_version: str
-    latency_ms: int | None = Field(None, description="From the request to the stored answer (NFR10).")
+    latency_ms: int | None = Field(None, description="From the request to the stored answer.")
 
 
 class CoachRequestOut(CoachSessionOut):
@@ -183,7 +183,7 @@ class CoachSessionList(BaseModel):
 
 
 class TeamCoachUsage(BaseModel):
-    """Counts and times only: never what was asked or answered (formative privacy, FR6)."""
+    """Counts and times only: never what was asked or answered (formative privacy)."""
 
     team_id: uuid.UUID
     team_code: str

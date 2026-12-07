@@ -208,6 +208,21 @@ export class EmailOutboxCard {
   }
 }
 
+const JOB_LABELS: Record<string, string> = {
+  queued: 'Queued',
+  running: 'Running',
+  waiting: 'Waiting to retry',
+  done: 'Completed',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+};
+const ROLE_LABELS: Record<string, string> = {
+  admin: 'Administrator accounts',
+  lecturer: 'Lecturer accounts',
+  student: 'Student accounts',
+  investor: 'Investor accounts',
+};
+
 @Component({
   selector: 'pf-system-page',
   imports: [
@@ -245,7 +260,7 @@ export class EmailOutboxCard {
     } @else if (sys.data(); as d) {
       <div class="space-y-5">
         @if (d.warnings.length > 0) {
-          <pf-notice tone="warning" title="Settings to fix before a real cohort uses this">
+          <pf-notice tone="warning" title="Configuration to review before students use the platform">
             <ul class="mt-1 list-disc space-y-0.5 pl-4">
               @for (w of d.warnings; track w) {
                 <li>{{ w }}</li>
@@ -276,10 +291,10 @@ export class EmailOutboxCard {
                     ? 'No AI keys are configured, so the built-in Coach and Judge are in use. They follow the same rules (quoted evidence, hints only) with simple heuristics. '
                     : 'One role uses the built-in offline model. '
                 }}
-                Add API keys and restart to use the paid or free models: on AWS with set-secret.ps1 and then deploy.ps1 -SkipBuild, on a laptop in the .env file. The setup guide explains each preset.
+                To use the external AI models, add their API keys to the server configuration and restart the service. The deployment guide explains each preset.
               </pf-notice>
             } @else if (!d.ai.same_family) {
-              <pf-notice tone="success" title="Coach and Judge use different model families.">This meets the independence rule (NFR3).</pf-notice>
+              <pf-notice tone="success" title="Coach and Judge use different model families.">The Judge does not share the Coach's training, so it judges independently of the hints the teams received.</pf-notice>
             }
           }
           <div class="grid gap-5 lg:grid-cols-2">
@@ -302,10 +317,9 @@ export class EmailOutboxCard {
                 }
                 <dl pfKv dense>
                   <div pfKvItem label="Database">{{ d.database.database ?? 'Not known' }}</div>
-                  <div pfKvItem label="PostgreSQL">{{ d.database.postgres_version ?? 'Not known' }}</div>
-                  <div pfKvItem label="pgvector">
-                    @if (d.database.pgvector_version) {
-                      Version {{ d.database.pgvector_version }}
+                  <div pfKvItem label="Vector search">
+                    @if (d.database.vector_search) {
+                      Available
                     } @else {
                       <span class="text-danger">Not installed</span>
                     }
@@ -351,25 +365,17 @@ export class EmailOutboxCard {
             </pf-card>
 
             <pf-card>
-              <pf-card-header title="Retrieval and live updates">
+              <pf-card-header title="Proposal retrieval">
                 <pf-icon-tile icon><svg lucideServer></svg></pf-icon-tile>
-                @if (d.embeddings.loaded === null || d.embeddings.loaded === undefined) {
-                  <pf-badge actions>Not installed</pf-badge>
-                } @else {
-                  <pf-ok actions [ok]="d.embeddings.loaded" yes="Loaded" no="Not loaded" />
-                }
               </pf-card-header>
-              <pf-card-body>
+              <pf-card-body class="space-y-3">
                 <dl pfKv dense>
                   <div pfKvItem label="Embedding model"><span class="font-mono text-[12.5px]">{{ d.embeddings.model }}</span></div>
                   <div pfKvItem label="Vector size"><span class="num">{{ d.embeddings.dimension }}</span></div>
-                  <div pfKvItem label="Live updates">
-                    {{ d.events.listening ? 'Listening, ' + d.events.subscribers + ' open connection' + (d.events.subscribers === 1 ? '' : 's') : 'Not listening' }}
-                  </div>
-                  @if (d.embeddings.detail) {
-                    <div pfKvItem label="Detail">{{ d.embeddings.detail }}</div>
-                  }
                 </dl>
+                @if (d.embeddings.detail) {
+                  <p class="text-[12.5px] text-fg-muted">{{ d.embeddings.detail }}</p>
+                }
               </pf-card-body>
             </pf-card>
           </div>
@@ -379,7 +385,7 @@ export class EmailOutboxCard {
 
         <section aria-labelledby="run-h" class="grid gap-5 lg:grid-cols-2">
           <pf-card>
-            <pf-card-header title="Background jobs" description="Work the server does outside a page request." />
+            <pf-card-header title="Background jobs" description="Work the server carries out outside a page request, such as AI scoring and email." />
             <pf-card-body>
               @if (jobs().length === 0) {
                 <p class="text-[13.5px] text-fg-muted">No jobs recorded.</p>
@@ -393,20 +399,10 @@ export class EmailOutboxCard {
             </pf-card-body>
           </pf-card>
           <pf-card>
-            <pf-card-header title="Environment" />
+            <pf-card-header title="Platform usage" description="Counts only. Campaign content is never shown to an administrator." />
             <pf-card-body>
               <dl pfKv dense>
-                <div pfKvItem label="Environment"><pf-badge [tone]="d.environment === 'production' ? 'primary' : 'neutral'">{{ d.environment }}</pf-badge></div>
-                <div pfKvItem label="Python"><span class="num">{{ d.python_version }}</span></div>
-                @for (s of sdks(); track s.label) {
-                  <div pfKvItem [label]="s.label">
-                    @if (s.value) {
-                      <span class="font-mono text-[12.5px]">{{ s.value }}</span>
-                    } @else {
-                      <span class="text-fg-subtle">Not installed</span>
-                    }
-                  </div>
-                }
+                <div pfKvItem label="Environment"><pf-badge [tone]="d.environment === 'production' ? 'primary' : 'neutral'">{{ envLabel(d.environment) }}</pf-badge></div>
                 <div pfKvItem label="Campaigns"><span class="num">{{ num(d.campaigns) }} ({{ num(d.live_campaigns) }} live)</span></div>
                 @for (u of users(); track u.label) {
                   <div pfKvItem [label]="u.label"><span class="num">{{ num(u.value) }}</span></div>
@@ -437,12 +433,15 @@ export class SystemPage {
   }));
   protected readonly sysError = computed(() => errorMessage(this.sys.error()));
   protected readonly jobs = computed(() =>
-    Object.entries(this.sys.data()?.jobs ?? {}).map(([k, v]) => ({ label: k.replace(/_/g, ' '), value: v as number })),
+    Object.entries(this.sys.data()?.jobs ?? {}).map(([k, v]) => ({ label: JOB_LABELS[k] ?? k.replace(/_/g, ' '), value: v as number })),
   );
-  protected readonly sdks = computed(() => Object.entries(this.sys.data()?.sdk_versions ?? {}).map(([label, value]) => ({ label, value })));
   protected readonly users = computed(() =>
-    Object.entries(this.sys.data()?.users ?? {}).map(([k, v]) => ({ label: `${k} accounts`, value: v as number })),
+    Object.entries(this.sys.data()?.users ?? {}).map(([k, v]) => ({ label: ROLE_LABELS[k] ?? `${k} accounts`, value: v as number })),
   );
+
+  protected envLabel(env: string): string {
+    return env === 'production' ? 'Production' : env === 'development' ? 'Development' : env.charAt(0).toUpperCase() + env.slice(1);
+  }
 
   constructor() {
     injectCrumbs(() => [{ label: 'Lecturers', href: '/admin' }, { label: 'System' }]);

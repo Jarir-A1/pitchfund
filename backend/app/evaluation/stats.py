@@ -115,15 +115,15 @@ def _r_and_p(x: Sequence[float], y: Sequence[float]) -> StatResult:
     """Pearson's r with the two-sided t-test p-value (df = n - 2)."""
     n = len(x)
     if n < 2:
-        return StatResult(None, None, n, "at least two pairs are needed")
+        return StatResult(None, None, n, "At least two paired values are needed.")
     sxx, syy = _sum_sq(x), _sum_sq(y)
     if sxx == 0 or syy == 0:
-        return StatResult(None, None, n, "one of the variables does not vary, so a correlation is undefined")
+        return StatResult(None, None, n, "One of the two variables does not vary, so a correlation cannot be computed.")
     mx, my = _mean(x), _mean(y)
     sxy = sum((a - mx) * (b - my) for a, b in zip(x, y, strict=True))
     r = _clamp(sxy / math.sqrt(sxx * syy))
     if n < 3:
-        return StatResult(r, None, n, "a p-value needs at least three pairs")
+        return StatResult(r, None, n, "A p-value needs at least three data points.")
     if abs(r) == 1.0:
         return StatResult(r, 0.0, n)
     t = r * math.sqrt((n - 2) / (1 - r * r))
@@ -152,7 +152,7 @@ def weighted_kappa(
     pairs = [(x, y) for x, y in zip(a, b, strict=True) if x is not None and y is not None]
     n = len(pairs)
     if n < 2:
-        return StatResult(None, None, n, "at least two rated items are needed")
+        return StatResult(None, None, n, "At least two rated items are needed.")
     if categories is None:
         try:
             categories = sorted({x for pair in pairs for x in pair})  # type: ignore[type-var]
@@ -164,7 +164,7 @@ def weighted_kappa(
         return StatResult(None, None, n, f"rating {unknown[0]!r} is not one of the categories")
     c = len(categories)
     if c < 2:
-        return StatResult(None, None, n, "at least two categories are needed")
+        return StatResult(None, None, n, "At least two rating categories are needed.")
 
     observed = [[0.0] * c for _ in range(c)]
     for x, y in pairs:
@@ -179,7 +179,7 @@ def weighted_kappa(
     disagreement = sum(weight(i, j) * observed[i][j] for i in range(c) for j in range(c))
     expected = sum(weight(i, j) * row[i] * col[j] for i in range(c) for j in range(c))
     if expected == 0:
-        return StatResult(None, None, n, "both markers used a single category, so chance agreement is total")
+        return StatResult(None, None, n, "Both markers used a single category, so agreement beyond chance cannot be measured.")
     return StatResult(1 - disagreement / expected, None, n)
 
 
@@ -200,16 +200,16 @@ def icc(matrix: Sequence[Sequence[Any]], kind: str = "ICC(2,1)") -> StatResult:
         return StatResult(None, None, 0, f"unknown ICC form '{kind}' (use one of {', '.join(ICC_KINDS)})")
     rows = [list(row) for row in matrix]
     if not rows:
-        return StatResult(None, None, 0, "no ratings")
+        return StatResult(None, None, 0, "No ratings yet.")
     k = len(rows[0])
     if any(len(row) != k for row in rows):
-        return StatResult(None, None, 0, "every target needs the same number of ratings")
+        return StatResult(None, None, 0, "Every proposal needs the same number of scores.")
     complete = [[float(v) for v in row] for row in rows if all(_finite(v) for v in row)]
     dropped = len(rows) - len(complete)
     note = f"{dropped} target(s) with a missing rating were left out" if dropped else None
     n = len(complete)
     if n < 2 or k < 2:
-        return StatResult(None, None, n, "at least two targets and two judges are needed")
+        return StatResult(None, None, n, "At least two proposals, each scored at least twice, are needed.")
 
     grand = sum(map(sum, complete)) / (n * k)
     row_means = [sum(row) / k for row in complete]
@@ -233,7 +233,7 @@ def icc(matrix: Sequence[Sequence[Any]], kind: str = "ICC(2,1)") -> StatResult:
     }
     numerator, denominator = denominators[kind]
     if denominator == 0 or ss_total == 0:
-        return StatResult(None, None, n, "the ratings do not vary, so reliability is undefined")
+        return StatResult(None, None, n, "The scores do not vary, so reliability cannot be computed.")
     return StatResult(numerator / denominator, None, n, note)
 
 
@@ -281,7 +281,7 @@ def mann_whitney(x: Sequence[Any], y: Sequence[Any]) -> StatResult:
     xs, ys = _clean(x), _clean(y)
     n1, n2 = len(xs), len(ys)
     if n1 == 0 or n2 == 0:
-        return StatResult(None, None, n1 + n2, "each group needs at least one value")
+        return StatResult(None, None, n1 + n2, "Each group needs at least one value.")
     pooled = xs + ys
     ranks = rank(pooled)
     u = sum(ranks[:n1]) - n1 * (n1 + 1) / 2
@@ -303,10 +303,10 @@ def cohens_d(x: Sequence[Any], y: Sequence[Any]) -> StatResult:
     xs, ys = _clean(x), _clean(y)
     n1, n2 = len(xs), len(ys)
     if n1 < 2 or n2 < 2:
-        return StatResult(None, None, n1 + n2, "each group needs at least two values")
+        return StatResult(None, None, n1 + n2, "Each group needs at least two values.")
     pooled = math.sqrt((_sum_sq(xs) + _sum_sq(ys)) / (n1 + n2 - 2))
     if pooled == 0:
-        return StatResult(None, None, n1 + n2, "neither group varies, so the effect size is undefined")
+        return StatResult(None, None, n1 + n2, "Neither group varies, so the effect size cannot be computed.")
     return StatResult((_mean(xs) - _mean(ys)) / pooled, None, n1 + n2)
 
 
@@ -323,10 +323,10 @@ def linear_regression(x: Sequence[Any], y: Sequence[Any]) -> dict[str, Any]:
     xs, ys = pairs
     n = len(xs)
     if n < 2:
-        return {**empty, "n": n, "note": "at least two points are needed"}
+        return {**empty, "n": n, "note": "At least two data points are needed."}
     sxx = _sum_sq(xs)
     if sxx == 0:
-        return {**empty, "n": n, "note": "x does not vary, so no line can be fitted"}
+        return {**empty, "n": n, "note": "Length does not vary, so no trend line can be fitted."}
     mx, my = _mean(xs), _mean(ys)
     slope = sum((a - mx) * (b - my) for a, b in zip(xs, ys, strict=True)) / sxx
     intercept = my - slope * mx
@@ -361,7 +361,7 @@ def summarise(values: Iterable[Any]) -> dict[str, Any]:
     n = len(data)
     if n == 0:
         keys = ("mean", "sd", "min", "q1", "median", "q3", "max")
-        return {"n": 0, **dict.fromkeys(keys), "note": "no values"}
+        return {"n": 0, **dict.fromkeys(keys), "note": "No values yet."}
     return {
         "n": n,
         "mean": _mean(data),
@@ -371,7 +371,7 @@ def summarise(values: Iterable[Any]) -> dict[str, Any]:
         "median": _quantile(data, 0.5),
         "q3": _quantile(data, 0.75),
         "max": data[-1],
-        "note": None if n > 1 else "a standard deviation needs at least two values",
+        "note": None if n > 1 else "A standard deviation needs at least two values.",
     }
 
 

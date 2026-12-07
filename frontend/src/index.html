@@ -9,19 +9,12 @@
   <meta name="application-name" content="PitchFund">
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eef1f6">
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0e15">
-  <link rel="icon" type="image/x-icon" href="favicon.ico">
-  <!-- Sets data-theme before the first paint, so a dark-theme visitor never sees a white flash. -->
-  <script>
-    (function () {
-      try {
-        var c = localStorage.getItem('pitchfund.theme') || 'system';
-        var d = c === 'dark' || (c === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light');
-      } catch (e) {
-        document.documentElement.setAttribute('data-theme', 'light');
-      }
-    })();
-  </script>
+  <link rel="icon" href="favicon.ico" sizes="48x48">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+  <!-- Sets data-theme before the first paint (no white flash for dark-theme visitors). -->
+  <script src="theme-init.js"></script>
 </head>
 <body>
   <!-- The ambient colour behind the glass (styles.css .pf-ambient). Decorative only. -->

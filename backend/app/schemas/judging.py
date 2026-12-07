@@ -41,7 +41,7 @@ def _clean_text(value: Any) -> Any:
 # Judge runs
 # =============================================================================
 class ExcludedTeam(BaseModel):
-    """A team the run could not judge, and why (FR22): it gets no criterion scores."""
+    """A team the run could not judge, and why: it gets no criterion scores."""
 
     team_id: uuid.UUID
     team_code: str
@@ -53,7 +53,7 @@ class ExcludedTeam(BaseModel):
 
 
 class JudgeRunOut(BaseModel):
-    """One judging run with everything needed to reproduce it (NFR13) and its progress."""
+    """One judging run with everything needed to reproduce it and its progress."""
 
     id: uuid.UUID
     campaign_id: uuid.UUID
@@ -74,7 +74,7 @@ class JudgeRunOut(BaseModel):
     effort: str | None
     embedding_model: str
     retrieval_params: dict[str, Any]
-    random_seed: int = Field(description="Seed of the randomised submission and criterion order (NFR5).")
+    random_seed: int = Field(description="Seed of the randomised submission and criterion order.")
     submission_order: list[str]
     total_tasks: int
     completed_tasks: int
@@ -92,17 +92,17 @@ class JudgeRunOut(BaseModel):
     finished_at: datetime | None
     excluded_teams: list[ExcludedTeam] = Field(
         default_factory=list,
-        description="Active teams this run did not judge (no processed proposal), with the reason (FR22).",
+        description="Active teams this run did not judge (no processed proposal), with the reason.",
     )
     models_used: list[str] = Field(
         default_factory=list,
-        description="Models that actually answered, most used first (NFR13; a fallback model shows here). "
+        description="Models that actually answered, most used first (a fallback model shows here). "
         "Filled when the run completes.",
     )
 
 
 class TrustChecks(BaseModel):
-    """Evidence-gate statistics of the run the proposals come from (FR23, FR24)."""
+    """Evidence-gate statistics of the run the proposals come from."""
 
     run_id: uuid.UUID
     first_attempt_pass_rate: float | None = Field(
@@ -127,7 +127,7 @@ class ProposalRow(BaseModel):
     judge_run_id: uuid.UUID | None
     scoring_mode: str
     rubric_score: float | None = Field(description="R, 0-100. None while a criterion is unmarked.")
-    funding_total: int = Field(description="Funding signal F in V$ (FR15 rules applied).")
+    funding_total: int = Field(description="Funding signal F in V$, counting only wallets that met the minimum allocation rule.")
     r_norm: float | None
     f_norm: float | None
     composite_score: float | None = Field(description="Graded: wr*R_norm + wf*F_norm. Separate prize: R_norm.")
@@ -154,7 +154,7 @@ class JudgingOverview(BaseModel):
     funding_weight: float
     ai_judge_label: str
     ai_warnings: list[str]
-    blocked_reason: str | None = Field(description="Why the Judge may not run at all (NFR3), if so.")
+    blocked_reason: str | None = Field(description="Why the Judge may not run at all, if so.")
     can_start_run: bool
     start_problem: str | None = Field(description="Why a new official run cannot start right now, if so.")
     runs: list[JudgeRunOut] = Field(description="Official runs, latest first.")
@@ -175,7 +175,7 @@ class JudgingOverview(BaseModel):
 # =============================================================================
 class ContextSnippet(BaseModel):
     """About 300 characters of the proposal around the quotation, so the lecturer (or the
-    team) can check that the quote is not taken out of context (FR23)."""
+    team) can check that the quote is not taken out of context."""
 
     text: str
     source_start: int = Field(description="Offset of `text` inside the proposal text.")
@@ -208,7 +208,7 @@ class ScorecardCriterion(BaseModel):
     weight: float
     status: Literal["verified", "escalated", "not_scored"]
     ai_score: float | None
-    effective_score: float | None = Field(description="Latest override, else the verified score (FR30).")
+    effective_score: float | None = Field(description="Latest override, else the verified score.")
     overridden: bool
     rubric_quote: str | None
     rubric_char_start: int | None
@@ -278,7 +278,7 @@ class PublishRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     acknowledge_integrity: bool = Field(
-        description="Must be true: the lecturer confirms they have read the integrity report (FR27)."
+        description="Must be true: the lecturer confirms they have read the integrity report."
     )
 
 
@@ -309,10 +309,10 @@ class AwardsOut(BaseModel):
 # =============================================================================
 class PodiumEntry(BaseModel):
     award: AwardLabel
-    team_id: uuid.UUID | None = Field(description="None when the team is hidden from this viewer (FR20).")
+    team_id: uuid.UUID | None = Field(description="None when the team is hidden from this viewer.")
     display_name: str
     is_own_team: bool
-    funding_total: int | None = Field(description="Shown only where funding totals are visible (FR17).")
+    funding_total: int | None = Field(description="Shown only where funding totals are visible.")
     rubric_score: float | None = Field(description="Lecturer only.")
     composite_score: float | None = Field(description="Lecturer only.")
 
@@ -357,6 +357,6 @@ class ResultsOut(BaseModel):
     ranking: list[RankingEntry] | None = Field(description="Ranking order without scores; None when hidden.")
     own_team: OwnTeamResult | None
     backed_teams: list[BackedTeamResult]
-    funding: list[FundingEntry] | None = Field(description="Investors: funding per listed team (FR17 rules).")
+    funding: list[FundingEntry] | None = Field(description="Investors: funding per listed team, following the campaign's visibility setting.")
     funding_note: str | None
     rows: list[ProposalRow] | None = Field(description="Lecturer only: the full awards table.")

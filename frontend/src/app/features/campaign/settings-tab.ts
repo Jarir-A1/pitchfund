@@ -198,7 +198,7 @@ const FORM_KEY: Record<string, keyof Form> = {
             <pf-notice tone="warning" title="Above the usual range">
               {{
                 weightNote() ??
-                  'In the project survey, 56.0% of students wanted funding kept outside the grade, and 4 of 7 lecturers chose a funding weight of 10% or less. Separate prize mode keeps funding out of the grade.'
+                  'A funding weight above 10% lets popularity count for more than the quality of the work. Consider 10% or less, or use Separate prize mode to keep funding out of the grade.'
               }}
             </pf-notice>
           }

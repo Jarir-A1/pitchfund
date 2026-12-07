@@ -131,8 +131,8 @@ export class Api {
   patch<T>(path: string, body?: unknown): Promise<T> {
     return this.request<T>('PATCH', path, { body: body ?? {} });
   }
-  delete<T>(path: string): Promise<T> {
-    return this.request<T>('DELETE', path);
+  delete<T>(path: string, body?: unknown): Promise<T> {
+    return this.request<T>('DELETE', path, body === undefined ? {} : { body });
   }
   /** Multipart upload: the browser sets the multipart boundary itself. */
   upload<T>(path: string, form: FormData): Promise<T> {

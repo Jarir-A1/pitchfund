@@ -11,6 +11,11 @@
   -CreateStack on an existing stack previews the update first. When it would REPLACE the server
   (another -InstanceType, or a newer Ubuntu image), the server's disk and database would be lost,
   so the script stops; after a backup, run it with -AllowServerReplacement and then restore.
+  A routine update keeps the server's current Ubuntu image; -UpgradeServerImage moves to the
+  latest one (a replacement, so it also needs -AllowServerReplacement).
+
+  Own domain (after deploy\aws\domain.ps1 has issued the certificate):
+      .\deploy\aws\deploy.ps1 -CreateStack -DomainName pitchfund.online -CertificateArn arn:aws:acm:us-east-1:...
 
   Before the first run:
     1. Docker Desktop is running, and the AWS CLI v2 is signed in:  aws login
@@ -33,6 +38,9 @@ param(
   [ValidateSet("t3.micro", "t3.small", "t3.medium", "t3a.micro", "t3a.small", "t3a.medium", "c7i-flex.large", "m7i-flex.large")]
   [string]$InstanceType = "t3.micro",
   [switch]$AllowServerReplacement,
+  [switch]$UpgradeServerImage,
+  [string]$DomainName,
+  [string]$CertificateArn,
   [switch]$SkipBuild,
   [string]$Tag
 )
@@ -137,6 +145,26 @@ if ($CreateStack) {
   # (parameters that are not passed keep their current values).
   $overrides = @("CloudFrontPrefixListId=$prefixList")
   if (-not $exists -or $PSBoundParameters.ContainsKey("InstanceType")) { $overrides += "InstanceType=$InstanceType" }
+  if ($PSBoundParameters.ContainsKey("DomainName") -or $PSBoundParameters.ContainsKey("CertificateArn")) {
+    if (-not ($DomainName -and $CertificateArn) -and ($DomainName -or $CertificateArn)) {
+      Fail "Give both -DomainName and -CertificateArn (or both empty to go back to the CloudFront address)."
+    }
+    $overrides += "DomainName=$DomainName"
+    $overrides += "CertificateArn=$CertificateArn"
+  }
+  # The template looks up the LATEST Ubuntu image; a newer one would replace the server (and
+  # erase its disk). A routine update therefore pins the image the server already runs, kept
+  # in its own parameter outside the app's settings path.
+  if ($exists -and -not $UpgradeServerImage) {
+    $serverId = Invoke-Aws cloudformation describe-stack-resource --stack-name $StackName --logical-resource-id Server `
+      --query "StackResourceDetail.PhysicalResourceId" --output text
+    $imageId = Invoke-Aws ec2 describe-instances --instance-ids $serverId --query "Reservations[0].Instances[0].ImageId" --output text
+    if ($imageId -notmatch "^ami-[0-9a-f]+$") { Fail "Could not read the server's image ($imageId)." }
+    $imageParam = "/$StackName/server-image-id"
+    Invoke-Aws ssm put-parameter --name $imageParam --type String --data-type "aws:ec2:image" --value $imageId --overwrite | Out-Null
+    $overrides += "LatestUbuntuAmi=$imageParam"
+    Write-Host "Keeping the server's current image $imageId (use -UpgradeServerImage to move to the latest Ubuntu)."
+  }
 
   if (-not $exists) {
     Run "The stack could not be created. Open CloudFormation -> $StackName -> Events to see why." {

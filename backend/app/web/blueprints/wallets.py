@@ -48,7 +48,7 @@ class LedgerQuery(BaseModel):
 @bp.get("/campaigns/<campaign_id>/wallet", response_model=MyWallet, roles=PARTICIPANT, summary="My wallet in a campaign")
 async def my_wallet(s: Scope, path: CampaignPath) -> MyWallet:
     """Opening balance, invested, balance, holdings with cap room, history (newest first) and
-    progress towards the minimum number of distinct teams (FR15)."""
+    progress towards the minimum number of distinct teams."""
     return await service.my_wallet_view(s, path.campaign_id)
 
 
@@ -68,7 +68,7 @@ async def invest(s: Scope, path: CampaignPath, body: InvestRequest) -> LedgerAct
     summary="Withdraw one of my investments",
 )
 async def withdraw(s: Scope, path: EntryPath) -> LedgerActionResult:
-    """Appends a REVERSAL row mirroring the investment (the ledger is append-only, IR 3.6.3).
+    """Appends a REVERSAL row mirroring the investment (the ledger is append-only).
     Possible while the campaign is open or funding."""
     return await service.withdraw(s, path.entry_id)
 
@@ -77,7 +77,7 @@ async def withdraw(s: Scope, path: EntryPath) -> LedgerActionResult:
     "/campaigns/<campaign_id>/wallets", response_model=CampaignWallets, roles=LECTURER, summary="Every wallet (lecturer)"
 )
 async def campaign_wallets(s: Scope, path: CampaignPath) -> CampaignWallets:
-    """Owner, kind, balance, invested, distinct teams and completeness (FR15) of every wallet."""
+    """Owner, kind, balance, invested, distinct teams and completeness of every wallet."""
     return await service.campaign_wallets(s, path.campaign_id)
 
 

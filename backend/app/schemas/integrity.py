@@ -21,7 +21,7 @@ class IntegrityTeamRef(BaseModel):
 
 
 class ReciprocityThresholds(BaseModel):
-    min_symmetry: float = Field(description="Flag when min(flow)/max(flow) is at least this (SPEC 4.11).")
+    min_symmetry: float = Field(description="Flag when min(flow)/max(flow) is at least this.")
     min_share: float = Field(
         description="... and the smaller flow is at least this share of the smaller team's total investing."
     )
@@ -83,7 +83,7 @@ class ReciprocitySection(BaseModel):
 
 
 class SanitisationFlag(BaseModel):
-    """A current submission from which text was neutralised or dropped before any model read it (NFR7)."""
+    """A current submission from which text was neutralised or dropped before any model read it."""
 
     team: IntegrityTeamRef
     submission_id: uuid.UUID
@@ -125,7 +125,7 @@ class WalletKindStats(BaseModel):
     active: int
     complete: int
     completion_rate: float
-    min_required: int = Field(description="Effective minimum for this kind (capped by teams available, SPEC 4.4).")
+    min_required: int = Field(description="Effective minimum for this kind (capped by teams available).")
 
 
 class WalletCompletionReport(BaseModel):
@@ -133,7 +133,7 @@ class WalletCompletionReport(BaseModel):
     exclude_incomplete_wallets: bool
     students: WalletKindStats
     investors: WalletKindStats
-    excluded_wallets: int = Field(description="Wallets whose money does not count in the funding signal (FR15).")
+    excluded_wallets: int = Field(description="Wallets whose money does not count in the funding signal.")
     excluded_amount: int
     explanation: str
 

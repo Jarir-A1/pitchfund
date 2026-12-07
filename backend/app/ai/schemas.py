@@ -437,10 +437,10 @@ RUBRIC_PARSE = "rubric_parse"
 # Names follow OpenAI's schema-name rule (^[a-zA-Z0-9_-]{1,64}$), the strictest of the providers.
 SCHEMAS: Mapping[str, OutputSchema] = MappingProxyType(
     {
-        COACH_REVIEW: OutputSchema(COACH_REVIEW, CoachReviewOutput, "Coach 'check my draft' gap flags (FR9)"),
-        COACH_ASK: OutputSchema(COACH_ASK, CoachAskOutput, "Coach answer to one question (FR10, FR11)"),
-        JUDGE_SCORE: OutputSchema(JUDGE_SCORE, JudgeOutput, "Judge score with two verbatim quotations (FR22, FR23)"),
-        RUBRIC_PARSE: OutputSchema(RUBRIC_PARSE, RubricParseOutput, "Rubric split into criteria by anchors (FR4)"),
+        COACH_REVIEW: OutputSchema(COACH_REVIEW, CoachReviewOutput, "Coach 'check my draft' gap flags"),
+        COACH_ASK: OutputSchema(COACH_ASK, CoachAskOutput, "Coach answer to one question"),
+        JUDGE_SCORE: OutputSchema(JUDGE_SCORE, JudgeOutput, "Judge score with two verbatim quotations"),
+        RUBRIC_PARSE: OutputSchema(RUBRIC_PARSE, RubricParseOutput, "Rubric split into criteria by anchors"),
     }
 )
 

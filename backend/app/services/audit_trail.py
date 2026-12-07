@@ -98,6 +98,24 @@ _SUMMARIES: dict[str, Callable[[dict[str, Any]], str]] = {
     "judge.run_started": lambda p: "Started an AI Judge run",
     "judge.run_completed": lambda p: "An AI Judge run finished",
     "judge.score_escalated": lambda p: "A score was escalated for manual marking",
+    "judge.run_cancelled": lambda p: "Cancelled an AI Judge run",
+    "judge.run_retried": lambda p: "Retried an AI Judge run",
+    "evaluation.study_started": lambda p: (
+        f"Started the {p.get('preset', 'standard')} evaluation ({p.get('runs', '?')} judging runs)"
+        if p.get("preset") else "Started an evaluation study"
+    ),
+    "evaluation.runs_added": lambda p: f"Added {p.get('runs', 1)} run(s) to the latest evaluation",
+    "evaluation.study_stopped": lambda p: (
+        f"Stopped the evaluation: {p.get('cancelled_runs', 0)} unfinished run(s) cancelled, "
+        f"{p.get('kept_runs', 0)} finished run(s) kept"
+    ),
+    "evaluation.citation_audited": lambda p: "Audited a citation of the AI Judge",
+    "evaluation.marks_saved": lambda p: "Saved blind marks for the agreement study",
+    "campaign.deleted": lambda p: (
+        f"Deleted the campaign \"{p.get('title', '')}\" with all its data"
+        if p.get("reason") != "retention_period_ended"
+        else f"Deleted the campaign \"{p.get('title', '')}\" when its retention period ended"
+    ),
     "score.overridden": lambda p: _with_reason("Overrode a criterion score", p),
     "award.changed": lambda p: "Changed a proposed award",
     "award.published": lambda p: "Published the awards",

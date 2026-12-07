@@ -339,7 +339,7 @@ export class CriteriaEditor {
                 <pf-badge tone="warning">Needs your check</pf-badge>
               }
               <pf-badge [tone]="rubric.parse_method === 'llm' ? 'ai' : 'neutral'" title="How the criteria were read from the file.">
-                {{ rubric.parse_method === 'heuristic' ? 'Read by rules' : rubric.parse_method === 'manual' ? 'Edited by you' : 'Read with AI' }}
+                {{ rubric.parse_method === 'heuristic' ? 'Split into criteria automatically' : rubric.parse_method === 'manual' ? 'Edited by you' : 'Split into criteria with AI' }}
               </pf-badge>
             </span>
           </pf-card-header>

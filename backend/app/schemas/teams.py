@@ -33,7 +33,7 @@ def _required_text(message: str) -> Callable[[str], str]:
 
 
 def _email(value: str) -> str:
-    """Light format check; the university-domain rule (FR5) is applied by the service so
+    """Light format check; the university-domain rule is applied by the service so
     the error can name the exact address."""
     cleaned = value.strip().lower()
     if not _EMAIL_RE.match(cleaned) or len(cleaned) > 320:
@@ -71,7 +71,7 @@ MemberEmails = Annotated[
     AfterValidator(_emails),
 ]
 Idea = Annotated[str, Field(max_length=IDEA_MAX, description="One line, at most 160 characters.")]
-Summary = Annotated[str, Field(max_length=SUMMARY_MAX, description="The one-screen pitch summary (FR16).")]
+Summary = Annotated[str, Field(max_length=SUMMARY_MAX, description="The one-screen pitch summary.")]
 Highlights = Annotated[list[str], AfterValidator(_highlights)]
 
 
@@ -137,7 +137,7 @@ class MemberOut(BaseModel):
 
 
 class SubmissionStatus(BaseModel):
-    """What the team has handed in, read from its current submission version (FR7, FR8)."""
+    """What the team has handed in, read from its current submission version."""
 
     submission_id: UUID
     version_no: int
@@ -242,7 +242,7 @@ class RoomPermissions(BaseModel):
 
 
 class TeamRoom(BaseModel):
-    """GET /teams/{id}/room: the private project room header (FR6), members and lecturer only."""
+    """GET /teams/{id}/room: the private project room header, members and lecturer only."""
 
     team_id: UUID
     name: str

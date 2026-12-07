@@ -1,8 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
-import { RouterOutlet } from '@angular/router';
+import { RouterLink, RouterOutlet } from '@angular/router';
 import { QueryClient, injectMutation, injectQuery } from '@tanstack/angular-query';
 import { LucideShieldCheck } from '@lucide/angular';
-import { Api, errorMessage } from '../../core/api';
+import { Api, ApiError, errorMessage } from '../../core/api';
+import { AuthService, homeFor } from '../../core/auth';
 import { injectCampaignEvents } from '../../core/events';
 import { campaignKeys, type CampaignDetail } from '../../core/queries/campaign';
 import { injectNotice, type NoticeOut } from '../../core/queries/participant';
@@ -80,7 +81,7 @@ export class DataNoticeGate {
  */
 @Component({
   selector: 'pf-campaign-layout',
-  imports: [RouterOutlet, Button, Notice, Skeleton, DataNoticeGate],
+  imports: [RouterOutlet, RouterLink, Button, Notice, Skeleton, DataNoticeGate],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (campaign.isLoading()) {
@@ -98,6 +99,11 @@ export class DataNoticeGate {
       @if (needsNotice()) {
         <pf-data-notice-gate [cid]="cid()" />
       }
+    } @else if (gone()) {
+      <pf-notice tone="neutral" title="This campaign is no longer available">
+        Your lecturer may have deleted it, or you no longer take part in it.
+        <a action pfButton size="sm" variant="secondary" [routerLink]="home()">Go to my campaigns</a>
+      </pf-notice>
     } @else {
       <pf-notice tone="danger" title="We could not open this campaign">
         {{ errorMessage(campaign.error()) }}
@@ -108,6 +114,7 @@ export class DataNoticeGate {
 })
 export class CampaignLayout {
   private readonly api = inject(Api);
+  private readonly auth = inject(AuthService);
   readonly cid = input.required<string>();
   protected readonly errorMessage = errorMessage;
   protected readonly events = injectCampaignEvents(this.cid);
@@ -116,6 +123,12 @@ export class CampaignLayout {
     queryFn: () => this.api.get<CampaignDetail>(`/campaigns/${this.cid()}`),
     enabled: !!this.cid(),
   }));
+  /** The campaign was deleted, or this user no longer takes part in it. */
+  protected readonly gone = computed(() => {
+    const err = this.campaign.error();
+    return err instanceof ApiError && (err.status === 404 || err.status === 403);
+  });
+  protected readonly home = computed(() => homeFor(this.auth.me.data()));
   /** An archived campaign is a read-only record and its notice cannot be acknowledged, so it never blocks. */
   protected readonly needsNotice = computed(() => {
     const c = this.campaign.data();

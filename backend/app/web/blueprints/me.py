@@ -85,7 +85,7 @@ async def get_demographics(s: Scope) -> DemographicsOut:
     summary="Save my optional fairness-audit declaration",
 )
 async def put_demographics(s: Scope, body: DemographicsIn) -> DemographicsOut:
-    """Consent must be given explicitly (PDPA). The audit entry records THAT consent was
+    """Consent must be given explicitly. The audit entry records THAT consent was
     given, never the answers themselves."""
     return await service.save_demographics(s, body)
 

@@ -30,7 +30,7 @@ class VideoSlot(BaseModel):
 
 
 class SanitisationSummary(BaseModel):
-    """What the safety checks removed from the proposal (NFR7). Counts for everyone; the
+    """What the safety checks removed from the proposal. Counts for everyone; the
     removed text itself only for the lecturer."""
 
     hidden_text_removed: int = Field(description="Invisible characters dropped (white, tiny, off-page, hidden).")

@@ -100,7 +100,7 @@ Reason = Annotated[str, Field(max_length=500)]
 
 # --------------------------------------------------------------------------- requests
 class CampaignCreate(BaseModel):
-    """POST /campaigns. Defaults mirror the server defaults of models.Campaign (IR 3.7.5)."""
+    """POST /campaigns. Defaults mirror the server defaults of models.Campaign."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -130,13 +130,13 @@ class CampaignCreate(BaseModel):
     coach_hourly_limit: CoachLimit = 10
     retention_days: Retention = 365
     data_notice: NoticeText | None = Field(
-        None, description="Leave empty to use the standard data-handling notice (FR33)."
+        None, description="Leave empty to use the standard data-handling notice."
     )
 
 
 class CampaignUpdate(BaseModel):
     """PATCH /campaigns/{id}. Send only the fields that change. `reason` is required once
-    the campaign has left draft (FR32: every later change is audited with its reason)."""
+    the campaign has left draft (every later change is audited with its reason)."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -176,6 +176,36 @@ class CloneRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     title: Title
+
+
+class CampaignDeleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    confirm_title: str | None = Field(
+        None, max_length=200, description="The campaign title, typed to confirm. Required once the campaign has left draft or has participants."
+    )
+
+
+class CampaignDeletionPreview(BaseModel):
+    title: str
+    status: str
+    confirmation_required: bool = Field(description="True when the title must be typed to confirm.")
+    teams: int
+    students: int
+    investors: int
+    submissions: int
+    investments: int
+
+
+class CampaignDeleted(BaseModel):
+    id: UUID
+    title: str
+    teams: int
+    students: int
+    investors: int
+    submissions: int
+    investments: int
+    files: int = Field(description="Uploaded files removed from storage.")
 
 
 # --------------------------------------------------------------------------- detail
@@ -238,8 +268,8 @@ class CampaignManage(BaseModel):
 
 
 class CampaignDetail(BaseModel):
-    """GET /campaigns/{id}. Participants receive the rules they play by (FR32 transparency)
-    and the data notice (FR33); `manage` is present only for the owning lecturer."""
+    """GET /campaigns/{id}. Participants receive the rules they play by
+    and the data notice; `manage` is present only for the owning lecturer."""
 
     id: UUID
     title: str
@@ -380,7 +410,7 @@ class OverviewStats(BaseModel):
 
 
 class TeamFunding(BaseModel):
-    """FR21: listed alphabetically with no rank or medal, even for the lecturer."""
+    """Listed alphabetically with no rank or medal, even for the lecturer."""
 
     team_id: UUID
     name: str

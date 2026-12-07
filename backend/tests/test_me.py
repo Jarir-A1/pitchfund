@@ -160,7 +160,7 @@ async def test_demographics_round_trip(client, factory, owner_db):
     empty = (await client.get("/api/me/demographics")).json()
     assert empty["declared"] is False and empty["language_background"] is None
     assert "english_additional" in empty["language_options"] and "international" in empty["residency_options"]
-    assert "fewer than three teams" in empty["purpose"]
+    assert "at least three teams" in empty["purpose"]
 
     saved = await client.put(
         "/api/me/demographics",

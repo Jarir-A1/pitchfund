@@ -132,6 +132,20 @@ async def test_reset_data_wipes_rows_and_files_then_recreates_the_bootstrap_admi
     assert [(u["email"], u["role"]) for u in users] == [("admin@apu.edu.my", "admin")]
 
 
+async def test_reset_data_can_keep_the_administrators(factory, owner_db, capsys):
+    admin = await factory.user("admin")
+    lecturer = await factory.user("lecturer")
+    await factory.campaign(lecturer["id"], status="open")
+    await factory.user("student")
+    assert await cli.reset_data_command(confirmed=True, keep_admins=True) == 0
+    assert "except the administrator accounts" in capsys.readouterr().out
+    assert await owner_db.fetchval("SELECT count(*) FROM campaigns") == 0
+    assert await owner_db.fetchval("SELECT count(*) FROM audit_log") == 0
+    users = await owner_db.fetch("SELECT id, role FROM users")
+    assert [(u["id"], u["role"]) for u in users] == [(admin["id"], "admin")]
+    assert cli.build_parser().parse_args(["reset-data", "--yes", "--keep-admins"]).keep_admins is True
+
+
 # ----------------------------------------------------------------------------- demo mode is gone
 @pytest.mark.parametrize(
     ("method", "path"),

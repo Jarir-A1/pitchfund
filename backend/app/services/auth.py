@@ -996,16 +996,9 @@ async def _ensure_student_wallet(session: AsyncSession, campaign: Campaign, user
 
 
 # ----------------------------------------------------------------------------- data notice (FR33)
-DEFAULT_NOTICE_TEMPLATE = (
-    "What we collect: your name, university email, team membership, uploaded proposal, slides and "
-    "video link, coaching requests, investments and, after the campaign, rubric scores. Why: to run "
-    "the {title} pitch assignment. AI use: your text is sent to the AI model providers configured by "
-    "the university only to produce hints and scores; it is never used to train or fine-tune any "
-    "model (NFR11). Retention: data is kept for {retention_days} days after the campaign is archived, "
-    "then deleted. Your rights: ask {lecturer} to see or correct your data (Malaysian PDPA 2010)."
-)
-
-
 def default_data_notice(title: str, lecturer: str, retention_days: int) -> str:
-    """The SPEC 4.2 default notice, used when a campaign has no custom text."""
-    return DEFAULT_NOTICE_TEMPLATE.format(title=title, lecturer=lecturer, retention_days=retention_days)
+    """The SPEC 4.2 default notice, used when a campaign has no custom text: the same template
+    as services.campaigns, so both paths show identical wording."""
+    from app.services.campaigns import render_data_notice  # imported here: campaigns imports this module
+
+    return render_data_notice(title, lecturer, retention_days)

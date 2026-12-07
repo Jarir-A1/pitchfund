@@ -91,7 +91,7 @@ const FILTERS: { value: string; label: string }[] = [
                   <td pfTd class="whitespace-nowrap align-top text-fg-muted">{{ dateTime(e.created_at) }}</td>
                   <td pfTd class="whitespace-nowrap align-top">
                     <div>{{ e.actor_name ?? 'System' }}</div>
-                    @if (e.actor_role) {
+                    @if (e.actor_name && e.actor_role) {
                       <div class="text-[12px] capitalize text-fg-subtle">{{ e.actor_role }}</div>
                     }
                   </td>

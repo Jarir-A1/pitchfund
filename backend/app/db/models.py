@@ -210,7 +210,9 @@ class Campaign(Base):
     retention_days: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default="365")
     settings_version: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default="1")
 
-    cloned_from_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, sa.ForeignKey("campaigns.id"))
+    # The campaign this one was copied from. A plain id, not a foreign key: deleting the source
+    # must neither touch nor be blocked by its copies (migration 0006).
+    cloned_from_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid)
     created_at: Mapped[datetime] = created_at_col()
     updated_at: Mapped[datetime] = updated_at_col()
     opened_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))

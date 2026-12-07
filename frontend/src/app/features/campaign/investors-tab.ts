@@ -182,7 +182,7 @@ export class InviteInvestorDialog {
         <pf-card>
           <pf-card-header
             title="Investors"
-            [description]="'Each starts with ' + money(d.default_opening_balance) + ' unless you set another amount. A wallet is complete after backing ' + d.min_required + ' different teams.'"
+            [description]="'Each starts with ' + money(d.default_opening_balance) + ' unless you set another amount. A wallet is complete after backing ' + d.min_required + (d.min_required === 1 ? ' team.' : ' different teams.')"
           >
             <svg icon lucideHandshake class="size-4 text-fg-subtle" aria-hidden="true"></svg>
             <button actions pfButton size="sm" (click)="inviting.set(true)" [disabled]="!d.can_invite"><svg lucidePlus></svg>Invite investor</button>

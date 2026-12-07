@@ -298,7 +298,7 @@ def test_single_roles_on_bedrock_and_auto_never_picks_it() -> None:
     assert judge_only.judge == BEDROCK_JUDGE and judge_only.coach.provider == "gemini"
     assert resolve_ai_config(_settings()).judge.is_offline  # it costs money: never chosen automatically
     same = resolve_ai_config(_settings(ai_preset="bedrock", ai_coach_model="global.anthropic.claude-sonnet-5-5"))
-    assert same.judge_blocked and same.judge_blocked.startswith("NFR3")
+    assert same.judge_blocked and "different model family" in same.judge_blocked
 
 
 def test_bedrock_region_resolution(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -6,13 +6,12 @@ import { Api, errorMessage } from '../../core/api';
 import { injectCampaignEvents } from '../../core/events';
 import { campaignKeys, type CampaignDetail } from '../../core/queries/campaign';
 import { PRE_JUDGING, injectEvaluation } from '../../core/queries/judging';
+import { EvaluationRunPanel } from '../../features/evaluation/run-panel';
 import { ConsistencySection, LengthSection, OrderSection } from '../../features/evaluation/run-studies';
 import { AgreementSection, CitationSection, FairnessSection, RetrievalSection } from '../../features/evaluation/review-studies';
 import { injectCrumbs } from '../../shell/shell-state';
-import { Badge } from '../../ui/badge';
 import { Button } from '../../ui/button';
-import { Card, CardBody, CardHeader } from '../../ui/card';
-import { Meter } from '../../ui/data';
+import { Card } from '../../ui/card';
 import { EmptyState, Notice, Skeleton } from '../../ui/feedback';
 import { Tabs, type TabItem } from '../../ui/menu';
 import { PageHeader } from '../../ui/page';
@@ -27,28 +26,19 @@ const TABS: TabItem[] = [
   { value: 'retrieval', label: 'Retrieval' },
 ];
 
-const PURPOSE: Record<string, string> = {
-  consistency: 'Consistency study',
-  order_probe: 'Order study',
-  length_probe: 'Length study',
-};
-
 @Component({
   selector: 'pf-evaluation-page',
   imports: [
     RouterLink,
     LucideDownload,
-    Badge,
     Button,
     Card,
-    CardBody,
-    CardHeader,
-    Meter,
     EmptyState,
     Notice,
     Skeleton,
     Tabs,
     PageHeader,
+    EvaluationRunPanel,
     ConsistencySection,
     OrderSection,
     LengthSection,
@@ -61,7 +51,7 @@ const PURPOSE: Record<string, string> = {
   template: `
     <pf-page-header
       title="Evaluation lab"
-      description="Tests whether the AI Judge is consistent, fair and honest about its evidence. Each study says what counts as a failure."
+      description="Tests whether the AI Judge is consistent, unbiased and faithful to its evidence. Each study states what counts as a failure."
     >
       <a actions pfButton variant="secondary" [href]="'/api/campaigns/' + id() + '/evaluation/export.zip'" download [disabled]="!evaluation.data()">
         <svg lucideDownload></svg>Export data (ZIP)
@@ -104,29 +94,8 @@ const PURPOSE: Record<string, string> = {
           <pf-notice tone="info" title="This campaign is archived">The lab is read-only now. You can still read every result and export the data.</pf-notice>
         }
 
-        @if (summary.running.length > 0) {
-          <pf-card>
-            <pf-card-header title="Studies in progress" description="Each study is a set of judging runs. This page updates by itself." />
-            <pf-card-body class="space-y-3">
-              @for (r of summary.running; track r.run_id) {
-                <div class="space-y-1">
-                  <div class="flex flex-wrap items-center gap-2 text-[13px]">
-                    <span class="font-medium">{{ purpose[r.purpose] ?? r.purpose }}</span>
-                    @if (r.condition_label) {
-                      <span class="text-fg-muted">{{ r.condition_label }}</span>
-                    }
-                    <pf-badge [tone]="r.status === 'waiting_for_model' ? 'warning' : 'ai'" [live]="r.status === 'running'">
-                      {{ r.status === 'waiting_for_model' ? 'Waiting for the AI provider' : r.status === 'queued' ? 'Queued' : 'Running' }}
-                    </pf-badge>
-                  </div>
-                  <pf-meter [value]="r.completed_tasks" [max]="r.total_tasks > 1 ? r.total_tasks : 1" tone="ai" size="sm" [label]="(purpose[r.purpose] ?? r.purpose) + ' progress'" />
-                  @if (r.status_message) {
-                    <p class="text-[12.5px] text-fg-subtle">{{ r.status_message }}</p>
-                  }
-                </div>
-              }
-            </pf-card-body>
-          </pf-card>
+        @if (!readOnly()) {
+          <pf-evaluation-run-panel [cid]="id()" [summary]="summary" />
         }
 
         <div>
@@ -134,13 +103,13 @@ const PURPOSE: Record<string, string> = {
           <div role="tabpanel" [attr.aria-labelledby]="'tab-' + tab()" class="pt-5">
             @switch (tab()) {
               @case ('consistency') {
-                <pf-consistency-section [cid]="id()" [summary]="summary" />
+                <pf-consistency-section [summary]="summary" />
               }
               @case ('order') {
-                <pf-order-section [cid]="id()" [summary]="summary" />
+                <pf-order-section [summary]="summary" />
               }
               @case ('length') {
-                <pf-length-section [cid]="id()" [summary]="summary" />
+                <pf-length-section [summary]="summary" />
               }
               @case ('citations') {
                 <pf-citation-section [cid]="id()" [summary]="summary" [readOnly]="readOnly()" />
@@ -165,7 +134,6 @@ export class EvaluationPage {
   private readonly api = inject(Api);
   readonly id = input.required<string>();
   protected readonly tabs = TABS;
-  protected readonly purpose = PURPOSE;
   protected readonly errorMessage = errorMessage;
   protected readonly lockIcon = LucideLock;
   protected readonly tab = signal('consistency');

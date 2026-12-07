@@ -16,6 +16,8 @@ export type FundingVisibility = S['FundingVisibility'];
 export type BackerVisibility = S['BackerVisibility'];
 export type TransitionOption = S['TransitionOption'];
 export type CampaignOverview = S['CampaignOverview'];
+export type CampaignDeletionPreview = S['CampaignDeletionPreview'];
+export type CampaignDeleted = S['CampaignDeleted'];
 export type TeamList = S['TeamList'];
 export type TeamRow = S['TeamRow'];
 export type InvestorList = S['InvestorList'];
@@ -193,11 +195,12 @@ export function fromDateInput(value: string): string | null {
 
 export function noticePreview(title: string, lecturer: string, days: number): string {
   return (
-    'What we collect: your name, university email, team membership, uploaded proposal, slides and video link, coaching requests, ' +
-    'investments and, after the campaign, rubric scores. ' +
-    `Why: to run the ${title || 'campaign'} pitch assignment. ` +
-    'AI use: your text is sent to the AI model providers configured by the university only to produce hints and scores; it is never used to train or fine-tune any model. ' +
-    `Retention: data is kept for ${days} days after the campaign is archived, then deleted. ` +
-    `Your rights: ask ${lecturer || 'your lecturer'} to see or correct your data (Malaysian PDPA 2010).`
+    'What is collected: your name, university email address, team membership, uploaded proposal, slides and video link, ' +
+    'Pitch Coach requests, investments and, after the campaign, rubric scores. ' +
+    `Purpose: to run the ${title || 'campaign'} pitch assignment. ` +
+    'Use of AI: your text is sent only to the AI model providers configured by the university, only to produce hints and scores, ' +
+    'and it is never used to train or fine-tune any model. ' +
+    `Retention: the data is kept for ${days} days after the campaign is archived and is then deleted automatically. ` +
+    `Your rights: you may ask ${lecturer || 'your lecturer'} to see or correct your data.`
   );
 }

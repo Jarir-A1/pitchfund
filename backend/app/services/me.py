@@ -37,10 +37,12 @@ NOTICE_ACK_STATES = (
     CampaignStatus.PUBLISHED,
 )
 
+# NFR6: the purpose shown with the optional fairness declaration.
 DEMOGRAPHICS_PURPOSE = (
-    "Optional. Used only to check that the AI Judge treats groups of students fairly (NFR6). "
-    "Nobody can read your individual answers: the fairness audit only reports team-level groups, and "
-    "any group held by fewer than three teams is suppressed. You can change or delete this at any time."
+    "Optional. Your answers are used only to check that the AI Judge scores different groups of "
+    "students consistently. Nobody can see individual answers: results are reported only for groups "
+    "of at least three teams, and smaller groups are hidden. You can change or delete your answers "
+    "at any time."
 )
 
 

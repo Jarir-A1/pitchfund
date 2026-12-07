@@ -50,7 +50,7 @@ async def judging_overview(s: Scope, path: CampaignPath) -> JudgingOverview:
 )
 async def start_run(s: Scope, path: CampaignPath) -> JudgeRunOut:
     """Queues the run and returns at once (202); progress shows on the pulse (`judge_progress`).
-    Refused while another official run is active or when NFR3 blocks the Judge."""
+    Refused while another official run is active or when the AI settings do not allow the Judge to run."""
     return await service.start_official_run(s, path.campaign_id)
 
 
@@ -61,7 +61,7 @@ async def get_run(s: Scope, path: RunPath) -> JudgeRunOut:
 
 @bp.post(
     "/judge-runs/<run_id>/retry", response_model=JudgeRunOut, roles=LECTURER,
-    summary="Retry a run that waits for the AI provider or failed (lecturer, NFR14)",
+    summary="Retry a run that waits for the AI provider or failed (lecturer)",
 )
 async def retry_run(s: Scope, path: RunPath) -> JudgeRunOut:
     return await service.retry_run(s, path.run_id)
@@ -84,7 +84,7 @@ async def team_scorecard(s: Scope, path: CampaignTeamPath, query: ScorecardQuery
 
 @bp.post(
     "/judge-scores/<score_id>/override", response_model=Scorecard, roles=LECTURER,
-    summary="Override one criterion score or mark an escalated one (lecturer, review; FR30)",
+    summary="Override one criterion score or mark an escalated one (lecturer, review)",
 )
 async def override_score(s: Scope, path: ScorePath, body: OverrideRequest) -> Scorecard:
     """Returns the team's updated scorecard; the award proposals are recalculated."""
@@ -101,7 +101,7 @@ async def change_award(s: Scope, path: CampaignTeamPath, body: AwardUpdate) -> A
 
 @bp.post(
     "/campaigns/<campaign_id>/awards/publish", response_model=AwardsOut, roles=LECTURER,
-    summary="Confirm and publish the awards (lecturer; review -> published; FR29)",
+    summary="Confirm and publish the awards (lecturer; review -> published)",
 )
 async def publish_awards(s: Scope, path: CampaignPath, body: PublishRequest) -> AwardsOut:
     return await awards.publish_results(s, path.campaign_id, body)

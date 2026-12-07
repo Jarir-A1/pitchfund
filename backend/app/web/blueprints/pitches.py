@@ -22,7 +22,7 @@ bp = PFBlueprint("pitches", __name__, tag="pitches")
 
 class BrowseQuery(BaseModel):
     sort: SortKey | None = Field(
-        None, description="shuffled (default) | name | not_backed_first; funding sorts only when allowed (FR21)."
+        None, description="shuffled (default) | name | not_backed_first; funding sorts only when allowed."
     )
     q: str | None = Field(None, max_length=100, description="Search the idea, summary and visible name.")
     filter_: FilterKey = Field("all", alias="filter", description="all | backed | not_backed")
@@ -40,13 +40,13 @@ async def browse_pitches(s: Scope, path: CampaignPath, query: BrowseQuery) -> Pi
 @bp.get("/teams/<team_id>/pitch", response_model=PitchPage, roles=MEMBER, summary="Open a team's pitch page")
 async def pitch_page(s: Scope, path: TeamPath) -> PitchPage:
     """Card, members (unless anonymised), video with an embeddable player URL, funding as you
-    may see it, named backers when widened (FR18) and your own position on the team."""
+    may see it, named backers when widened and your own position on the team."""
     return await service.pitch_page(s, path.team_id)
 
 
 @bp.get("/teams/<team_id>/proposal", response_model=PitchProposal, roles=MEMBER, summary="Read a team's full proposal")
 async def team_proposal(s: Scope, path: TeamPath) -> PitchProposal:
-    """The current proposal's normalised text behind the card (FR16). 404 PROPOSAL_NOT_AVAILABLE
+    """The current proposal's normalised text behind the card. 404 PROPOSAL_NOT_AVAILABLE
     when no processed proposal exists; 409 PROPOSAL_NOT_YET_VISIBLE for other teams before the
-    funding window opens (IR 3.4.5)."""
+    funding window opens."""
     return await service.proposal_text(s, path.team_id)

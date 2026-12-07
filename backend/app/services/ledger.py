@@ -155,10 +155,10 @@ def closed_window_note(campaign: Campaign) -> str:
     """Why investing is not possible in the campaign's current state."""
     if campaign.status in (CampaignStatus.DRAFT, CampaignStatus.OPEN):
         return (
-            f"Investing has not started yet: the campaign is {status_label(campaign)}. "
+            f"Investing has not started yet: the campaign is {status_label(campaign).lower()}. "
             "It opens when your lecturer starts the funding window."
         )
-    return f"Investing is closed: the campaign is {status_label(campaign)}."
+    return f"Investing is closed: the campaign is {status_label(campaign).lower()}."
 
 
 def investing_note(campaign: Campaign, state: WalletState | None, role: str) -> str | None:
