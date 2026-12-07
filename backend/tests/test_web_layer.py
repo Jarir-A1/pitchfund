@@ -217,3 +217,9 @@ async def test_concurrent_requests_each_get_their_own_connection(factory):
         await login(c, world.lecturer["email"])
         answers = await asyncio.gather(*(c.get(f"/api/campaigns/{world.campaign}/pulse") for _ in range(8)))
     assert [a.status_code for a in answers] == [200] * 8
+
+
+async def test_public_readiness_check_reveals_no_versions(client):
+    response = await client.get("/api/ready")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "checks": {"database": "ok", "pgvector": "ok"}}
