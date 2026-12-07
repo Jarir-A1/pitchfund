@@ -17,6 +17,7 @@ export type ResultsOut = S['ResultsOut'];
 export type AwardLabel = NonNullable<ProposalRow['final_award']>;
 export type EvaluationSummary = S['EvaluationSummary'];
 export type StudyStarted = S['StudyStarted'];
+export type StudyStopped = S['StudyStopped'];
 export type CitationSample = S['CitationSample'];
 export type CitationSampleItem = S['CitationSampleItem'];
 export type CitationVerdict = NonNullable<CitationSampleItem['verdict']>;

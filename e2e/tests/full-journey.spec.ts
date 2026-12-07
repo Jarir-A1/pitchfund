@@ -2,7 +2,8 @@
  * The whole PitchFund journey in a real browser, following the TST101 testing guide:
  * admin -> lecturer -> campaign -> rubric and brief -> teams -> students and an investor ->
  * uploads and the Pitch Coach -> investing -> lock -> AI Judge -> review -> publish ->
- * results -> archive, plus privacy, audit, evaluation and password-reset checks.
+ * results -> archive, plus privacy, audit, evaluation and password-reset checks, and finally
+ * the lecturer deletes the campaign (which also removes this run's campaign data).
  *
  * Every person works in their own browser context (like a private window). Each run uses
  * new email addresses, so the test can run again and again on the same database.
@@ -468,6 +469,13 @@ test('the full TST101 journey works for every role', async ({ browser }) => {
   await test.step('13. Review: mark escalations, override one score, publish', async () => {
     await transition(lecturer.page, campaignId, 'Start the review');
     const page = lecturer.page;
+    // The evaluation lab offers its two presets with a time estimate. The test never starts a
+    // run: on the live site that would spend the free AI quota needed for manual testing.
+    await page.goto(`/lecturer/campaigns/${campaignId}/evaluation`);
+    await expect(page.getByRole('radio', { name: /Quick/ })).toBeVisible();
+    await expect(page.getByRole('radio', { name: /Standard/ })).toBeVisible();
+    await expect(page.getByText(/About \d+–\d+ minutes/).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Run Standard evaluation/ })).toBeEnabled();
     for (const team of ['GreenCup', 'FixIt Corner']) {
       await page.goto(`/lecturer/campaigns/${campaignId}/judging/${teamIds[team]}`);
       await expect(page.getByText(/Rubric score/).first()).toBeVisible();
@@ -554,6 +562,23 @@ test('the full TST101 journey works for every role', async ({ browser }) => {
     await page.locator('#confirm').fill('NewPass2026');
     await apiJson(page, 'POST', '/api/auth/reset-password', () => page.getByRole('button', { name: /save|reset|change|set/i }).last().click());
     await signIn((await persona(browser)).page, P.mei.email, 'NewPass2026');
+  });
+
+  await test.step('18. The lecturer deletes the campaign; its participants are told it is gone', async () => {
+    const page = lecturer.page;
+    await page.goto(`/lecturer/campaigns/${campaignId}?tab=controls`);
+    await page.getByRole('button', { name: 'Delete campaign' }).click();
+    const dialog = page.locator('[role=alertdialog]').last();
+    await expect(dialog).toBeVisible();
+    const confirm = dialog.getByRole('button', { name: 'Delete permanently' });
+    await expect(confirm, 'the title must be typed first').toBeDisabled();
+    await dialog.getByRole('textbox').fill(TITLE);
+    await apiJson(page, 'DELETE', `/campaigns/${campaignId}`, () => confirm.click());
+    await page.waitForURL('**/lecturer');
+    await expect(page.getByText(`"${TITLE}" was deleted.`)).toBeVisible();
+    await expect(page.locator('main').getByText(TITLE)).toHaveCount(0);
+    await ali.page.goto(`/student/c/${campaignId}/room`);
+    await expect(ali.page.getByText('This campaign is no longer available')).toBeVisible();
   });
 
   for (const p of [admin, lecturer, ali, mei, ravi, sara, investor]) await p.context.close();

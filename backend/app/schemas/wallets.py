@@ -37,7 +37,7 @@ class InvestRequest(BaseModel):
     def _whole_number(cls, value: object) -> object:
         """Accept 250, 250.0 and "250"; refuse fractions and non-numbers with a message a
         student understands. Zero and negative whole numbers pass through on purpose: the
-        service refuses them with the stable code INVALID_AMOUNT (SPEC 4.4)."""
+        service refuses them with the stable code INVALID_AMOUNT."""
         if isinstance(value, bool):  # bool is an int subclass: True must not mean V$1
             raise ValueError("Enter a whole number of virtual dollars, for example 250.")
         if isinstance(value, int):
@@ -58,8 +58,8 @@ class WalletSummary(BaseModel):
     opening: int = Field(description="Opening balance given by the lecturer.")
     invested: int = Field(description="Net virtual dollars currently placed in teams.")
     balance: int = Field(description="Virtual dollars still available to invest.")
-    distinct_teams: int = Field(description="Number of different teams currently backed (FR15).")
-    min_required: int = Field(description="Distinct teams needed before the wallet counts as complete (FR15).")
+    distinct_teams: int = Field(description="Number of different teams currently backed.")
+    min_required: int = Field(description="Distinct teams needed before the wallet counts as complete.")
     complete: bool = Field(description="True once distinct_teams >= min_required.")
     revoked: bool = Field(description="True when the lecturer withdrew this wallet.")
 
@@ -68,7 +68,7 @@ class WalletHolding(BaseModel):
     """One team the wallet currently backs (net amount > 0)."""
 
     team_id: uuid.UUID
-    display_name: str = Field(description="Team name, or 'Team T04' in anonymised mode (FR19).")
+    display_name: str = Field(description="Team name, or 'Team T04' in anonymised mode.")
     code: str
     idea: str
     color_index: int
@@ -97,7 +97,7 @@ class WalletEntry(BaseModel):
 
 
 class MyWallet(BaseModel):
-    """GET /campaigns/{id}/wallet - the participant's wallet page (FR13-FR15)."""
+    """GET /campaigns/{id}/wallet - the participant's wallet page."""
 
     wallet_id: uuid.UUID
     campaign_id: uuid.UUID
@@ -106,7 +106,7 @@ class MyWallet(BaseModel):
     opening: int
     invested: int
     balance: int
-    cap: int = Field(description="Per-team investment cap set by the lecturer (FR3).")
+    cap: int = Field(description="Per-team investment cap set by the lecturer.")
     distinct_teams: int
     min_required: int
     complete: bool
@@ -124,7 +124,7 @@ class TeamFundingSnapshot(BaseModel):
 
     team_id: uuid.UUID
     display_name: str
-    total: int | None = Field(description="Team total, or null when hidden from you (FR17).")
+    total: int | None = Field(description="Team total, or null when hidden from you.")
     backers: int | None
     totals_visible: bool
     my_investment: int
@@ -142,7 +142,7 @@ class LedgerActionResult(BaseModel):
 
 # --------------------------------------------------------------------------- lecturer views
 class CampaignWalletRow(BaseModel):
-    """One wallet in the lecturer's wallet table (SPEC 4.4)."""
+    """One wallet in the lecturer's wallet table."""
 
     wallet_id: uuid.UUID
     user_id: uuid.UUID
@@ -164,7 +164,7 @@ class CampaignWalletRow(BaseModel):
 class CampaignWalletTotals(BaseModel):
     wallets: int
     active: int = Field(description="Wallets that have not been revoked.")
-    complete: int = Field(description="Active wallets that meet the minimum distinct allocations (FR15).")
+    complete: int = Field(description="Active wallets that meet the minimum distinct allocations.")
     completion_rate: float = Field(description="complete / active, 0..1 (0 when there are no active wallets).")
     opening_total: int
     invested_total: int

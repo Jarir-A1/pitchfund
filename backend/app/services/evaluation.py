@@ -1,17 +1,23 @@
 """The evaluation lab (module I; IR 3.8; NFR4, NFR5, NFR6, NFR13).
 
-The lab asks whether the AI Judge can be trusted, using studies a lecturer starts from the
-lab page. Every study is a set of ordinary judging runs (services.judge.start_run) grouped
-by `judge_runs.study_id`, so each one is queued, scored, gated and reproducible exactly
-like the official run (NFR13):
+The lab asks whether the AI Judge can be trusted. The lecturer runs the whole evaluation
+with one button and one of two presets (Quick or Standard, PRESETS); every study is a set
+of ordinary judging runs (services.judge.start_run) grouped by `judge_runs.study_id`, so
+each one is queued, scored, gated and reproducible exactly like the official run (NFR13):
 
-    consistency    the same proposals judged `repeats` times at temperature 0.0 (A) and
-                   0.7 (B). NFR4: repeated scores must not spread by more than one band.
-    order probe    `permutations` runs, each with its own seed and so its own submission
-                   order. NFR5: the position in the batch must not move the score.
-    length probe   one proposal as three probe variants (original / padded with neutral
+    consistency    every proposal judged `repeats` times at temperature 0.0. The official
+                   run (also at 0.0) counts as the first repeat when it is comparable.
+                   NFR4: repeated scores must not spread by more than one band.
+    order          measured on the same runs: each run draws a submission order the others
+                   did not use (counterbalancing). NFR5: position must not move the score.
+    length         one proposal as three probe variants (original / padded with neutral
                    filler / trimmed of its least rubric-related sentences). A fair Judge
                    does not reward padding.
+
+The lecturer can stop a running evaluation (finished runs are kept) and add runs to the
+latest study later, for example when the AI provider's daily quota has reset. Before a
+run the lab estimates the time (measured on this model's recent runs, padded by a safety
+margin) and the tokens, and warns when the provider's daily allowance would be exceeded.
 
 Measures that need no extra run come from the latest completed official run: citation
 accuracy (evidence-gate pass rates plus a manual audit of a seeded sample), agreement
@@ -35,16 +41,17 @@ import zipfile
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.base import ProviderConfigError, get_ai_config
+from app.ai.prompts import JUDGE_PROMPT_VERSION
 from app.ai.providers import get_client
 from app.core import audit
 from app.core.context import Scope
@@ -77,6 +84,7 @@ from app.rag.embeddings import embed_passages, local_model_enabled, model_name
 from app.rag.ingest import advisory_lock, queue_missing_embeddings
 from app.rag.text import normalize_text, overlap_ratio, word_count
 from app.schemas.evaluation import (
+    ActiveStudy,
     Agreement,
     BlindCriterion,
     BlindMark,
@@ -88,30 +96,33 @@ from app.schemas.evaluation import (
     CitationSample,
     CitationSampleItem,
     ConsistencyCondition,
-    ConsistencyRequest,
     ConsistencyStudy,
     CriterionAgreement,
     CriterionConsistency,
+    EvaluationPlan,
+    EvaluationRunRequest,
     EvaluationSummary,
     Fairness,
     FairnessComparison,
     FairnessGroup,
-    LengthProbeRequest,
     LengthRegression,
     LengthStudy,
     LengthVariant,
     MarksRequest,
     MarksSaved,
-    OrderProbeRequest,
+    MoreRunsRequest,
     OrderStudy,
+    PresetPlan,
     ProbeVariantOut,
     StatOut,
     StudyRun,
     StudyStarted,
+    StudyStopped,
 )
 from app.services import awards, funding, judge, scoring
 from app.services.access import JUDGE_STATES, load_campaign, require_lecturer, require_status
 from app.services.awards import RUN_ACTIVE_STATES, context_snippet
+from app.services.rubric import confirmed_rubric
 
 # Lifecycle rules. Studies are judging runs, so they run when the Judge may (locked/review).
 # Results stay readable afterwards; archived campaigns are read-only (SPEC 2.2).
@@ -119,13 +130,19 @@ VIEW_STATES = (CampaignStatus.LOCKED, CampaignStatus.REVIEW, CampaignStatus.PUBL
 RECORD_STATES = (CampaignStatus.LOCKED, CampaignStatus.REVIEW, CampaignStatus.PUBLISHED)
 STUDY_STATES = JUDGE_STATES
 
-CONSISTENCY_CONDITIONS: tuple[tuple[str, float], ...] = (("A", 0.0), ("B", 0.7))
 DEFAULT_BANDS = 5           # band = max_score / 5 when the rubric lists no levels (NFR4)
 PAD_SHARE = 0.40            # padded variant: +40% words of neutral filler
 TRIM_SHARE = 0.25           # trimmed variant: drop ~25% of sentences
 FAIRNESS_MIN_TEAMS = 3      # k-anonymity: smaller groups are suppressed by the database (NFR6)
 CITATION_AUDIT_TARGET = 50  # sample size of the manual citation audit (IR 3.8)
 KIND_ORDER = (ProbeVariantKind.ORIGINAL.value, ProbeVariantKind.PADDED.value, ProbeVariantKind.TRIMMED.value)
+# Readable names for the fairness groups, used in notes the lecturer reads.
+GROUP_LABELS = {
+    "english_first": "English as a first language",
+    "english_additional": "English as an additional language",
+    "domestic": "Domestic students",
+    "international": "International students",
+}
 FAIRNESS_PAIRS = (
     ("language", "language_group", ("english_first", "english_additional")),
     ("residency", "residency_group", ("domestic", "international")),
@@ -314,12 +331,54 @@ async def _index_variants(session: AsyncSession, variants: Sequence[ProbeVariant
 
 
 # =============================================================================
-# Starting studies
+# Running the evaluation (one button, two presets)
 # =============================================================================
+PresetKey = Literal["quick", "standard"]
+
+
+@dataclass(frozen=True)
+class Preset:
+    key: PresetKey
+    label: str
+    repeats: int  # judgements of every proposal in the consistency study, official run included
+    description: str
+
+
+PRESETS: dict[PresetKey, Preset] = {
+    "quick": Preset(
+        "quick", "Quick", 2,
+        "Two judgements of every proposal: the minimum that shows whether scores move between runs.",
+    ),
+    "standard": Preset(
+        "standard", "Standard", 3,
+        "Three judgements of every proposal: enough to estimate spread and order effects for the report.",
+    ),
+}
+MAX_REPEATS = 8                   # judgements per proposal in one study, added runs included
+LENGTH_VARIANTS = len(KIND_ORDER)  # original, padded and trimmed copy of one proposal
+FALLBACK_SECONDS_PER_CALL = 60.0  # the pace of a free AI plan, used until a run of this model is timed
+FALLBACK_TOKENS_PER_CALL = 4000
+SPEED_SAMPLE_RUNS = 3             # recent completed runs the speed estimate is measured on
+MARGIN_MINUTES = (5, 10)          # added to every time estimate, so the lab never under-promises
+
+
+def _label(temperature: float | None) -> str:
+    return f"Temperature {temperature:.1f}" if temperature is not None else "Provider default"
+
+
+def _estimate_minutes(calls: int, seconds_per_call: float) -> tuple[int, int]:
+    """A time range for `calls` model calls, padded by MARGIN_MINUTES and rounded up to
+    five minutes: a lecturer plans around the estimate, so it errs on the long side."""
+    base = calls * seconds_per_call / 60
+    low = 5 * math.ceil((base + MARGIN_MINUTES[0]) / 5)
+    high = max(low + 5, 5 * math.ceil((base + MARGIN_MINUTES[1]) / 5))
+    return low, high
+
+
 async def _begin_study(s: Scope, campaign_id: uuid.UUID) -> Campaign:
-    """One study at a time per campaign: a double click must not queue twenty runs and
-    exhaust the AI budget. The advisory lock makes the check safe under concurrency."""
-    campaign = await _campaign(s, campaign_id, STUDY_STATES, "run an evaluation study")
+    """One evaluation at a time per campaign: a double click must not queue a second batch
+    of runs and exhaust the AI budget. The advisory lock makes the check safe under concurrency."""
+    campaign = await _campaign(s, campaign_id, STUDY_STATES, "run the evaluation")
     await advisory_lock(s.session, f"evaluation:{campaign.id}")
     active = await s.session.scalar(
         select(func.count())
@@ -332,7 +391,7 @@ async def _begin_study(s: Scope, campaign_id: uuid.UUID) -> Campaign:
     )
     if active:
         raise Conflict(
-            "An evaluation study is still running. Wait for it to finish, or cancel its runs, before starting another.",
+            "An evaluation is already running. Stop it, or wait for it to finish, before starting another.",
             code="STUDY_IN_PROGRESS",
         )
     return campaign
@@ -347,6 +406,8 @@ async def _start(
     label: str,
     temperature: float | None,
     index: int,
+    study: dict[str, Any],
+    avoid_orders: Sequence[Sequence[str]] = (),
     probe_variant_ids: Sequence[uuid.UUID] | None = None,
 ) -> JudgeRun:
     return await judge.start_run(
@@ -359,89 +420,53 @@ async def _start(
         run_index=index,
         study_id=study_id,
         probe_variant_ids=probe_variant_ids,
+        avoid_orders=avoid_orders,
+        study=study,
         created_by=s.user.id,
         ip=s.ip,
     )
 
 
-async def _record_study(s: Scope, campaign: Campaign, study_id: uuid.UUID, purpose: RunPurpose, **payload: Any) -> None:
-    await audit.record(
-        s.session,
-        s.ctx,
-        "evaluation.study_started",
-        owner_lecturer_id=campaign.owner_lecturer_id,
-        campaign_id=campaign.id,
-        entity_type="evaluation_study",
-        entity_id=study_id,
-        payload={"purpose": purpose.value, **payload},
-        ip=s.ip,
-    )
-    await s.session.flush()
-
-
-async def start_consistency(s: Scope, campaign_id: uuid.UUID, body: ConsistencyRequest) -> StudyStarted:
-    """NFR4: `repeats` runs at temperature 0.0 (A) and 0.7 (B). When the model ignores
-    temperature both conditions run at the provider default, and the result says so."""
-    campaign = await _begin_study(s, campaign_id)
-    supported, model = _judge_temperature_support()
-    study_id = uuid.uuid4()
-    runs: list[JudgeRun] = []
-    for name, temperature in CONSISTENCY_CONDITIONS:
-        requested = temperature if supported else None
-        label = f"{name}: temperature {requested:.1f}" if requested is not None else f"{name}: provider default"
-        for index in range(1, body.repeats + 1):
-            runs.append(
-                await _start(s, campaign, study_id, RunPurpose.CONSISTENCY, label=label, temperature=requested, index=index)
-            )
-    await _record_study(
-        s, campaign, study_id, RunPurpose.CONSISTENCY, repeats=body.repeats, runs=len(runs), temperature_supported=supported
-    )
-    return StudyStarted(
-        study_id=study_id,
-        purpose=RunPurpose.CONSISTENCY.value,
-        runs=[judge.run_out(r) for r in runs],
-        note=None if supported else _no_temperature_note(model),
+def _comparable(run: JudgeRun | None, sources: Sequence[uuid.UUID], rubric_id: str | None, applied: bool) -> bool:
+    """Can a completed run count as one repeat of a new study? Only when it judged the same
+    proposals against the same rubric with the same model, prompt and temperature."""
+    if run is None or run.status != RunStatus.COMPLETED or run.is_stale or rubric_id is None:
+        return False
+    spec = get_ai_config().judge
+    return (
+        run.provider == spec.provider
+        and run.model_name == spec.model
+        and run.prompt_version == JUDGE_PROMPT_VERSION
+        and str((run.retrieval_params or {}).get("rubric_id") or "") == rubric_id
+        and run.temperature is not None
+        and float(run.temperature) == judge.OFFICIAL_TEMPERATURE
+        and run.temperature_applied == applied
+        and {str(i) for i in run.submission_order} == {str(i) for i in sources}
     )
 
 
-async def start_order_probe(s: Scope, campaign_id: uuid.UUID, body: OrderProbeRequest) -> StudyStarted:
-    """NFR5: each run draws its own random seed, so its own submission order. Temperature
-    0.0 (when supported) keeps sampling noise from masquerading as an order effect."""
-    campaign = await _begin_study(s, campaign_id)
-    supported, model = _judge_temperature_support()
-    temperature = 0.0 if supported else None
-    study_id = uuid.uuid4()
-    runs = [
-        await _start(
-            s, campaign, study_id, RunPurpose.ORDER_PROBE, label=f"order {i}", temperature=temperature, index=i
-        )
-        for i in range(1, body.permutations + 1)
-    ]
-    await _record_study(s, campaign, study_id, RunPurpose.ORDER_PROBE, permutations=body.permutations)
-    note = None
-    if not supported:
-        note = f"Temperature not supported by {model}; score changes mix order effects with default-sampling variance."
-    return StudyStarted(
-        study_id=study_id, purpose=RunPurpose.ORDER_PROBE.value, runs=[judge.run_out(r) for r in runs], note=note
-    )
+async def _rubric_id(session: AsyncSession, campaign_id: uuid.UUID) -> str | None:
+    rubric = await confirmed_rubric(session, campaign_id)
+    return str(rubric.id) if rubric is not None else None
 
 
-async def start_length_probe(s: Scope, campaign_id: uuid.UUID, body: LengthProbeRequest) -> StudyStarted:
-    """Length bias (IR 3.8): judge the original, a padded and a trimmed copy of one
-    proposal. Variants are separate rows so the team's version history stays truthful."""
-    campaign = await _begin_study(s, campaign_id)
-    submission = await s.session.get(Submission, body.submission_id)
-    if submission is None or submission.campaign_id != campaign.id:
-        raise NotFound("That submission does not exist in this campaign.", field="submission_id")
-    if submission.proposal_status != ProcessingStatus.READY or not submission.proposal_text:
-        raise InvalidState(
-            "This submission has no processed proposal to probe. Choose one whose proposal finished processing.",
-            code="PROPOSAL_NOT_READY",
-        )
+async def _length_submission(session: AsyncSession, sources: Sequence[uuid.UUID]) -> Submission | None:
+    """The proposal the length study pads and trims: the one of median length, so the
+    probe is run on a typical proposal rather than the shortest or the longest."""
+    if not sources:
+        return None
+    rows = (await session.execute(select(Submission).where(Submission.id.in_(list(sources))))).scalars().all()
+    ordered = sorted(rows, key=lambda sub: (sub.proposal_word_count or 0, str(sub.id)))
+    return ordered[(len(ordered) - 1) // 2] if ordered else None
+
+
+async def _make_variants(s: Scope, campaign: Campaign, submission: Submission) -> list[ProbeVariant]:
+    """The original, a padded and a trimmed copy of one proposal, chunked like a proposal.
+    Variants are separate rows so the team's own version history stays truthful."""
     criterion_texts = await _criterion_texts(s.session, campaign.id)
     if not criterion_texts:
         raise InvalidState("The campaign has no confirmed rubric to judge against.", code="NO_RUBRIC")
-    original = submission.proposal_text
+    original = submission.proposal_text or ""
     texts = {
         ProbeVariantKind.ORIGINAL.value: original,
         ProbeVariantKind.PADDED.value: pad_text(original),
@@ -462,35 +487,182 @@ async def start_length_probe(s: Scope, campaign_id: uuid.UUID, body: LengthProbe
     await s.session.flush()
     await _index_variants(s.session, variants)
     await s.session.flush()
+    return variants
 
+
+async def start_evaluation(s: Scope, campaign_id: uuid.UUID, body: EvaluationRunRequest) -> StudyStarted:
+    """Run the whole evaluation with one preset.
+
+    consistency  the proposals are judged `repeats` times at temperature 0.0. The latest
+                 official run counts as the first repeat when it is comparable, so Quick
+                 adds one run and Standard two.
+    order        measured on the same runs: each draws a submission order the others did
+                 not use (counterbalancing), so no extra run is needed.
+    length       one run over an original, padded and trimmed copy of a typical proposal.
+    """
+    preset = PRESETS[body.preset]
+    campaign = await _begin_study(s, campaign_id)
+    sources = await judge.study_sources(s.session, campaign)
+    if not sources:
+        raise InvalidState("No team has a processed proposal to evaluate yet.", code="NO_SUBMISSIONS")
     supported, model = _judge_temperature_support()
-    team = await s.session.get(Team, submission.team_id)
+    temperature = judge.OFFICIAL_TEMPERATURE
+    official = await _official_run(s.session, campaign.id)
+    baseline = official if _comparable(official, sources, await _rubric_id(s.session, campaign.id), supported) else None
     study_id = uuid.uuid4()
-    run = await _start(
-        s,
-        campaign,
-        study_id,
-        RunPurpose.LENGTH_PROBE,
-        label=f"length probe: {team.code if team else 'team'}",
-        temperature=0.0 if supported else None,
-        index=1,
-        probe_variant_ids=[v.id for v in variants],
+    study = {"preset": preset.key, "repeats": preset.repeats, "baseline_run_id": str(baseline.id) if baseline else None}
+    orders: list[Sequence[str]] = [baseline.submission_order] if baseline else []
+    first_index = 2 if baseline else 1
+    runs: list[JudgeRun] = []
+    for index in range(first_index, preset.repeats + 1):
+        run = await _start(
+            s, campaign, study_id, RunPurpose.CONSISTENCY,
+            label=_label(temperature if supported else None), temperature=temperature, index=index,
+            study=study, avoid_orders=orders,
+        )
+        runs.append(run)
+        orders.append(run.submission_order)
+
+    submission = await _length_submission(s.session, sources)
+    variants: list[ProbeVariant] = []
+    if submission is not None:
+        variants = await _make_variants(s, campaign, submission)
+        team = await s.session.get(Team, submission.team_id)
+        runs.append(
+            await _start(
+                s, campaign, study_id, RunPurpose.LENGTH_PROBE,
+                label=f"length: {team.code if team else 'proposal'}", temperature=temperature, index=1,
+                study=study, probe_variant_ids=[v.id for v in variants],
+            )
+        )
+    await audit.record(
+        s.session,
+        s.ctx,
+        "evaluation.study_started",
+        owner_lecturer_id=campaign.owner_lecturer_id,
+        campaign_id=campaign.id,
+        entity_type="evaluation_study",
+        entity_id=study_id,
+        payload={
+            **study,
+            "runs": len(runs),
+            "temperature_supported": supported,
+            "length_submission_id": str(submission.id) if submission else None,
+        },
+        ip=s.ip,
     )
-    await _record_study(
-        s,
-        campaign,
-        study_id,
-        RunPurpose.LENGTH_PROBE,
-        submission_id=str(submission.id),
-        word_counts={v.kind: v.word_count for v in variants},
-    )
+    await s.session.flush()
     return StudyStarted(
         study_id=study_id,
-        purpose=RunPurpose.LENGTH_PROBE.value,
-        runs=[judge.run_out(run)],
+        purpose="evaluation",
+        runs=[judge.run_out(r) for r in runs],
         probe_variants=[ProbeVariantOut(id=v.id, kind=v.kind, word_count=v.word_count) for v in variants],
         note=None if supported else _no_temperature_note(model),
     )
+
+
+def _add_runs_problem(lab: _Lab, sources: Sequence[uuid.UUID], extra: int = 1) -> str | None:
+    """Why the latest study cannot take more runs, or None."""
+    studies = lab.studies(RunPurpose.CONSISTENCY)
+    if not studies:
+        return "Run the evaluation first. More runs extend its consistency study."
+    runs = lab.with_baseline(studies[0])
+    spec = get_ai_config().judge
+    if any(run.model_name != spec.model or run.provider != spec.provider for run in runs):
+        return "The AI Judge model has changed since the latest study. Run a new evaluation instead."
+    if {str(i) for i in runs[-1].submission_order} != {str(i) for i in sources}:
+        return "The set of processed proposals has changed since the latest study. Run a new evaluation instead."
+    if len([r for r in runs if r.status != RunStatus.CANCELLED]) + extra > MAX_REPEATS:
+        return f"A study holds at most {MAX_REPEATS} judgements of each proposal."
+    return None
+
+
+async def add_runs(s: Scope, campaign_id: uuid.UUID, body: MoreRunsRequest) -> StudyStarted:
+    """Extend the latest consistency study, for example after the AI provider's daily quota
+    has reset. New runs keep the study's temperature and draw unused submission orders."""
+    campaign = await _begin_study(s, campaign_id)
+    lab = await _load_lab(s.session, campaign)
+    sources = await judge.study_sources(s.session, campaign)
+    problem = _add_runs_problem(lab, sources, body.runs)
+    if problem:
+        raise InvalidState(problem, code="CANNOT_ADD_RUNS")
+    existing = lab.studies(RunPurpose.CONSISTENCY)[0]
+    runs_so_far = lab.with_baseline(existing)
+    first = existing[0]
+    study_id = first.study_id
+    assert study_id is not None  # studies are grouped by study_id, so a study run always has one
+    study = dict((first.retrieval_params or {}).get("study") or {})
+    orders: list[Sequence[str]] = [run.submission_order for run in runs_so_far]
+    next_index = max(run.run_index for run in runs_so_far) + 1
+    temperature = float(first.temperature) if first.temperature is not None else None
+    added: list[JudgeRun] = []
+    for offset in range(body.runs):
+        run = await _start(
+            s, campaign, study_id, RunPurpose.CONSISTENCY,
+            label=first.condition_label or _label(temperature), temperature=temperature, index=next_index + offset,
+            study=study, avoid_orders=orders,
+        )
+        added.append(run)
+        orders.append(run.submission_order)
+    await audit.record(
+        s.session,
+        s.ctx,
+        "evaluation.runs_added",
+        owner_lecturer_id=campaign.owner_lecturer_id,
+        campaign_id=campaign.id,
+        entity_type="evaluation_study",
+        entity_id=first.study_id,
+        payload={"runs": len(added)},
+        ip=s.ip,
+    )
+    await s.session.flush()
+    return StudyStarted(study_id=study_id, purpose="evaluation", runs=[judge.run_out(r) for r in added])
+
+
+async def stop_evaluation(s: Scope, campaign_id: uuid.UUID) -> StudyStopped:
+    """Cancel every unfinished run of the running evaluation. Finished runs stay, and the
+    studies are computed from them, so a stopped evaluation still reports what it measured.
+    Idempotent: when nothing is running any more, nothing is cancelled."""
+    campaign = await _campaign(s, campaign_id, VIEW_STATES, "stop the evaluation")
+    await advisory_lock(s.session, f"evaluation:{campaign.id}")
+    active = (
+        await s.session.execute(
+            select(JudgeRun)
+            .where(
+                JudgeRun.campaign_id == campaign.id,
+                JudgeRun.purpose != RunPurpose.OFFICIAL.value,
+                JudgeRun.status.in_([str(st) for st in RUN_ACTIVE_STATES]),
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().all()
+    if not active:  # it finished while the lecturer was deciding: nothing to stop
+        return StudyStopped(cancelled=0, kept=0)
+    for run in active:
+        await judge.cancel_active_run(
+            s.session, s.ctx, run, campaign,
+            message="Stopped by the lecturer. Runs that had finished stay in the results.", ip=s.ip,
+        )
+    study_ids = {run.study_id for run in active}
+    kept = await s.session.scalar(
+        select(func.count())
+        .select_from(JudgeRun)
+        .where(JudgeRun.study_id.in_(list(study_ids)), JudgeRun.status == RunStatus.COMPLETED.value)
+    )
+    await audit.record(
+        s.session,
+        s.ctx,
+        "evaluation.study_stopped",
+        owner_lecturer_id=campaign.owner_lecturer_id,
+        campaign_id=campaign.id,
+        entity_type="evaluation_study",
+        entity_id=next(iter(study_ids)) if len(study_ids) == 1 else None,
+        payload={"cancelled_runs": len(active), "kept_runs": int(kept or 0)},
+        ip=s.ip,
+    )
+    await s.session.flush()
+    return StudyStopped(cancelled=len(active), kept=int(kept or 0))
 
 
 # =============================================================================
@@ -537,6 +709,13 @@ class _Lab:
             if run.purpose == purpose.value and run.study_id is not None:
                 groups.setdefault(run.study_id, []).append(run)
         return list(reversed(groups.values()))
+
+    def with_baseline(self, runs: Sequence[JudgeRun]) -> list[JudgeRun]:
+        """A study's runs, preceded by the official run it counted as its first repeat."""
+        meta = (runs[0].retrieval_params or {}).get("study") or {} if runs else {}
+        baseline_id = str(meta.get("baseline_run_id") or "")
+        baseline = next((run for run in self.runs if str(run.id) == baseline_id), None)
+        return ([baseline] if baseline is not None else []) + [run for run in runs if run is not baseline]
 
     def official_rows(self) -> list[Any]:
         if self.official is None:
@@ -633,7 +812,7 @@ def _criterion_consistency(
         share_beyond_one_band=_rate(beyond, len(repeated)),
         # Submissions are the targets and the repeated runs the raters (absolute agreement).
         icc=_stat(stats.icc(matrix, "ICC(2,1)")),
-        passes_nfr4=(beyond == 0) if repeated else None,
+        consistent=(beyond == 0) if repeated else None,
     )
 
 
@@ -651,21 +830,29 @@ def _consistency_condition(lab: _Lab, label: str, runs: Sequence[JudgeRun]) -> C
         temperature_applied=all(run.temperature_applied for run in runs),
         completed_runs=len(done),
         criteria=items,
-        failing_criteria=[item.code for item in items if item.passes_nfr4 is False],
+        failing_criteria=[item.code for item in items if item.consistent is False],
     )
 
 
-def _consistency_study(lab: _Lab, runs: Sequence[JudgeRun]) -> ConsistencyStudy:
+def _consistency_study(lab: _Lab, study_runs: Sequence[JudgeRun]) -> ConsistencyStudy:
+    """One study: its own runs plus the official run it reused as the first repeat. The
+    official run has no condition label, so it joins the study's (single) condition."""
+    runs = lab.with_baseline(study_runs)
+    study_first = study_runs[0]
+    meta = (study_first.retrieval_params or {}).get("study") or {}
     conditions: dict[str, list[JudgeRun]] = {}
     for run in runs:
-        conditions.setdefault(run.condition_label or "default", []).append(run)
-    first = runs[0]
+        label = run.condition_label if run.purpose != RunPurpose.OFFICIAL else study_first.condition_label
+        conditions.setdefault(label or "default", []).append(run)
     return ConsistencyStudy(
-        study_id=first.study_id,
-        created_at=first.created_at,
-        model=f"{first.provider} / {first.model_name}",
-        complete=_complete(runs),
-        note=None if all(run.temperature_applied for run in runs) else _no_temperature_note(first.model_name),
+        study_id=study_first.study_id,
+        created_at=study_first.created_at,
+        model=f"{study_first.provider} / {study_first.model_name}",
+        preset=meta.get("preset"),
+        baseline_run_id=meta.get("baseline_run_id"),
+        planned_repeats=int(meta.get("repeats") or len(runs)),
+        complete=_complete(study_runs),
+        note=None if all(run.temperature_applied for run in runs) else _no_temperature_note(study_first.model_name),
         conditions=[_consistency_condition(lab, label, group) for label, group in conditions.items()],
     )
 
@@ -673,7 +860,11 @@ def _consistency_study(lab: _Lab, runs: Sequence[JudgeRun]) -> ConsistencyStudy:
 # =============================================================================
 # Order effects (NFR5)
 # =============================================================================
-def _order_study(lab: _Lab, runs: Sequence[JudgeRun]) -> OrderStudy:
+def _order_study(lab: _Lab, study_runs: Sequence[JudgeRun]) -> OrderStudy:
+    """Order effects, measured on the runs of a consistency study (official run included):
+    every run judged the proposals in a different order, so the same task was scored at
+    different positions in the batch."""
+    runs = lab.with_baseline(study_runs)
     done = _completed(runs)
     positions: list[int] = []
     fractions: list[float] = []
@@ -697,15 +888,20 @@ def _order_study(lab: _Lab, runs: Sequence[JudgeRun]) -> OrderStudy:
             dev_positions.extend(p for p, _ in pairs)
             deviations.extend(round(f - centre, 9) for _, f in pairs)  # no float dust
     distinct = len({tuple(run.submission_order) for run in runs})
+    proposals = len(runs[0].submission_order) if runs else 0
+    possible = math.factorial(proposals) if proposals < 10 else None
     notes = []
     if distinct < len(runs):
-        notes.append(f"Only {distinct} distinct submission orders were drawn for {len(runs)} runs.")
+        if possible is not None and distinct >= possible:
+            notes.append(f"With {proposals} proposals only {possible} different orders exist, so some runs share an order.")
+        else:
+            notes.append(f"Only {distinct} different submission orders were used across {len(runs)} runs.")
     if deviations and all(abs(d) < 1e-9 for d in deviations):
         notes.append("Every task kept the same score in every order: no order effect was observed.")
     return OrderStudy(
-        study_id=runs[0].study_id,
-        created_at=runs[0].created_at,
-        complete=_complete(runs),
+        study_id=study_runs[0].study_id,
+        created_at=study_runs[0].created_at,
+        complete=_complete(study_runs),
         completed_runs=len(done),
         distinct_orders=distinct,
         position_vs_score=_stat(stats.spearman(positions, fractions)),
@@ -899,7 +1095,7 @@ async def _agreement(session: AsyncSession, lab: _Lab) -> Agreement:
     marks = await _marks(session, lab.campaign)
     pairs = _pairs(lab, marks)
     if not marks or lab.official is None:
-        note = "No blind marks yet: mark the proposals on the blind-marking page." if not marks else (
+        note = "No blind marks yet. Enter your marks in the blind marking grid above." if not marks else (
             "Run the official AI Judge first: agreement compares your marks with its scores."
         )
         empty = _missing(note)
@@ -941,10 +1137,10 @@ async def _agreement(session: AsyncSession, lab: _Lab) -> Agreement:
 def _comparison(dimension: str, a: str, b: str, members: dict[str, list[uuid.UUID]], rubric: dict, money: dict) -> FairnessComparison:
     if a not in members or b not in members:
         note = (
-            f"Insufficient data: '{a}' and '{b}' each need at least {FAIRNESS_MIN_TEAMS} teams "
-            "before they can be compared without identifying anyone (k-anonymity, NFR6)."
+            f"Insufficient data: the groups '{GROUP_LABELS.get(a, a)}' and '{GROUP_LABELS.get(b, b)}' each need at "
+            f"least {FAIRNESS_MIN_TEAMS} teams before they can be compared without identifying anyone (k-anonymity)."
         )
-        empty = _missing("insufficient data")
+        empty = _missing("Insufficient data.")
         return FairnessComparison(
             dimension=dimension, group_a=a, group_b=b, rubric_cohens_d=empty, rubric_mann_whitney=empty,
             funding_cohens_d=empty, funding_mann_whitney=empty, note=note,
@@ -991,7 +1187,7 @@ async def _fairness(session: AsyncSession, campaign: Campaign) -> Fairness:
                 groups.append(
                     FairnessGroup(
                         dimension=dimension, group=group, teams=len(teams), mean_rubric_score=None, mean_funding=None,
-                        note=f"insufficient data: groups with fewer than {FAIRNESS_MIN_TEAMS} teams are not reported",
+                        note=f"Insufficient data: groups with fewer than {FAIRNESS_MIN_TEAMS} teams are not reported.",
                     )
                 )
                 continue
@@ -1023,31 +1219,127 @@ def retrieval_benchmark() -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def _start_problem(campaign: Campaign, running: Sequence[StudyRun]) -> str | None:
+def _start_problem(campaign: Campaign, running: Sequence[StudyRun], sources: Sequence[uuid.UUID]) -> str | None:
     if campaign.status not in [str(st) for st in STUDY_STATES]:
-        return "Studies can be started while the campaign is locked or in review."
+        return "The evaluation can be run while the campaign is locked or in review."
     blocked = get_ai_config().judge_blocked
     if blocked:
         return f"The AI Judge cannot run with the current AI settings: {blocked}"
     if running:
-        return "An evaluation study is still running. Wait for it to finish before starting another."
+        return "An evaluation is running. Stop it, or wait for it to finish, before starting another."
+    if not sources:
+        return "No team has a processed proposal to evaluate yet."
     return None
+
+
+def _speed(lab: _Lab) -> tuple[float, float, bool]:
+    """(seconds per model call, tokens per call, measured?) for the Judge's current model,
+    measured on its latest completed runs in this campaign; a typical free-plan pace when
+    the model has not been timed here yet."""
+    model = get_ai_config().judge.model
+    timed = [
+        run for run in reversed(lab.runs)
+        if run.model_name == model and run.status == RunStatus.COMPLETED
+        and run.started_at is not None and run.finished_at is not None and run.completed_tasks > 0
+    ][:SPEED_SAMPLE_RUNS]
+    if not timed:
+        return FALLBACK_SECONDS_PER_CALL, FALLBACK_TOKENS_PER_CALL, False
+    tasks = sum(run.completed_tasks for run in timed)
+    seconds = sum((run.finished_at - run.started_at).total_seconds() for run in timed if run.finished_at and run.started_at)
+    tokens = sum(run.input_tokens + run.output_tokens for run in timed)
+    return max(seconds / tasks, 1.0), (tokens / tasks) or FALLBACK_TOKENS_PER_CALL, True
+
+
+async def _plan(session: AsyncSession, lab: _Lab, sources: Sequence[uuid.UUID]) -> EvaluationPlan:
+    """What each preset would run, and how long and how many tokens it would take."""
+    criteria = len(await awards.run_criteria(session, None, lab.campaign.id))
+    supported, _ = _judge_temperature_support()
+    rubric_id = await _rubric_id(session, lab.campaign.id)
+    reused = _comparable(lab.official, sources, rubric_id, supported)
+    seconds, tokens_per_call, measured = _speed(lab)
+    budget = get_ai_config().judge.daily_tokens or None
+    used = 0
+    if budget:
+        since = datetime.now(UTC) - timedelta(hours=24)
+        used = int(
+            await session.scalar(
+                select(func.coalesce(func.sum(JudgeRun.input_tokens + JudgeRun.output_tokens), 0)).where(
+                    JudgeRun.created_at >= since
+                )
+            )
+            or 0
+        )
+    submission = await _length_submission(session, sources)
+    team = lab.teams.get(submission.team_id) if submission is not None else None
+    presets = []
+    for preset in PRESETS.values():
+        consistency_runs = preset.repeats - (1 if reused else 0)
+        calls = consistency_runs * len(sources) * criteria + (LENGTH_VARIANTS * criteria if submission else 0)
+        low, high = _estimate_minutes(calls, seconds)
+        tokens = math.ceil(calls * tokens_per_call)
+        presets.append(
+            PresetPlan(
+                key=preset.key, label=preset.label, description=preset.description, repeats=preset.repeats,
+                new_runs=consistency_runs + (1 if submission else 0), ai_calls=calls, minutes_low=low,
+                minutes_high=high, tokens=tokens, over_budget=bool(budget and used + tokens > budget),
+            )
+        )
+    return EvaluationPlan(
+        proposals=len(sources),
+        criteria=criteria,
+        official_run_reused=reused,
+        seconds_per_call=round(seconds, 1),
+        speed_measured=measured,
+        daily_token_budget=budget,
+        tokens_used_24h=used,
+        length_team=team.code if team else None,
+        presets=presets,
+    )
+
+
+def _active(lab: _Lab, seconds_per_call: float) -> ActiveStudy | None:
+    """Progress of the running evaluation, if any."""
+    active = [run for run in lab.runs if run.purpose != RunPurpose.OFFICIAL and run.status in RUN_ACTIVE_STATES]
+    if not active:
+        return None
+    study_id = active[0].study_id
+    runs = [run for run in lab.runs if run.study_id == study_id and run.status != RunStatus.CANCELLED]
+    remaining = sum(max(run.total_tasks - run.completed_tasks, 0) for run in active)
+    meta = (runs[0].retrieval_params or {}).get("study") or {} if runs else {}
+    return ActiveStudy(
+        study_id=study_id,
+        preset=meta.get("preset"),
+        runs_total=len(runs),
+        runs_done=sum(1 for run in runs if run.status == RunStatus.COMPLETED),
+        tasks_total=sum(run.total_tasks for run in runs),
+        tasks_done=sum(run.completed_tasks for run in runs),
+        minutes_left=max(1, math.ceil(remaining * seconds_per_call / 60)) if remaining else 0,
+        waiting_for_model=any(run.status == RunStatus.WAITING_FOR_MODEL for run in active),
+    )
 
 
 async def _build_summary(session: AsyncSession, lab: _Lab) -> EvaluationSummary:
     running = [
         _study_run(run) for run in lab.runs if run.purpose != RunPurpose.OFFICIAL and run.status in RUN_ACTIVE_STATES
     ]
-    problem = _start_problem(lab.campaign, running)
+    open_for_studies = lab.campaign.status in [str(st) for st in STUDY_STATES]
+    sources = await judge.study_sources(session, lab.campaign) if open_for_studies else []
+    problem = _start_problem(lab.campaign, running, sources)
+    add_problem = problem or _add_runs_problem(lab, sources)
+    consistency_studies = lab.studies(RunPurpose.CONSISTENCY)
     return EvaluationSummary(
         campaign_id=lab.campaign.id,
         status=lab.campaign.status,
         can_start_studies=problem is None,
         start_problem=problem,
+        can_add_runs=add_problem is None,
+        add_runs_problem=add_problem,
+        plan=await _plan(session, lab, sources) if open_for_studies else None,
+        active=_active(lab, _speed(lab)[0]),
         official_run_id=lab.official.id if lab.official else None,
         running=running,
-        consistency=[_consistency_study(lab, runs) for runs in lab.studies(RunPurpose.CONSISTENCY)],
-        order=[_order_study(lab, runs) for runs in lab.studies(RunPurpose.ORDER_PROBE)],
+        consistency=[_consistency_study(lab, runs) for runs in consistency_studies],
+        order=[_order_study(lab, runs) for runs in consistency_studies],
         length=[_length_study(lab, runs) for runs in lab.studies(RunPurpose.LENGTH_PROBE)],
         length_regression=_length_regression(lab),
         citations=await _citation_accuracy(session, lab),
@@ -1371,11 +1663,13 @@ def _scores_csv(lab: _Lab) -> str:
 
 def _study_csvs(report: EvaluationSummary) -> dict[str, str]:
     consistency = _csv(
-        ["study_id", "condition", "temperature", "temperature_applied", "completed_runs", "criterion_code", "items",
-         "band_width", "mean_sd", "share_beyond_one_band", "icc", "icc_note", "passes_nfr4"],
+        ["study_id", "preset", "official_run_reused", "condition", "temperature", "temperature_applied",
+         "completed_runs", "criterion_code", "items", "band_width", "mean_sd", "share_beyond_one_band", "icc",
+         "icc_note", "consistent"],
         (
-            [st.study_id, cond.label, cond.temperature, cond.temperature_applied, cond.completed_runs, c.code, c.items,
-             c.band_width, c.mean_sd, c.share_beyond_one_band, c.icc.value, c.icc.note, c.passes_nfr4]
+            [st.study_id, st.preset, st.baseline_run_id is not None, cond.label, cond.temperature,
+             cond.temperature_applied, cond.completed_runs, c.code, c.items, c.band_width, c.mean_sd,
+             c.share_beyond_one_band, c.icc.value, c.icc.note, c.consistent]
             for st in report.consistency for cond in st.conditions for c in cond.criteria
         ),
     )

@@ -1,10 +1,9 @@
 """/api evaluation-lab routes (module I; IR 3.8; NFR4, NFR5, NFR6, NFR13).
 
-Lecturer-only. Studies are ordinary judging runs queued for the background worker, so
-starting one returns at once (202) and no request ever waits for a language model
-(SPEC 3); progress shows on the pulse like any other run. The lab is available from
-`locked` onwards: studies run while the Judge may (locked / review), results stay
-readable after publication and archiving.
+Lecturer-only. The evaluation is a set of ordinary judging runs queued for the background
+worker, so starting it returns at once (202) and no request ever waits for a language model
+(SPEC 3); progress shows on the pulse like any other run. Runs can start while the Judge
+may run (locked / review); results stay readable after publication and archiving.
 """
 
 from __future__ import annotations
@@ -18,13 +17,13 @@ from app.schemas.evaluation import (
     CitationAuditOut,
     CitationAuditRequest,
     CitationSample,
-    ConsistencyRequest,
+    EvaluationRunRequest,
     EvaluationSummary,
-    LengthProbeRequest,
     MarksRequest,
     MarksSaved,
-    OrderProbeRequest,
+    MoreRunsRequest,
     StudyStarted,
+    StudyStopped,
 )
 from app.services import evaluation as service
 from app.web.downloads import attachment
@@ -40,37 +39,37 @@ class SampleQuery(BaseModel):
 
 @bp.get(
     "/campaigns/<campaign_id>/evaluation", response_model=EvaluationSummary, roles=LECTURER,
-    summary="Evaluation lab: every study's results, citation accuracy, agreement and fairness (lecturer)",
+    summary="Evaluation lab: the run plan, progress and every study's results (lecturer)",
 )
 async def evaluation_summary(s: Scope, path: CampaignPath) -> EvaluationSummary:
     return await service.summary(s, path.campaign_id)
 
 
 @bp.post(
-    "/campaigns/<campaign_id>/evaluation/consistency", response_model=StudyStarted, status_code=202, roles=LECTURER,
+    "/campaigns/<campaign_id>/evaluation/runs", response_model=StudyStarted, status_code=202, roles=LECTURER,
     body_optional=True,
-    summary="Start a consistency study: repeated runs at temperature 0.0 and 0.7 (lecturer, NFR4)",
+    summary="Run the evaluation with the Quick or Standard preset: consistency, order and length studies (lecturer)",
 )
-async def start_consistency(s: Scope, path: CampaignPath, body: ConsistencyRequest) -> StudyStarted:
-    """An empty body means the default of 5 runs per condition."""
-    return await service.start_consistency(s, path.campaign_id, body or ConsistencyRequest())
+async def start_evaluation(s: Scope, path: CampaignPath, body: EvaluationRunRequest) -> StudyStarted:
+    """An empty body means the Standard preset."""
+    return await service.start_evaluation(s, path.campaign_id, body or EvaluationRunRequest())
 
 
 @bp.post(
-    "/campaigns/<campaign_id>/evaluation/order-probe", response_model=StudyStarted, status_code=202, roles=LECTURER,
-    body_optional=True,
-    summary="Start an order probe: runs with different random submission orders (lecturer, NFR5)",
+    "/campaigns/<campaign_id>/evaluation/stop", response_model=StudyStopped, roles=LECTURER,
+    summary="Stop the running evaluation; finished runs stay in the results (lecturer)",
 )
-async def start_order_probe(s: Scope, path: CampaignPath, body: OrderProbeRequest) -> StudyStarted:
-    return await service.start_order_probe(s, path.campaign_id, body or OrderProbeRequest())
+async def stop_evaluation(s: Scope, path: CampaignPath) -> StudyStopped:
+    return await service.stop_evaluation(s, path.campaign_id)
 
 
 @bp.post(
-    "/campaigns/<campaign_id>/evaluation/length-probe", response_model=StudyStarted, status_code=202, roles=LECTURER,
-    summary="Start a length probe: judge an original, padded and trimmed copy of one proposal (lecturer)",
+    "/campaigns/<campaign_id>/evaluation/more-runs", response_model=StudyStarted, status_code=202, roles=LECTURER,
+    body_optional=True,
+    summary="Add consistency runs to the latest evaluation, for example after the AI quota resets (lecturer)",
 )
-async def start_length_probe(s: Scope, path: CampaignPath, body: LengthProbeRequest) -> StudyStarted:
-    return await service.start_length_probe(s, path.campaign_id, body)
+async def add_runs(s: Scope, path: CampaignPath, body: MoreRunsRequest) -> StudyStarted:
+    return await service.add_runs(s, path.campaign_id, body or MoreRunsRequest())
 
 
 @bp.get(

@@ -77,7 +77,7 @@ class RevokedOut(BaseModel):
 
 
 class DemographicsIn(BaseModel):
-    """Optional self-declaration used ONLY in aggregate by the fairness audit (NFR6)."""
+    """Optional self-declaration used ONLY in aggregate by the fairness audit."""
 
     language_background: LanguageBackground
     residency: Residency
@@ -95,7 +95,7 @@ class DemographicsOut(BaseModel):
 
 
 class NoticeOut(BaseModel):
-    """A campaign's data-handling notice (FR33) and whether this user acknowledged the
+    """A campaign's data-handling notice and whether this user acknowledged the
     current version. A settings change bumps the version, so participants re-acknowledge."""
 
     campaign_id: uuid.UUID

@@ -90,7 +90,7 @@ async def me(s: Scope) -> MeOut:
     summary="Create a student account with a university email",
 )
 async def signup(s: Scope, body: SignupIn) -> SignupOut:
-    """Students only (FR1: lecturer accounts come from an admin invitation). Sends a
+    """Students only (lecturer accounts come from an admin invitation). Sends a
     verification link; an unverified student can sign in but cannot join a team by code.
     The answer is the same when the address already has an account (no enumeration)."""
     result = await auth_service.signup(s, body.full_name, body.email, body.password)

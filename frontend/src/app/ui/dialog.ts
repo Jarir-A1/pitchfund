@@ -245,12 +245,14 @@ export type ConfirmOptions = {
   tone?: 'primary' | 'danger';
   /** Require typing a reason (audited actions). The reason is returned. */
   requireReason?: { label: string; placeholder?: string };
+  /** Require typing an exact text (a campaign title) before an irreversible action. */
+  requireMatch?: { label: string; expected: string };
 };
 
 /** What the service passes to the dialog: the options plus the ids the CDK container refers to. */
 type ConfirmData = ConfirmOptions & { titleId: string; descId: string };
 
-export type ConfirmResult = { confirmed: boolean; reason?: string };
+export type ConfirmResult = { confirmed: boolean; reason?: string; typed?: string };
 
 @Component({
   selector: 'pf-confirm-dialog',
@@ -288,9 +290,24 @@ export type ConfirmResult = { confirmed: boolean; reason?: string };
         <p class="text-[12px] text-fg-subtle">Recorded in the audit log with your name and the time.</p>
       </div>
     }
+    @if (opts.requireMatch) {
+      <div class="mt-4 space-y-1.5">
+        <label class="text-[13px] font-medium" [attr.for]="matchId">{{ opts.requireMatch.label }}</label>
+        <p class="select-all rounded-[8px] bg-surface-2 px-2.5 py-1.5 font-mono text-[12.5px] text-fg">{{ opts.requireMatch.expected }}</p>
+        <input
+          [id]="matchId"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          [value]="typed()"
+          (input)="typed.set($any($event.target).value)"
+          class="h-10 w-full rounded-[10px] border border-line-strong bg-surface px-3 text-[14px] focus:border-focus focus:outline-none focus:ring-[3px] focus:ring-focus/20"
+        />
+      </div>
+    }
     <div class="mt-5 flex justify-end gap-2">
       <button pfButton variant="secondary" (click)="ref.close({ confirmed: false })">{{ opts.cancelLabel ?? 'Cancel' }}</button>
-      <button pfButton [variant]="opts.tone === 'danger' ? 'danger' : 'primary'" [disabled]="reasonMissing()" (click)="confirm()">
+      <button pfButton [variant]="opts.tone === 'danger' ? 'danger' : 'primary'" [disabled]="reasonMissing() || matchMissing()" (click)="confirm()">
         {{ opts.confirmLabel ?? 'Confirm' }}
       </button>
     </div>
@@ -305,9 +322,12 @@ export class ConfirmDialog {
   protected readonly reason = signal('');
   protected readonly paragraphs = this.opts.message === undefined ? [] : Array.isArray(this.opts.message) ? this.opts.message : [this.opts.message];
   protected readonly reasonMissing = computed(() => !!this.opts.requireReason && this.reason().trim().length < 3);
+  protected readonly matchId = uid('confirm-match');
+  protected readonly typed = signal('');
+  protected readonly matchMissing = computed(() => !!this.opts.requireMatch && this.typed().trim() !== this.opts.requireMatch.expected.trim());
 
   protected confirm(): void {
-    this.ref.close({ confirmed: true, reason: this.reason().trim() || undefined });
+    this.ref.close({ confirmed: true, reason: this.reason().trim() || undefined, typed: this.typed().trim() || undefined });
   }
 }
 

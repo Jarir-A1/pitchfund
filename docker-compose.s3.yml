@@ -54,3 +54,8 @@ services:
 
   worker:
     environment: *s3-env
+
+  frontend:
+    environment:
+      # The browser uploads straight to LocalStack, so the Content-Security-Policy must allow it.
+      CSP_CONNECT_EXTRA: http://localhost:4566

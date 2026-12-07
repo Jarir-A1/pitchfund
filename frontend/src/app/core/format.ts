@@ -47,7 +47,8 @@ export function time(value: string | Date | null | undefined): string {
 
 export function relative(value: string | Date | null | undefined): string {
   const d = toDate(value);
-  return d ? `${formatDistanceToNowStrict(d)} ago` : '—';
+  if (!d) return '—';
+  return Math.abs(Date.now() - d.getTime()) < 45_000 ? 'just now' : `${formatDistanceToNowStrict(d)} ago`;
 }
 
 export function daysLeft(value: string | Date | null | undefined): number | null {

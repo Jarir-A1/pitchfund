@@ -7,6 +7,7 @@ import { LucideChevronRight, LucideDynamicIcon, LucideLock, LucideMenu, LucideMo
 import { errorMessage } from '../core/api';
 import { AuthService, ROLE_LABEL, homeFor } from '../core/auth';
 import { money } from '../core/format';
+import { primeGenie } from '../core/genie';
 import { injectWallet } from '../core/queries/participant';
 import { ThemeService } from '../core/theme';
 import { cn } from '../core/utils';
@@ -15,6 +16,7 @@ import { Button, IconButton } from '../ui/button';
 import { CountUp } from '../ui/count-up';
 import { Notice, Skeleton } from '../ui/feedback';
 import { slidingIndicator } from '../ui/indicator';
+import { LogoMark } from '../ui/logo';
 import { AccountMenu } from './account-menu';
 import { isActive, linkParts, navFor, type NavItem } from './nav';
 import { ShellState } from './shell-state';
@@ -32,6 +34,7 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
   imports: [
     RouterOutlet,
     RouterLink,
+    LogoMark,
     LucideDynamicIcon,
     LucideChevronRight,
     LucideLock,
@@ -78,7 +81,7 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
         <aside #sidebar id="app-sidebar" [class]="sidebarClass()" [attr.inert]="drawerHidden() ? '' : null" aria-label="Main navigation">
           <div class="flex h-16 shrink-0 items-center gap-2.5 px-4">
             <a [routerLink]="home()" class="flex items-center gap-2.5 rounded-[10px] no-underline hover:no-underline">
-              <span class="pf-logo size-8 text-[12.5px]">PF</span>
+              <pf-logo-mark class="size-8" />
               <span class="leading-tight">
                 <span class="block text-[14.5px] font-semibold tracking-tight text-fg">PitchFund</span>
                 <span class="block text-[11.5px] text-fg-subtle">{{ roleLabel[user.user.role] }}</span>
@@ -104,6 +107,7 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
                         [queryParams]="link.query"
                         [attr.aria-current]="active ? 'page' : null"
                         [class]="active ? activeLink : idleLink"
+                        (click)="primeGenie($event)"
                       >
                         <svg [lucideIcon]="item.icon" [class]="active ? 'size-4 text-link' : 'size-4 text-fg-subtle group-hover:text-fg-muted'" aria-hidden="true"></svg>
                         <span class="flex-1 truncate">{{ item.label }}</span>
@@ -208,6 +212,7 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
   `,
 })
 export class AppShell {
+  protected readonly primeGenie = primeGenie;
   protected readonly auth = inject(AuthService);
   protected readonly shell = inject(ShellState);
   protected readonly theme = inject(ThemeService);

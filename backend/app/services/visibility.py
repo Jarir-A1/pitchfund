@@ -86,6 +86,8 @@ def shuffle_key(viewer: Viewer, campaign_id: uuid.UUID, team_id: uuid.UUID) -> s
 
 def funding_note(campaign: Campaign, visible: bool, investments: int | None = None) -> str:
     if visible:
+        if campaign.status in (CampaignStatus.PUBLISHED, CampaignStatus.ARCHIVED):
+            return "Final funding totals."
         if campaign.funding_visibility == FundingVisibility.LIVE:
             return "Funding totals update live."
         return "Funding totals are now visible."

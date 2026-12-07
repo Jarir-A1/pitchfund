@@ -576,8 +576,8 @@ async def test_settings_change_in_draft_is_audited_with_old_and_new_values(clien
     assert body["changes"]["investment_cap"] == [500, 800]
     assert body["changes"]["rubric_weight"] == [0.9, 0.8] and body["changes"]["funding_weight"] == [0.1, 0.2]
     assert body["changes"]["closes_at"][0] is None and body["changes"]["closes_at"][1].startswith("2027-04-30T17:00")
-    # SPEC 4.2: raising the funding weight above 0.10 shows the survey evidence (IR 3.4.6).
-    assert any("56.0%" in w for w in body["warnings"])
+    # SPEC 4.2: raising the funding weight above 0.10 warns that popularity may outweigh quality.
+    assert any("above 10%" in w and "Separate prize mode" in w for w in body["warnings"])
     assert body["campaign"]["manage"]["funding_weight_note"]
     [entry] = await audit_rows(owner_db, campaign, "campaign.settings_changed")
     assert entry["payload"]["changes"]["investment_cap"] == [500, 800]

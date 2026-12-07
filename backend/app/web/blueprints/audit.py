@@ -52,7 +52,7 @@ async def list_audit(s: Scope, path: CampaignPath, query: AuditQuery) -> AuditPa
     summary="Check the audit hash chain",
 )
 async def verify_audit(s: Scope, path: CampaignPath) -> AuditVerifyOut:
-    """Recomputes sha256(prev_hash || row) for every entry of the lecturer's chain (FR31)."""
+    """Recomputes sha256(prev_hash || row) for every entry of the lecturer's chain."""
     return await audit_trail.verify(s, path.campaign_id)
 
 

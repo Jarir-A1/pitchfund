@@ -54,7 +54,7 @@ async def list_lecturers(s: Scope, query: LecturerQuery) -> LecturerListOut:
     summary="Invite a lecturer (creates the account)",
 )
 async def invite_lecturer(s: Scope, body: LecturerInviteIn) -> LecturerInviteOut:
-    """FR1: the only way to create an account with lecturer rights. While
+    """The only way to create an account with lecturer rights. While
     EMAIL_BACKEND=console the response carries `dev_link` to copy instead of an email."""
     return await admin_service.invite_lecturer(s, body)
 
@@ -113,7 +113,7 @@ async def email_outbox(s: Scope, query: OutboxQuery) -> OutboxOut:
     summary="Send one tiny request to the Coach or Judge model",
 )
 async def run_ai_test(user: CurrentUser, body: AIConnectionTestIn) -> AIConnectionTestOut:
-    """Deliberately holds NO database transaction: a model call can take seconds (SPEC 3).
+    """Deliberately holds NO database transaction: a model call can take seconds.
     Returns ok, provider, model, latency and the provider's error message if it failed."""
     await AI_TEST_LIMITER.hit(str(user.id))
     return await admin_service.check_ai_connection(body.role)

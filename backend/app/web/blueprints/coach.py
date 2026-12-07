@@ -59,7 +59,7 @@ def _accepted(out: CoachRequestOut) -> Response:
 @bp.post(
     "/teams/<team_id>/coach/review", response_model=CoachRequestOut, status_code=202, responses=_ACCEPTED,
     roles=STUDENT, transaction=False, body_optional=True,
-    summary="Check my draft: one gap flag per rubric criterion, quoting the rubric (members, FR9). "
+    summary="Check my draft: one gap flag per rubric criterion, quoting the rubric (members). "
     "Answers 202 with the session in_progress; poll the session for the result",
 )
 async def review(user: CurrentUser, path: TeamPath, body: ReviewRequest) -> Response:
@@ -72,7 +72,7 @@ async def review(user: CurrentUser, path: TeamPath, body: ReviewRequest) -> Resp
     "/teams/<team_id>/coach/ask", response_model=CoachRequestOut, status_code=202, responses=_ACCEPTED,
     roles=STUDENT, transaction=False,
     summary="Ask the Coach what a requirement means; prohibited requests are refused with an explanation "
-    "(members, FR10, FR28). 202 in_progress, or 200 when the boundary rules refuse at once",
+    "(members). 202 in_progress, or 200 when the boundary rules refuse at once",
 )
 async def ask(user: CurrentUser, path: TeamPath, body: AskRequest) -> Response:
     return _accepted(await service.ask(user, client_ip(), path.team_id, body.question))
@@ -96,7 +96,7 @@ async def sessions(s: Scope, path: TeamPath, query: SessionsQuery) -> CoachSessi
 
 @bp.get(
     "/teams/<team_id>/coach/limits", response_model=CoachLimits, roles=STUDENT,
-    summary="The team's Coach allowance for the rolling hour (members, FR12)",
+    summary="The team's Coach allowance for the rolling hour (members)",
 )
 async def limits(s: Scope, path: TeamPath) -> CoachLimits:
     return await service.team_limits(s, path.team_id)

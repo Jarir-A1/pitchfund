@@ -134,7 +134,7 @@ import { splitHref, stepHref } from './paths';
             </pf-card>
 
             <pf-card>
-              <pf-card-header title="Wallet completion" [description]="'A wallet is complete after backing ' + o.wallet_completion.min_required + ' different teams.'">
+              <pf-card-header title="Wallet completion" [description]="'A wallet is complete after backing ' + o.wallet_completion.min_required + (o.wallet_completion.min_required === 1 ? ' team.' : ' different teams.')">
                 <svg icon lucideWallet class="size-4 text-fg-subtle" aria-hidden="true"></svg>
               </pf-card-header>
               <pf-card-body class="space-y-4">

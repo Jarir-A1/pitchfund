@@ -122,5 +122,5 @@ async def update_pitch(s: Scope, path: TeamPath, body: PitchUpdate) -> PitchCard
     summary="Switch low-visibility mode on or off (members)",
 )
 async def set_low_visibility(s: Scope, path: TeamPath, body: LowVisibilityRequest) -> LowVisibilityOut:
-    """FR20: hides the team from external investors' lists. A reason is required to switch it on."""
+    """Hides the team from external investors' lists. A reason is required to switch it on."""
     return await service.set_low_visibility(s, path.team_id, body)

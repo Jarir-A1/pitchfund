@@ -1,7 +1,20 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
-import { RouterLink } from '@angular/router';
-import { LucideArchive, LucideArrowRight, LucideChartColumn, LucideCopy, LucideLock, LucideScale, LucideUndo2 } from '@lucide/angular';
-import type { CampaignDetail, TransitionOption } from '../../core/queries/campaign';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
+import { QueryClient } from '@tanstack/angular-query';
+import {
+  LucideArchive,
+  LucideArrowRight,
+  LucideChartColumn,
+  LucideCopy,
+  LucideLock,
+  LucideScale,
+  LucideTrash2,
+  LucideUndo2,
+} from '@lucide/angular';
+import { Api, errorMessage } from '../../core/api';
+import type { CampaignDeleted, CampaignDeletionPreview, CampaignDetail, TransitionOption } from '../../core/queries/campaign';
+import { ToastService } from '../../core/toast';
+import { ConfirmService } from '../../ui/dialog';
 import { Badge, type BadgeTone } from '../../ui/badge';
 import { Button } from '../../ui/button';
 import { Card, CardBody, CardHeader } from '../../ui/card';
@@ -31,6 +44,7 @@ const KIND_BADGE: Record<TransitionOption['kind'], { label: string; tone: BadgeT
     LucideCopy,
     LucideLock,
     LucideScale,
+    LucideTrash2,
     LucideUndo2,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -127,14 +141,69 @@ const KIND_BADGE: Record<TransitionOption['kind'], { label: string; tone: BadgeT
         <button pfButton variant="secondary" (click)="t.startNewCohort()"><svg lucideCopy></svg>Start a new cohort</button>
       </pf-card-body>
     </pf-card>
+
+    <pf-card class="border-danger-line">
+      <pf-card-header title="Delete this campaign" description="Permanently removes the campaign and everything in it.">
+        <svg icon lucideTrash2 class="size-4 text-danger" aria-hidden="true"></svg>
+      </pf-card-header>
+      <pf-card-body class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <p class="max-w-[62ch] text-[13.5px] text-fg-muted">
+          Teams, uploaded files, investments, AI scores and results are deleted and cannot be recovered. Student and investor
+          accounts stay. The audit log keeps a record that the campaign existed and who deleted it.
+        </p>
+        <button pfButton variant="danger" class="shrink-0" [loading]="deleting()" (click)="deleteCampaign()"><svg lucideTrash2></svg>Delete campaign</button>
+      </pf-card-body>
+    </pf-card>
   `,
 })
 export class ControlsTab {
+  private readonly api = inject(Api);
+  private readonly confirm = inject(ConfirmService);
+  private readonly toast = inject(ToastService);
+  private readonly router = inject(Router);
+  private readonly queryClient = inject(QueryClient);
   readonly campaign = input.required<CampaignDetail>();
+  protected readonly deleting = signal(false);
   protected readonly kindBadge = KIND_BADGE;
   protected readonly lockIcon = LucideLock;
   protected readonly judgingHref = judgingHref;
   protected readonly t = injectTransitionAction(() => this.campaign().id);
   protected readonly options = computed(() => this.campaign().manage?.transitions ?? []);
   protected readonly judgingLocked = computed(() => ['draft', 'open', 'funding'].includes(this.campaign().status));
+
+  /** Shows exactly what will be removed, asks for the title when students' work is at stake, then deletes. */
+  protected async deleteCampaign(): Promise<void> {
+    const id = this.campaign().id;
+    this.deleting.set(true);
+    try {
+      const p = await this.api.get<CampaignDeletionPreview>(`/campaigns/${id}/deletion-preview`);
+      const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+      const removed = [
+        p.teams > 0 ? `${plural(p.teams, 'team', 'teams')} and ${plural(p.submissions, 'uploaded submission', 'uploaded submissions')}` : '',
+        p.students > 0 ? `The team places of ${plural(p.students, 'student', 'students')} (their accounts stay)` : '',
+        p.investors > 0 ? `The wallets of ${plural(p.investors, 'invited investor', 'invited investors')} (their accounts stay)` : '',
+        p.investments > 0 ? plural(p.investments, 'investment', 'investments') : '',
+      ].filter(Boolean);
+      const { confirmed, typed } = await this.confirm.ask({
+        title: `Delete "${p.title}"?`,
+        message: removed.length
+          ? 'This permanently deletes the campaign and cannot be undone. It removes:'
+          : 'This permanently deletes the campaign and cannot be undone. Nobody has joined it yet.',
+        points: removed.length ? [...removed, 'The rubric, brief, AI scores, evaluation results and awards'] : undefined,
+        requireMatch: p.confirmation_required ? { label: 'Type the campaign title to confirm', expected: p.title } : undefined,
+        confirmLabel: 'Delete permanently',
+        tone: 'danger',
+      });
+      if (!confirmed) return;
+      const done = await this.api.delete<CampaignDeleted>(`/campaigns/${id}`, { confirm_title: typed ?? null });
+      this.queryClient.removeQueries({ queryKey: ['campaign', id] });
+      await this.queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+      this.toast.success(`"${done.title}" was deleted.`);
+      await this.router.navigateByUrl('/lecturer');
+    } catch (err) {
+      this.toast.error(errorMessage(err));
+    } finally {
+      this.deleting.set(false);
+    }
+  }
 }

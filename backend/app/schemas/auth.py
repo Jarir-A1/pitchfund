@@ -183,4 +183,4 @@ class JoinTeamOut(BaseModel):
     team_id: uuid.UUID
     team_name: str
     wallet_created: bool
-    notice_required: bool = Field(description="True until the student acknowledges the data notice (FR33).")
+    notice_required: bool = Field(description="True until the student acknowledges the data notice.")

@@ -168,6 +168,8 @@ class Settings(BaseSettings):
     ai_coach_tpm: int = 0
     ai_judge_rpm: int = 0
     ai_judge_tpm: int = 0
+    # The Judge provider's daily token allowance (0 = the preset's value; free Groq: 200,000).
+    ai_judge_daily_tokens: int = 0
     # How long a judge run keeps waiting for a rate-limited or unavailable provider before it is
     # marked failed (NFR14: queue, do not fail, but never wait for ever).
     ai_wait_budget_hours: float = 48.0

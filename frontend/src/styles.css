@@ -780,6 +780,32 @@ mark.evidence {
 @keyframes pf-vt-in {
   from { opacity: 0; transform: translateY(8px); }
 }
+/* Opened from the sidebar (core/genie.ts): the page grows out of the clicked link like a
+   window from the macOS dock. It leaves the link as a thin sliver, widens like a funnel as it
+   travels (the clip-path trapezoid: narrow on the sidebar side) and settles into place. */
+:root.pf-vt-genie::view-transition-new(pf-main) {
+  transform-origin: var(--pf-genie-x, 0) var(--pf-genie-y, 50%);
+  animation: pf-genie-in 520ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+@keyframes pf-genie-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.04, 0.06);
+    clip-path: polygon(0 46%, 100% 0, 100% 100%, 0 54%);
+  }
+  18% {
+    opacity: 1;
+  }
+  55% {
+    transform: scale(0.72, 0.82);
+    clip-path: polygon(0 12%, 100% 0, 100% 100%, 0 88%);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+  }
+}
 :root.pf-vt-instant::view-transition-group(*),
 :root.pf-vt-instant::view-transition-old(*),
 :root.pf-vt-instant::view-transition-new(*) {

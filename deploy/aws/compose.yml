@@ -110,6 +110,8 @@ services:
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-private_ranges}
       # The secret header CloudFront adds; requests from the internet without it get 403.
       ORIGIN_VERIFY: ${ORIGIN_VERIFY:-}
+      # Browsers upload files straight to the S3 bucket, so the Content-Security-Policy must allow it.
+      CSP_CONNECT_EXTRA: https://${S3_BUCKET:?}.s3.${S3_REGION:?}.amazonaws.com
     ports:
       - "80:3000"
     depends_on:

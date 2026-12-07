@@ -121,6 +121,11 @@ STATUS_LABELS: dict[str, str] = {
 }
 MAX_TEMPERATURE = 2.0
 MAX_SEED = 2**53 - 1  # a JavaScript-safe integer that also fits BIGINT
+# The official Judge scores at temperature 0.0 (when the model accepts a temperature), so its
+# verdict is as repeatable as the model allows, and the evaluation lab can count the official
+# run as the first repeat of its consistency study instead of paying for one more run.
+OFFICIAL_TEMPERATURE = 0.0
+ORDER_DRAWS = 200  # seeds tried when a study run needs a submission order not used before
 
 
 # =============================================================================
@@ -132,6 +137,27 @@ def submission_order(seed: int, source_ids: Sequence[uuid.UUID | str]) -> list[s
     order = sorted(str(i) for i in source_ids)
     random.Random(seed).shuffle(order)
     return order
+
+
+def counterbalanced_seed(source_ids: Sequence[uuid.UUID | str], avoid_orders: Sequence[Sequence[str]]) -> int:
+    """A random seed whose submission order differs from the orders already used by the
+    other runs of a study (counterbalancing, NFR5). It prefers an order that no run has used;
+    when every order is taken (two proposals, three runs) it still differs from the last one,
+    so a proposal's position changes from run to run."""
+    seed = secrets.randbelow(MAX_SEED) + 1
+    if not avoid_orders or len(source_ids) < 2:
+        return seed
+    used = {tuple(str(i) for i in order) for order in avoid_orders}
+    last = tuple(str(i) for i in avoid_orders[-1])
+    fallback: int | None = None
+    for _ in range(ORDER_DRAWS):
+        order = tuple(submission_order(seed, source_ids))
+        if order not in used:
+            return seed
+        if fallback is None and order != last:
+            fallback = seed
+        seed = secrets.randbelow(MAX_SEED) + 1
+    return fallback or seed
 
 
 def criterion_order(seed: int, source_id: uuid.UUID | str, criteria: Sequence[Any]) -> list[Any]:
@@ -215,6 +241,12 @@ async def _team_sources(
     return ready, excluded
 
 
+async def study_sources(session: AsyncSession, campaign: Campaign) -> list[uuid.UUID]:
+    """The submissions an evaluation study run would judge now (processed current proposals)."""
+    ready, _ = await _team_sources(session, campaign, RunPurpose.CONSISTENCY.value)
+    return ready
+
+
 async def _source_ids(
     session: AsyncSession, campaign: Campaign, probe_variant_ids: Sequence[uuid.UUID] | None, purpose: str
 ) -> tuple[list[uuid.UUID], str, list[dict[str, Any]]]:
@@ -245,12 +277,17 @@ async def start_run(
     run_index: int = 1,
     study_id: uuid.UUID | None = None,
     probe_variant_ids: Sequence[uuid.UUID] | None = None,
+    avoid_orders: Sequence[Sequence[str]] = (),
+    study: dict[str, Any] | None = None,
     created_by: uuid.UUID | None,
     ip: str | None = None,
 ) -> JudgeRun:
     """Create a judging run and queue its job. Everything that decides the result is
     recorded on the run (NFR13): model, prompt version, temperature requested and applied,
-    embedding model, retrieval parameters, rubric version and the random seed."""
+    embedding model, retrieval parameters, rubric version and the random seed.
+
+    `avoid_orders` (evaluation studies) makes the run draw a submission order the study's
+    other runs have not used; `study` is stored with the run (preset, baseline run)."""
     cfg = get_ai_config()
     blocked = cfg.judge_blocked
     if blocked:
@@ -285,7 +322,7 @@ async def start_run(
     # Reasoning models ignore temperature; record what was actually applied (NFR13). The
     # offline judge uses it as seeded noise, so it counts as applied there.
     applied = temperature is not None and (client is None or bool(client.supports_temperature))
-    seed = secrets.randbelow(MAX_SEED) + 1
+    seed = counterbalanced_seed(sources, avoid_orders)
     run = JudgeRun(
         campaign_id=campaign.id,
         owner_lecturer_id=campaign.owner_lecturer_id,
@@ -321,6 +358,7 @@ async def start_run(
             "rubric_version": rubric.version_no,
             "sources": source_kind,
             "excluded_teams": excluded,
+            **({"study": study} if study else {}),
         },
         random_seed=seed,
         submission_order=submission_order(seed, sources),
@@ -360,7 +398,7 @@ async def start_official_run(s: Scope, campaign_id: uuid.UUID) -> JudgeRunOut:
     """POST /campaigns/{id}/judging/runs: the lecturer starts (or re-runs) the official Judge."""
     campaign = await load_campaign(s, campaign_id)
     require_lecturer(s, campaign)
-    run = await start_run(s.session, s.ctx, campaign, created_by=s.user.id, ip=s.ip)
+    run = await start_run(s.session, s.ctx, campaign, temperature=OFFICIAL_TEMPERATURE, created_by=s.user.id, ip=s.ip)
     return run_out(run)
 
 
@@ -486,23 +524,36 @@ async def retry_run(s: Scope, run_id: uuid.UUID) -> JudgeRunOut:
     return run_out(run)
 
 
-async def cancel_run(s: Scope, run_id: uuid.UUID) -> JudgeRunOut:
-    """Stop a run. A task already talking to the model finishes and is stored, then the
-    worker sees the cancelled status and stops; the run never produces award proposals."""
-    run, campaign = await _lecturer_run(s, run_id, lock=True)
-    if run.status not in RUN_ACTIVE_STATES:
-        raise InvalidState("Only a queued, running or waiting run can be cancelled.", code="RUN_NOT_ACTIVE")
+async def cancel_active_run(
+    session: AsyncSession,
+    ctx: SecurityContext,
+    run: JudgeRun,
+    campaign: Campaign,
+    *,
+    message: str = "Cancelled by the lecturer. Scores already stored are kept for reference only.",
+    ip: str | None = None,
+) -> None:
+    """Cancel one active run (the caller holds its row lock). A task already talking to the
+    model finishes and is stored, then the worker sees the cancelled status and stops."""
     previous = run.status
     run.status = RunStatus.CANCELLED.value
     run.finished_at = datetime.now(UTC)
-    run.status_message = "Cancelled by the lecturer. Scores already stored are kept for reference only."
-    await cancel_jobs(s.session, kind=JobKind.JUDGE_RUN, payload_key="run_id", payload_value=str(run.id))
-    await s.session.flush()
+    run.status_message = message
+    await cancel_jobs(session, kind=JobKind.JUDGE_RUN, payload_key="run_id", payload_value=str(run.id))
+    await session.flush()
     await audit.record(
-        s.session, s.ctx, "judge.run_cancelled", owner_lecturer_id=campaign.owner_lecturer_id, campaign_id=campaign.id,
-        entity_type="judge_run", entity_id=run.id, payload={"from": previous, "completed_tasks": run.completed_tasks}, ip=s.ip,
+        session, ctx, "judge.run_cancelled", owner_lecturer_id=campaign.owner_lecturer_id, campaign_id=campaign.id,
+        entity_type="judge_run", entity_id=run.id, payload={"from": previous, "completed_tasks": run.completed_tasks}, ip=ip,
     )
-    await _publish_progress(s.session, run, run.status_message)
+    await _publish_progress(session, run, run.status_message)
+
+
+async def cancel_run(s: Scope, run_id: uuid.UUID) -> JudgeRunOut:
+    """Stop a run; it never produces award proposals."""
+    run, campaign = await _lecturer_run(s, run_id, lock=True)
+    if run.status not in RUN_ACTIVE_STATES:
+        raise InvalidState("Only a queued, running or waiting run can be cancelled.", code="RUN_NOT_ACTIVE")
+    await cancel_active_run(s.session, s.ctx, run, campaign, ip=s.ip)
     return run_out(run)
 
 
@@ -659,6 +710,7 @@ class _Plan:
     rubric_text: str
     criteria: list[_Criterion]
     tasks: list[_Task]
+    purpose: str = RunPurpose.OFFICIAL.value
     job_id: uuid.UUID | None = None
     worker_id: str | None = None  # the job's lock owner: every write checks it (fencing)
 
@@ -812,6 +864,7 @@ async def _prepare(job: JobInfo) -> _Plan | JobOutcome:
         params = run.retrieval_params or {}
         return _Plan(
             run_id=run.id,
+            purpose=run.purpose,
             campaign_id=run.campaign_id,
             owner_id=run.owner_lecturer_id,
             ctx=ctx,
@@ -1133,7 +1186,9 @@ async def _store(plan: _Plan, task: _Task, outcome: _Outcome) -> bool:
                 .execution_options(synchronize_session=False)
             )
         ).one()
-        if not verified:
+        # Only an official run asks the lecturer to mark a criterion by hand; an escalation in
+        # an evaluation run is a measurement, which the lab reports itself.
+        if not verified and plan.purpose == RunPurpose.OFFICIAL:
             last = outcome.failure_log[-1] if outcome.failure_log else {}
             await audit.record(
                 session,
@@ -1148,7 +1203,8 @@ async def _store(plan: _Plan, task: _Task, outcome: _Outcome) -> bool:
                     "team_id": task.source.team_id,
                     "criterion": task.criterion.context.code,
                     "attempts": outcome.attempts,
-                    "reason": last.get("reason"),
+                    "reason": last.get("message") or last.get("reason"),
+                    "reason_code": last.get("reason"),
                 },
             )
         await events.publish(
@@ -1435,8 +1491,11 @@ async def fail_run_of_job(job: JobInfo, message: str) -> None:
 
 
 __all__ = [
+    "OFFICIAL_TEMPERATURE",
     "STATUS_LABELS",
+    "cancel_active_run",
     "cancel_run",
+    "counterbalanced_seed",
     "criterion_order",
     "execute_run",
     "fail_run_of_job",
@@ -1446,6 +1505,7 @@ __all__ = [
     "run_out",
     "start_official_run",
     "start_run",
+    "study_sources",
     "submission_order",
     "trust_checks",
 ]

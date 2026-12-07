@@ -57,6 +57,13 @@ export class SlotRow {
   readonly hint = input.required<string>();
 }
 
+const VIDEO_PROVIDERS: Record<string, string> = {
+  youtube: 'YouTube',
+  vimeo: 'Vimeo',
+  drive: 'Google Drive',
+  onedrive: 'OneDrive',
+};
+
 @Component({
   selector: 'pf-submission-card',
   imports: [
@@ -209,7 +216,7 @@ export class SlotRow {
                 <div class="mb-2 flex flex-wrap items-center gap-2 text-[13.5px]">
                   <svg lucideLink2 class="size-4 text-fg-muted" aria-hidden="true"></svg>
                   <a [href]="video.url" target="_blank" rel="noopener noreferrer" class="max-w-full truncate text-link hover:underline">{{ video.url }}</a>
-                  <pf-badge>{{ video.provider }}</pf-badge>
+                  <pf-badge>{{ providerLabel(video.provider) }}</pf-badge>
                   @if (open()) {
                     <button pfIconButton label="Remove video link" size="sm" [disabled]="!!busy()" (click)="remove('video', 'video link')"><svg lucideTrash2></svg></button>
                   }
@@ -287,6 +294,10 @@ export class SlotRow {
   `,
 })
 export class SubmissionCard {
+  protected providerLabel(provider: string | null | undefined): string {
+    if (!provider) return 'Link';
+    return VIDEO_PROVIDERS[provider] ?? provider.charAt(0).toUpperCase() + provider.slice(1);
+  }
   private readonly api = inject(Api);
   private readonly qc = inject(QueryClient);
   private readonly toast = inject(ToastService);

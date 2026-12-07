@@ -224,7 +224,7 @@ import { FlowGraph } from './flow-graph';
                   <span class="num text-fg-muted">{{ row.k.complete }} of {{ row.k.wallets }} complete ({{ round(row.k.completion_rate * 100) }}%)</span>
                 </div>
                 <pf-meter [value]="row.k.complete" [max]="row.k.wallets > 1 ? row.k.wallets : 1" tone="funding" [label]="row.label + ' wallets complete'" />
-                <div class="mt-1 text-[12px] text-fg-subtle">{{ row.k.active }} active. Needs {{ row.k.min_required }} different teams backed.</div>
+                <div class="mt-1 text-[12px] text-fg-subtle">{{ row.k.active }} active. Each needs {{ row.k.min_required }} different {{ row.k.min_required === 1 ? 'team' : 'teams' }} backed.</div>
               </div>
             }
             <div class="text-[13px] text-fg-muted sm:col-span-2">{{ walletNote() }}</div>

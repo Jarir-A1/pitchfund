@@ -88,7 +88,7 @@ class AIRoleOut(BaseModel):
 
 
 class AIConfigOut(BaseModel):
-    """Which model plays the Coach and which plays the Judge (NFR3: different families)."""
+    """Which model plays the Coach and which plays the Judge (different families)."""
 
     preset: str
     coach: AIRoleOut
@@ -100,8 +100,7 @@ class AIConfigOut(BaseModel):
 
 class DatabaseOut(BaseModel):
     ok: bool
-    postgres_version: str | None = None
-    pgvector_version: str | None = None
+    vector_search: bool = Field(False, description="The pgvector extension used for retrieval is installed.")
     database: str | None = None
     error: str | None = None
 
@@ -115,34 +114,20 @@ class ComponentOut(BaseModel):
 class EmbeddingsOut(BaseModel):
     model: str
     dimension: int
-    loaded: bool | None = Field(None, description="None when the retrieval module is not installed yet.")
     detail: str | None = None
-
-
-class EventsOut(BaseModel):
-    """Live updates. Since the Flask port browsers poll GET /campaigns/{id}/pulse, so there
-    is no listener or open connection any more: `listening` is always true and
-    `subscribers` always 0 (kept so older clients keep working)."""
-
-    listening: bool
-    subscribers: int
-    mode: str = Field("polling", description="How browsers receive live updates: 'polling' (the pulse endpoint).")
 
 
 class SystemStatusOut(BaseModel):
     environment: str
-    python_version: str
     ai: AIConfigOut
     database: DatabaseOut
     storage: ComponentOut
     email: ComponentOut
     embeddings: EmbeddingsOut
-    events: EventsOut
     jobs: dict[str, int]
     users: dict[str, int]
     campaigns: int
     live_campaigns: int
-    sdk_versions: dict[str, str | None]
     warnings: list[str] = Field(description="Deployment settings that are unsafe for a real cohort.")
     checked_at: datetime
 

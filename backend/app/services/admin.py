@@ -10,13 +10,10 @@ admin_platform_stats(). Every account change is written to the platform audit ch
 from __future__ import annotations
 
 import asyncio
-import importlib
 import logging
-import platform
 import time
 import uuid
 from datetime import UTC, datetime
-from importlib import metadata
 from typing import Any
 
 from sqlalchemy import func, select, text, update
@@ -44,7 +41,6 @@ from app.schemas.admin import (
     ComponentOut,
     DatabaseOut,
     EmbeddingsOut,
-    EventsOut,
     LecturerActionOut,
     LecturerInvitationOut,
     LecturerInviteIn,
@@ -286,10 +282,6 @@ async def reactivate(s: Scope, lecturer_id: uuid.UUID) -> LecturerActionOut:
 
 
 # ----------------------------------------------------------------------------- system health
-_SDK_PACKAGES = (
-    "flask", "flask-openapi3", "sqlalchemy", "asyncpg", "pgvector", "pydantic", "argon2-cffi",
-    "anthropic", "openai", "google-genai", "fastembed", "pdfplumber", "python-docx",
-)
 
 
 def deployment_warnings() -> list[str]:
@@ -302,7 +294,7 @@ def deployment_warnings() -> list[str]:
     if weak_secret_key(settings.secret_key):
         warnings.append(
             f"SECRET_KEY is a placeholder or shorter than {MIN_SECRET_KEY_LENGTH} characters. "
-            "Set a long random value (on AWS deploy.ps1 makes one; on another server deploy/configure.sh)."
+            "Set a long random value in the server configuration."
         )
     if not settings.cookie_secure:
         warnings.append("COOKIE_SECURE is off: the session cookie could travel over plain HTTP.")
@@ -322,12 +314,12 @@ async def _database_info(s: Scope) -> DatabaseOut:
             row = (
                 await s.session.execute(
                     text(
-                        "SELECT current_setting('server_version') AS pg, current_database() AS db, "
+                        "SELECT current_database() AS db, "
                         "(SELECT extversion FROM pg_extension WHERE extname = 'vector') AS vec"
                     )
                 )
             ).one()
-        return DatabaseOut(ok=row.vec is not None, postgres_version=row.pg, pgvector_version=row.vec, database=row.db)
+        return DatabaseOut(ok=row.vec is not None, vector_search=row.vec is not None, database=row.db)
     except Exception as exc:  # pragma: no cover - environment dependent
         return DatabaseOut(ok=False, error=exc.__class__.__name__)
 
@@ -424,25 +416,13 @@ async def email_outbox(s: Scope, *, limit: int = 50) -> OutboxOut:
 
 
 def _embedding_info() -> EmbeddingsOut:
-    """Whether the retrieval model is in memory. The retrieval module is optional here
-    (written by another module), so a missing module is reported, not raised."""
-    try:
-        embeddings = importlib.import_module("app.rag.embeddings")
-        loaded: bool | None = bool(embeddings.is_loaded())
-        detail = None if loaded else "Loaded on first use (first upload or search)."
-    except Exception:
-        loaded, detail = None, "The retrieval module is not available in this build."
-    return EmbeddingsOut(model=settings.embedding_model, dimension=settings.embedding_dim, loaded=loaded, detail=detail)
-
-
-def _sdk_versions() -> dict[str, str | None]:
-    versions: dict[str, str | None] = {}
-    for package in _SDK_PACKAGES:
-        try:
-            versions[package] = metadata.version(package)
-        except metadata.PackageNotFoundError:
-            versions[package] = None
-    return versions
+    """The retrieval model. Only the background worker loads it (the API never does, to keep
+    its memory small), so the page explains where it runs instead of reporting 'not loaded'."""
+    return EmbeddingsOut(
+        model=settings.embedding_model,
+        dimension=settings.embedding_dim,
+        detail="The background worker loads this model when it indexes proposals and rubrics.",
+    )
 
 
 async def system_status(s: Scope) -> SystemStatusOut:
@@ -451,18 +431,15 @@ async def system_status(s: Scope) -> SystemStatusOut:
     counts = await _campaign_counts(s)
     return SystemStatusOut(
         environment=settings.environment,
-        python_version=platform.python_version(),
         ai=AIConfigOut.model_validate(get_ai_config().as_dict()),
         database=await _database_info(s),
         storage=_storage_info(),
         email=_email_info(),
         embeddings=_embedding_info(),
-        events=EventsOut(listening=True, subscribers=0, mode="polling"),
         jobs={status.value: int(jobs.get(status.value, 0)) for status in JobStatus},
         users={role.value: 0 for role in Role} | {row[0]: int(row[1]) for row in users},
         campaigns=sum(int(r.campaigns) for r in counts.values()),
         live_campaigns=sum(int(r.live_campaigns) for r in counts.values()),
-        sdk_versions=_sdk_versions(),
         warnings=deployment_warnings(),
         checked_at=_now(),
     )

@@ -33,10 +33,10 @@ class PitchSortOption(BaseModel):
 
 
 class PitchBrowseCard(BaseModel):
-    """One card in the browse grid: the 'one-screen summary' of FR16, shortened."""
+    """One card in the browse grid: the one-screen pitch summary, shortened."""
 
     team_id: uuid.UUID
-    display_name: str = Field(description="Team name, or 'Team T04' in anonymised mode (FR19).")
+    display_name: str = Field(description="Team name, or 'Team T04' in anonymised mode.")
     code: str
     anonymised: bool
     idea: str
@@ -45,12 +45,12 @@ class PitchBrowseCard(BaseModel):
     color_index: int
     has_video: bool
     has_proposal: bool = Field(description="A processed proposal exists for this team.")
-    funding: FundingFigures | None = Field(description="Null when funding totals are hidden from you (FR17).")
+    funding: FundingFigures | None = Field(description="Null when funding totals are hidden from you.")
     my_investment: int
     cap_left: int
     at_cap: bool
     is_mine: bool = Field(description="True for the signed-in student's own team.")
-    low_visibility: bool | None = Field(description="Only for the lecturer and the team itself (FR20).")
+    low_visibility: bool | None = Field(description="Only for the lecturer and the team itself.")
 
 
 class PitchBrowse(BaseModel):
@@ -70,7 +70,7 @@ class PitchBrowse(BaseModel):
     campaign_total: int | None = Field(description="Sum over the teams listed for you, when totals are visible.")
     investments: int | None = Field(description="Live investments in the campaign, when visible.")
     cap: int
-    anonymised: bool = Field(description="Campaign uses the anonymised display mode (FR19).")
+    anonymised: bool = Field(description="Campaign uses the anonymised display mode.")
     can_invest: bool
     invest_note: str | None
     wallet: WalletSummary | None = Field(description="Null for the lecturer, who has no wallet.")
@@ -82,7 +82,7 @@ class PitchMember(BaseModel):
     name: str
     is_lead: bool
     email: str | None = Field(
-        description="University email for the lecturer and fellow students; null for external investors (PDPA, NFR11)."
+        description="University email for the lecturer and fellow students; null for external investors."
     )
 
 
@@ -144,7 +144,7 @@ class PitchPage(BaseModel):
 
 
 class PitchProposal(BaseModel):
-    """GET /teams/{id}/proposal - the full proposal behind the card (FR16)."""
+    """GET /teams/{id}/proposal - the full proposal behind the card."""
 
     team_id: uuid.UUID
     display_name: str

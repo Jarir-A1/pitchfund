@@ -10,10 +10,9 @@ the scheduled handler (app/lambda_handlers.scheduled_handler):
   * stale jobs        a running job whose worker died goes back to the queue
   * SQS               with JOB_DISPATCH=sqs, jobs that are due but were never picked up (a
                       long wait, a failed send) are sent to the queue again
-
-Campaign data itself (proposals, scores, the ledger, the audit chain) is NOT deleted here:
-the ledger, the scores and the audit log are append-only by design, and deleting a whole
-archived cohort after its retention period is an administrator's decision.
+  * campaigns         archived campaigns whose retention period (retention_days after
+                      archiving, stated in the data notice) has ended are deleted with all
+                      their data (app.services.deletion); the audit log keeps a record.
 """
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ from sqlalchemy import text
 
 from app.core.email import purge_expired
 from app.db.session import SecurityContext, tenant_session
+from app.services.deletion import purge_expired_campaigns
 from app.worker.dispatch import send_jobs, sqs_enabled
 from app.worker.runner import recover_stale_jobs
 
@@ -55,6 +55,7 @@ async def run_maintenance() -> dict[str, int]:
             result = await session.execute(text(sql), {"days": RECORD_RETENTION_DAYS})
             report[name] = int(result.rowcount or 0)
     report["stale_jobs"] = await recover_stale_jobs()
+    report["expired_campaigns"] = await purge_expired_campaigns()
     if sqs_enabled():
         async with tenant_session(SecurityContext.system(())) as session:
             due = (

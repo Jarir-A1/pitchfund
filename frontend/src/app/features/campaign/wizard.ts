@@ -22,7 +22,7 @@ import { cn } from '../../core/utils';
 import { injectCrumbs } from '../../shell/shell-state';
 import { Button } from '../../ui/button';
 import { Card, CardBody, CardHeader } from '../../ui/card';
-import { KV, Meter } from '../../ui/data';
+import { KV } from '../../ui/data';
 import { Notice } from '../../ui/feedback';
 import { Field, Input, Segmented, Switch } from '../../ui/field';
 import { PageHeader, Split } from '../../ui/page';
@@ -58,7 +58,6 @@ type CloneResult = components['schemas']['CloneResult'];
     CardBody,
     CardHeader,
     ...KV,
-    Meter,
     Notice,
     Field,
     Input,
@@ -237,7 +236,7 @@ type CloneResult = components['schemas']['CloneResult'];
                   </div>
                   @if (form.funding_percent > 10) {
                     <pf-notice tone="warning" title="Above the usual range">
-                      Most lecturers in the survey chose 10% or less. A higher funding weight lets popularity count for more than the quality of the work.
+                      A funding weight above 10% lets popularity count for more than the quality of the work. Consider 10% or less, or use Separate prize mode.
                     </pf-notice>
                   }
                 </div>
@@ -246,26 +245,18 @@ type CloneResult = components['schemas']['CloneResult'];
               }
             </pf-panel>
             <pf-card aside>
-              <pf-card-header title="What the survey found" description="Project survey of students and lecturers" />
-              <pf-card-body class="space-y-5">
+              <pf-card-header title="Choosing a scoring mode" description="How funding relates to the grade" />
+              <pf-card-body class="space-y-4 text-[13px] leading-relaxed text-fg-muted">
                 <div>
-                  <div class="flex items-baseline justify-between">
-                    <span class="num text-[22px] font-semibold">56.0%</span>
-                    <span class="text-[12.5px] text-fg-muted">of students</span>
-                  </div>
-                  <pf-meter [value]="56" [max]="100" tone="primary" size="sm" label="Students who want funding outside the grade" class="mt-2" />
-                  <p class="mt-2 text-[13px] text-fg-muted">want funding kept outside the grade.</p>
+                  <p class="font-medium text-fg">Graded</p>
+                  <p>Funding counts towards the grade. The default of 90% rubric and 10% funding rewards a convincing pitch while the quality of the work still decides the result.</p>
                 </div>
                 <div>
-                  <div class="flex items-baseline justify-between">
-                    <span class="num text-[22px] font-semibold">4 of 7</span>
-                    <span class="text-[12.5px] text-fg-muted">of lecturers</span>
-                  </div>
-                  <pf-meter [value]="4" [max]="7" tone="primary" size="sm" label="Lecturers who chose 10% or less" class="mt-2" />
-                  <p class="mt-2 text-[13px] text-fg-muted">chose a funding weight of 10% or less.</p>
+                  <p class="font-medium text-fg">Separate prize</p>
+                  <p>The rubric alone decides the grade, and the best-funded team receives a separate prize. Choose it when funding should not affect marks at all.</p>
                 </div>
-                <p class="border-t border-line pt-3 text-[12.5px] leading-relaxed text-fg-subtle">
-                  That is why the default is a 90% rubric and 10% funding. Separate prize goes further and keeps funding out of the grade completely.
+                <p class="border-t border-line pt-3 text-[12.5px] text-fg-subtle">
+                  A funding weight above 10% lets popularity outweigh the quality of the work, so the platform warns when you choose one.
                 </p>
               </pf-card-body>
             </pf-card>

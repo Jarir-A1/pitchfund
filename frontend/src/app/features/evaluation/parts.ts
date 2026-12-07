@@ -1,10 +1,7 @@
-import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { dateTime, num } from '../../core/format';
-import { injectJudgingMutation, type EvaluationSummary, type StudyStarted } from '../../core/queries/judging';
-import { ToastService } from '../../core/toast';
 import { Badge } from '../../ui/badge';
 import { Card, CardBody, CardHeader } from '../../ui/card';
-import { Notice } from '../../ui/feedback';
 
 export type StatValue = { value: number | null; p_value?: number | null; n?: number; note?: string | null };
 
@@ -61,21 +58,6 @@ export class StudySection {
 }
 
 @Component({
-  selector: 'pf-start-problem',
-  imports: [Notice],
-  changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'contents' },
-  template: `
-    @if (!summary().can_start_studies && summary().start_problem) {
-      <pf-notice tone="neutral">{{ summary().start_problem }}</pf-notice>
-    }
-  `,
-})
-export class StartProblem {
-  readonly summary = input.required<EvaluationSummary>();
-}
-
-@Component({
   selector: 'pf-note-line',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'contents' },
@@ -100,16 +82,4 @@ export class StudyDate {
   protected readonly dateTime = dateTime;
 }
 
-/** Start one of the three run-based studies. Studies queue background runs (202). */
-export function injectStartStudy<T>(cid: () => string, path: string, name: string) {
-  const toast = inject(ToastService);
-  const m = injectJudgingMutation(cid, (api, body: T) => api.post<StudyStarted>(`/campaigns/${cid()}/evaluation/${path}`, body), {
-    success: `${name} started. It runs in the background, so you can leave this page.`,
-  });
-  return {
-    mutation: m,
-    start: (body: T) => m.mutate(body, { onSuccess: (res: StudyStarted) => res.note && toast.message(res.note) }),
-  };
-}
-
-export const STUDY_PARTS = [PassBadge, StudySection, StartProblem, NoteLine, StudyDate] as const;
+export const STUDY_PARTS = [PassBadge, StudySection, NoteLine, StudyDate] as const;

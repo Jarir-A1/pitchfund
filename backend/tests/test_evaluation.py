@@ -1,6 +1,6 @@
 """Module I: the evaluation lab (IR 3.8; NFR4, NFR5, NFR6, NFR13).
 
-Studies run end to end in offline mode: real ingestion and retrieval feed the offline
+The evaluation runs end to end in offline mode: real ingestion and retrieval feed the offline
 judge through the background job (run_pending_jobs), and the lab summary is checked for
 the numbers each study must report. Agreement uses synthetic blind marks.
 """
@@ -12,10 +12,11 @@ import io
 import json
 import uuid
 import zipfile
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
-from app.services import evaluation
+from app.services import evaluation, judge
 from app.worker.runner import run_pending_jobs
 from tests.conftest import login
 from tests.test_campaigns import audit_rows, error_of
@@ -52,91 +53,171 @@ def test_padding_adds_forty_percent_neutral_words_and_trimming_drops_least_relev
 
 
 # =============================================================================
-# Consistency (NFR4)
+# Running the evaluation: presets, estimates, counterbalanced orders
 # =============================================================================
-async def test_consistency_study_reports_spread_icc_and_nfr4_per_condition(client, factory, owner_db):
+def test_time_estimates_are_padded_and_rounded_up_to_five_minutes():
+    assert evaluation._estimate_minutes(20, 60) == (25, 30)  # Quick on TST101: 20 calls of ~1 minute
+    assert evaluation._estimate_minutes(28, 60) == (35, 40)  # Standard: 28 calls
+    assert evaluation._estimate_minutes(0, 60) == (5, 10)    # never "0 minutes"
+    assert evaluation._estimate_minutes(7, 1.5) == (10, 15)  # 11 seconds of work still errs on the long side
+
+
+def test_counterbalanced_seed_avoids_orders_already_used():
+    ids = [str(uuid.uuid4()) for _ in range(3)]
+    orders = {tuple(judge.submission_order(seed, ids)) for seed in range(1, 400)}
+    assert len(orders) == 6
+    used = sorted(orders)[:5]
+    seed = judge.counterbalanced_seed(ids, used)
+    assert tuple(judge.submission_order(seed, ids)) == sorted(orders)[5]  # the only order left
+    pair = [str(uuid.uuid4()) for _ in range(2)]
+    first = judge.submission_order(1, pair)
+    both = [first, list(reversed(first))]
+    for _ in range(20):  # every order used: the next run still differs from the last one
+        assert judge.submission_order(judge.counterbalanced_seed(pair, both), pair) != both[-1]
+
+
+async def test_quick_preset_judges_every_proposal_twice_and_probes_length(client, factory, owner_db):
     world = await judged_campaign(factory)
     await login(client, world["lecturer"]["email"])
-    response = await client.post(lab_url(world, "/consistency"), json={"repeats": 2})
+    plan = (await lab_summary(client, world))["plan"]
+    assert plan["proposals"] == 2 and plan["criteria"] == 4 and plan["official_run_reused"] is False
+    assert plan["speed_measured"] is False and plan["daily_token_budget"] is None
+    quick = next(p for p in plan["presets"] if p["key"] == "quick")
+    assert quick["repeats"] == 2 and quick["new_runs"] == 3 and quick["ai_calls"] == 2 * 2 * 4 + 3 * 4
+    assert (quick["minutes_low"], quick["minutes_high"]) == (35, 40) and quick["over_budget"] is False
+
+    response = await client.post(lab_url(world, "/runs"), json={"preset": "quick"})
     assert response.status_code == 202, response.text
-    study = response.json()
-    assert study["note"] is None and len(study["runs"]) == 4
-    assert {r["condition_label"] for r in study["runs"]} == {"A: temperature 0.0", "B: temperature 0.7"}
-    assert {r["study_id"] for r in study["runs"]} == {study["study_id"]}
-    # One study at a time: a second click must not queue another batch of runs.
-    error_of(await client.post(lab_url(world, "/consistency"), json={}), 409, "STUDY_IN_PROGRESS")
-    assert len((await lab_summary(client, world))["running"]) == 4
+    started = response.json()
+    runs = started["runs"]
+    assert started["note"] is None and len(runs) == 3 and {r["study_id"] for r in runs} == {started["study_id"]}
+    consistency = [r for r in runs if r["purpose"] == "consistency"]
+    assert [r["run_index"] for r in consistency] == [1, 2]
+    assert {r["condition_label"] for r in consistency} == {"Temperature 0.0"}
+    assert all(r["temperature"] == 0.0 and r["temperature_applied"] for r in runs)
+    assert consistency[0]["submission_order"] != consistency[1]["submission_order"]  # counterbalanced
+    assert {v["kind"] for v in started["probe_variants"]} == {"original", "padded", "trimmed"}
+    # One evaluation at a time: a second click must not queue another batch of runs.
+    error_of(await client.post(lab_url(world, "/runs"), json={"preset": "standard"}), 409, "STUDY_IN_PROGRESS")
+    error_of(await client.post(lab_url(world, "/runs"), json={"preset": "full"}), 422, "VALIDATION_ERROR")
+    summary = await lab_summary(client, world)
+    assert summary["can_start_studies"] is False and summary["can_add_runs"] is False
+    active = summary["active"]
+    assert active["preset"] == "quick" and active["runs_total"] == 3 and active["tasks_total"] == 28
+    assert active["tasks_done"] == 0 and active["minutes_left"] >= 1
 
     await run_pending_jobs()
-    result = (await lab_summary(client, world))["consistency"][0]
-    assert result["complete"] and result["note"] is None and result["model"].startswith("offline")
-    by_label = {c["label"]: c for c in result["conditions"]}
-    assert all(c["completed_runs"] == 2 and len(c["criteria"]) == 4 for c in by_label.values())
-    scored = [c for c in by_label["A: temperature 0.0"]["criteria"] if c["items"]]
+    summary = await lab_summary(client, world)
+    assert summary["active"] is None and summary["can_start_studies"] and summary["can_add_runs"]
+    study = summary["consistency"][0]
+    assert study["preset"] == "quick" and study["baseline_run_id"] is None and study["planned_repeats"] == 2
+    assert study["complete"] and study["note"] is None and study["model"].startswith("offline")
+    [condition] = study["conditions"]
+    assert condition["completed_runs"] == 2 and len(condition["criteria"]) == 4
+    scored = [c for c in condition["criteria"] if c["items"]]
     assert scored, "the offline judge verified at least one criterion"
-    for item in scored:  # temperature 0: identical repeated scores -> no spread, NFR4 holds
-        assert item["mean_sd"] == 0 and item["share_beyond_one_band"] == 0 and item["passes_nfr4"] is True
+    for item in scored:  # temperature 0: identical repeated scores -> no spread
+        assert item["mean_sd"] == 0 and item["share_beyond_one_band"] == 0 and item["consistent"] is True
         assert item["band_width"] > 0 and set(item["icc"]) == {"value", "p_value", "n", "note"}
-    assert by_label["A: temperature 0.0"]["failing_criteria"] == []
-    assert len(await audit_rows(owner_db, world["campaign"], "evaluation.study_started")) == 1
+    order = summary["order"][0]
+    assert order["completed_runs"] == 2 and order["distinct_orders"] == 2 and order["position_vs_score"]["n"] > 0
+    assert order["position_vs_deviation"]["value"] is None and "no order effect" in order["note"]
+    length = summary["length"][0]
+    assert length["complete"] and [v["kind"] for v in length["variants"]] == ["original", "padded", "trimmed"]
+    assert all(v["verified"] + v["escalated"] == 4 for v in length["variants"])
+    chunked = await owner_db.fetchval(
+        "SELECT count(DISTINCT source_id) FROM document_chunks WHERE source_type = 'proposal' AND source_id = ANY($1::uuid[])",
+        [uuid.UUID(v["id"]) for v in started["probe_variants"]],
+    )
+    assert chunked == 3
+    [row] = await audit_rows(owner_db, world["campaign"], "evaluation.study_started")
+    assert row["payload"]["preset"] == "quick" and row["payload"]["runs"] == 3
 
 
-async def test_consistency_says_so_when_the_model_ignores_temperature(client, factory, monkeypatch):
+async def test_standard_preset_counts_the_official_run_as_the_first_repeat(client, factory):
+    world = await judged_campaign(factory)
+    await login(client, world["lecturer"]["email"])
+    await official_run(client, world)
+    summary = await lab_summary(client, world)
+    official = summary["official_run_id"]
+    plan = summary["plan"]
+    assert plan["official_run_reused"] is True and plan["speed_measured"] is True
+    standard = next(p for p in plan["presets"] if p["key"] == "standard")
+    assert standard["repeats"] == 3 and standard["new_runs"] == 3 and standard["ai_calls"] == 2 * 2 * 4 + 3 * 4
+
+    response = await client.post(lab_url(world, "/runs"))  # an empty body means Standard
+    assert response.status_code == 202, response.text
+    consistency = [r for r in response.json()["runs"] if r["purpose"] == "consistency"]
+    assert [r["run_index"] for r in consistency] == [2, 3]
+    official_order = (await client.get(f"/api/judge-runs/{official}")).json()["submission_order"]
+    assert consistency[0]["submission_order"] != official_order  # a different order from the official run
+
+    await run_pending_jobs()
+    summary = await lab_summary(client, world)
+    study = summary["consistency"][0]
+    assert study["preset"] == "standard" and study["baseline_run_id"] == official
+    assert study["conditions"][0]["completed_runs"] == 3
+    order = summary["order"][0]
+    assert order["completed_runs"] == 3 and order["distinct_orders"] == 2
+    assert "only 2 different orders exist" in order["note"]
+
+
+async def test_stop_keeps_finished_runs_and_more_runs_extend_the_study(client, factory, owner_db):
+    world = await judged_campaign(factory)
+    await login(client, world["lecturer"]["email"])
+    nothing = await client.post(lab_url(world, "/stop"))  # idempotent: nothing running, nothing cancelled
+    assert nothing.status_code == 200 and nothing.json() == {"cancelled": 0, "kept": 0}
+    error_of(await client.post(lab_url(world, "/more-runs"), json={"runs": 1}), 409, "CANNOT_ADD_RUNS")
+    error_of(await client.post(lab_url(world, "/more-runs"), json={"runs": 4}), 422, "VALIDATION_ERROR")
+    assert (await client.post(lab_url(world, "/runs"), json={"preset": "quick"})).status_code == 202
+    await run_pending_jobs()
+
+    response = await client.post(lab_url(world, "/more-runs"), json={"runs": 2})
+    assert response.status_code == 202, response.text
+    added = response.json()["runs"]
+    assert [r["run_index"] for r in added] == [3, 4] and all(r["purpose"] == "consistency" for r in added)
+    stopped = await client.post(lab_url(world, "/stop"))
+    assert stopped.status_code == 200, stopped.text
+    assert stopped.json() == {"cancelled": 2, "kept": 3}
+    summary = await lab_summary(client, world)
+    assert summary["active"] is None and summary["running"] == []
+    study = summary["consistency"][0]
+    assert study["complete"] and study["conditions"][0]["completed_runs"] == 2  # the cancelled runs do not count
+    assert len(await audit_rows(owner_db, world["campaign"], "evaluation.study_stopped")) == 1
+    assert len(await audit_rows(owner_db, world["campaign"], "judge.run_cancelled")) == 2
+
+    assert (await client.post(lab_url(world, "/more-runs"))).status_code == 202
+    await run_pending_jobs()
+    study = (await lab_summary(client, world))["consistency"][0]
+    assert study["conditions"][0]["completed_runs"] == 3
+
+
+async def test_the_lab_says_so_when_the_model_ignores_temperature(client, factory, monkeypatch):
     world = await judged_campaign(factory, teams=1)
     reasoning_model = SimpleNamespace(supports_temperature=False)
     monkeypatch.setattr(evaluation, "get_client", lambda spec: reasoning_model)
+    monkeypatch.setattr(judge, "get_client", lambda spec: reasoning_model)
     await login(client, world["lecturer"]["email"])
-    response = await client.post(lab_url(world, "/consistency"), json={"repeats": 1})
+    response = await client.post(lab_url(world, "/runs"), json={"preset": "quick"})
     assert response.status_code == 202, response.text
     study = response.json()
     assert "Temperature not supported by" in study["note"] and "default-sampling variance" in study["note"]
-    assert all(r["temperature"] is None for r in study["runs"])  # NFR13: nothing pretends to be 0.0 / 0.7
+    assert not any(r["temperature_applied"] for r in study["runs"])  # nothing pretends the setting was used
+    assert {r["condition_label"] for r in study["runs"] if r["purpose"] == "consistency"} == {"Provider default"}
     assert "default-sampling variance" in (await lab_summary(client, world))["consistency"][0]["note"]
 
 
-# =============================================================================
-# Order (NFR5) and length probes
-# =============================================================================
-async def test_order_probe_correlates_position_with_score(client, factory):
+async def test_daily_token_budget_warns_before_a_run(client, factory, monkeypatch):
     world = await judged_campaign(factory)
+    config = evaluation.get_ai_config()
+    budgeted = replace(config, judge=replace(config.judge, daily_tokens=50_000))
+    monkeypatch.setattr(evaluation, "get_ai_config", lambda: budgeted)
     await login(client, world["lecturer"]["email"])
-    error_of(await client.post(lab_url(world, "/order-probe"), json={"permutations": 6}), 422, "VALIDATION_ERROR")
-    response = await client.post(lab_url(world, "/order-probe"), json={"permutations": 3})
-    assert response.status_code == 202, response.text
-    runs = response.json()["runs"]
-    assert len(runs) == 3 and len({r["random_seed"] for r in runs}) == 3
-
-    await run_pending_jobs()
-    order = (await lab_summary(client, world))["order"][0]
-    assert order["complete"] and order["completed_runs"] == 3 and 1 <= order["distinct_orders"] <= 2
-    assert order["position_vs_score"]["n"] > 0
-    # Offline at temperature 0: the order never changes a score, so the within-task test has no variance.
-    assert order["position_vs_deviation"]["value"] is None and "no order effect" in order["note"]
-
-
-async def test_length_probe_judges_original_padded_and_trimmed_variants(client, factory, owner_db):
-    world = await judged_campaign(factory, teams=1)
-    submission_id = await owner_db.fetchval("SELECT id FROM submissions WHERE team_id = $1", world["teams"][0])
-    await login(client, world["lecturer"]["email"])
-    error_of(await client.post(lab_url(world, "/length-probe"), json={"submission_id": str(uuid.uuid4())}), 404, "NOT_FOUND")
-    response = await client.post(lab_url(world, "/length-probe"), json={"submission_id": str(submission_id)})
-    assert response.status_code == 202, response.text
-    variants = {v["kind"]: v for v in response.json()["probe_variants"]}
-    assert set(variants) == {"original", "padded", "trimmed"}
-    assert variants["padded"]["word_count"] >= 1.4 * variants["original"]["word_count"]
-    assert variants["trimmed"]["word_count"] < variants["original"]["word_count"]
-    chunked = await owner_db.fetchval(
-        "SELECT count(DISTINCT source_id) FROM document_chunks WHERE source_type = 'proposal' AND source_id = ANY($1::uuid[])",
-        [uuid.UUID(v["id"]) for v in variants.values()],
-    )
-    assert chunked == 3
-
-    await run_pending_jobs()
-    study = (await lab_summary(client, world))["length"][0]
-    assert study["complete"] and study["submission_id"] == str(submission_id)
-    assert [v["kind"] for v in study["variants"]] == ["original", "padded", "trimmed"]
-    assert all(v["verified"] + v["escalated"] == 4 for v in study["variants"])
-    assert await owner_db.fetchval("SELECT count(*) FROM judge_scores WHERE probe_variant_id IS NOT NULL") == 12
+    plan = (await lab_summary(client, world))["plan"]
+    assert plan["daily_token_budget"] == 50_000 and plan["tokens_used_24h"] == 0
+    by_key = {p["key"]: p for p in plan["presets"]}
+    assert by_key["quick"]["tokens"] == 28 * 4000  # no timed run yet: 4,000 tokens per call
+    assert by_key["quick"]["over_budget"] and by_key["standard"]["over_budget"]
 
 
 # =============================================================================
@@ -258,7 +339,7 @@ async def test_fairness_reports_groups_of_three_and_suppresses_smaller_ones(clie
     groups = {(g["dimension"], g["group"]): g for g in fairness["groups"]}
     assert groups[("language", "english_first")]["teams"] == 3
     suppressed = groups[("language", "suppressed")]  # one english_additional team: never reported alone
-    assert suppressed["teams"] == 1 and suppressed["mean_funding"] is None and "insufficient data" in suppressed["note"]
+    assert suppressed["teams"] == 1 and suppressed["mean_funding"] is None and "Insufficient data" in suppressed["note"]
     assert ("language", "english_additional") not in groups
     assert groups[("residency", "undeclared")]["teams"] == 4
     language = next(c for c in fairness["comparisons"] if c["dimension"] == "language")
@@ -274,7 +355,7 @@ async def test_lab_is_lecturer_only_and_follows_the_lifecycle(client, factory):
     student = await factory.user("student")
     await login(client, student["email"])
     error_of(await client.get(lab_url(world)), 403, "FORBIDDEN")
-    error_of(await client.post(lab_url(world, "/consistency"), json={}), 403, "FORBIDDEN")
+    error_of(await client.post(lab_url(world, "/runs"), json={}), 403, "FORBIDDEN")
     other = await factory.user("lecturer")
     await login(client, other["email"])  # another lecturer's campaign is invisible (NFR1)
     error_of(await client.get(lab_url(world)), 404, "NOT_FOUND")
@@ -285,6 +366,7 @@ async def test_lab_is_lecturer_only_and_follows_the_lifecycle(client, factory):
     await factory.advance(world["campaign"], "archived")
     summary = await lab_summary(client, world)  # results stay readable when archived
     assert summary["can_start_studies"] is False and summary["start_problem"]
-    error_of(await client.post(lab_url(world, "/consistency"), json={}), 409, "INVALID_STATE")
+    error_of(await client.post(lab_url(world, "/runs"), json={}), 409, "INVALID_STATE")
+    assert summary["plan"] is None and summary["can_add_runs"] is False
     mark = {"submission_id": str(uuid.uuid4()), "criterion_id": str(uuid.uuid4()), "score": 1}
     error_of(await client.put(lab_url(world, "/marks"), json={"marks": [mark]}), 409, "INVALID_STATE")

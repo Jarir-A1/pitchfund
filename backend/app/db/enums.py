@@ -15,7 +15,7 @@ class Role(StrEnum):
 
 
 class CampaignStatus(StrEnum):
-    """Campaign lifecycle (IR Figure 3). Every transition is triggered by the lecturer."""
+    """Campaign lifecycle. Every transition is triggered by the lecturer."""
 
     DRAFT = "draft"          # lecturer builds the campaign
     OPEN = "open"            # teams upload, Coach active
@@ -97,13 +97,13 @@ class TeamRole(StrEnum):
 
 
 class CoachMode(StrEnum):
-    REVIEW = "review"  # "Check my draft": which criteria are not addressed (FR9)
-    ASK = "ask"        # "Explain a requirement" (FR10)
+    REVIEW = "review"  # "Check my draft": which criteria are not addressed
+    ASK = "ask"        # "Explain a requirement"
 
 
 class CoachStatus(StrEnum):
     COMPLETED = "completed"
-    REFUSED = "refused"  # request crossed the content boundary (FR11, FR28)
+    REFUSED = "refused"  # request crossed the content boundary
     FAILED = "failed"
 
 
@@ -159,7 +159,7 @@ class AwardLabel(StrEnum):
 class JobStatus(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
-    WAITING = "waiting"  # provider unavailable; retried automatically (NFR14)
+    WAITING = "waiting"  # provider unavailable; retried automatically
     DONE = "done"
     FAILED = "failed"
     CANCELLED = "cancelled"
@@ -179,10 +179,10 @@ class JobKind(StrEnum):
 class EmailKind(StrEnum):
     """What a message in the email outbox is for. The administrator's outbox view uses it
     to withhold staff password-reset links (an admin must never be able to take over a
-    lecturer's account, FR1)."""
+    lecturer's account)."""
 
     INVITE = "invite"                  # set a password and activate the account
-    VERIFY_EMAIL = "verify_email"      # prove the university address (FR5)
+    VERIFY_EMAIL = "verify_email"      # prove the university address
     RESET_PASSWORD = "reset_password"  # choose a new password
     NOTICE = "notice"                  # anything else ("you were added to a team", ...)
 

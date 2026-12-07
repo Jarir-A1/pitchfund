@@ -81,7 +81,7 @@ def test_auto_preset_refuses_same_family_coach_and_judge() -> None:
     cfg = _settings("auto", openai_api_key="sk-fake", groq_api_key="gsk-fake")
     config = resolve_ai_config(cfg)
     assert config.same_family
-    assert config.judge_blocked and config.judge_blocked.startswith("NFR3")
+    assert config.judge_blocked and "different model family" in config.judge_blocked
     allowed = resolve_ai_config(_settings("auto", openai_api_key="sk-fake", groq_api_key="gsk-fake", ai_allow_same_family=True))
     assert allowed.judge_blocked is None
 

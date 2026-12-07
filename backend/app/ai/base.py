@@ -205,6 +205,9 @@ class ModelSpec:
     # Client-side pacing (app.ai.pacing): requests / tokens per minute, 0 = unlimited.
     rpm: int = 0
     tpm: int = 0
+    # The provider's daily token allowance, 0 = none known. The evaluation lab warns before a
+    # run that would exceed it (the run would then wait for the quota to reset).
+    daily_tokens: int = 0
 
     @property
     def family(self) -> str:
@@ -244,7 +247,9 @@ FREE_COACH = ModelSpec(
 )
 # Groq free tier for openai/gpt-oss-120b: 30 requests and 8,000 tokens per minute (also
 # 1,000 requests and 200,000 tokens per day). One call at a time keeps each request whole.
-FREE_JUDGE = ModelSpec("judge", "groq", "openai/gpt-oss-120b", effort="medium", concurrency=1, rpm=30, tpm=8000)
+FREE_JUDGE = ModelSpec(
+    "judge", "groq", "openai/gpt-oss-120b", effort="medium", concurrency=1, rpm=30, tpm=8000, daily_tokens=200_000
+)
 # The Groq account's only non-OpenAI chat model (checked 30 Nov 2026): Alibaba's Qwen 3.8
 # 27B (preview, 131k context). Its free-tier limits are not published for this account, so
 # the pacing is conservative (Groq's free Qwen limits: 30 requests, 6,000 tokens per minute);
@@ -301,6 +306,7 @@ class AIConfig:
                 "label": s.label,
                 "rpm": s.rpm,
                 "tpm": s.tpm,
+                "daily_tokens": s.daily_tokens,
             }
 
         return {
@@ -366,6 +372,9 @@ def _apply_overrides(spec: ModelSpec, cfg: Settings, role: str) -> ModelSpec:
         spec = replace(spec, rpm=rpm)
     if tpm > 0:
         spec = replace(spec, tpm=tpm)
+    daily = int(getattr(cfg, f"ai_{role}_daily_tokens", 0) or 0)
+    if daily > 0:
+        spec = replace(spec, daily_tokens=daily)
     return spec
 
 
@@ -425,13 +434,14 @@ def resolve_ai_config(cfg: Settings | None = None) -> AIConfig:
             # A fallback model would answer for a role when its primary model is retired.
             detail = f"could both be answered by the '{shared}' model family once a fallback model is used"
         errors.append(
-            f"NFR3: the Coach ({coach.label}) and the Judge ({judge.label}) {detail}. Use models from "
-            "different families, or set AI_ALLOW_SAME_FAMILY=true for testing only."
+            f"The Coach ({coach.label}) and the Judge ({judge.label}) {detail}. The Judge must come from a "
+            "different model family than the Coach, so that it does not share the Coach's blind spots. Use "
+            "models from different families, or set AI_ALLOW_SAME_FAMILY=true for testing only."
         )
     if coach.provider == "gemini" and not coach.is_offline:
         warnings.append(
-            "Gemini free tier: Google may use prompts to improve its products. Use synthetic or "
-            "consented data, or a paid Gemini key, for real student work (NFR11, PDPA)."
+            "Gemini free tier: Google may use the prompts it receives to improve its products. Use "
+            "synthetic or consented data, or a paid Gemini key, for real student work."
         )
     return AIConfig(preset=preset, coach=coach, judge=judge, warnings=tuple(warnings), errors=tuple(errors))
 

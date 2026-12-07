@@ -142,8 +142,10 @@ async def ensure_bootstrap_admin() -> str:
     return "exists"
 
 
-async def wipe_all_data() -> int:
+async def wipe_all_data(*, keep_admins: bool = False) -> int:
     """TRUNCATE every application table (alembic_version is kept) as the database OWNER.
+    With keep_admins, administrator accounts stay (everything else, their sessions included,
+    goes), so a cleaned site keeps its administrator and needs no new bootstrap password.
 
     The restricted application role may not delete from the append-only tables (ledger,
     judge scores, audit log) - that is the point of them - so this uses the owner connection
@@ -162,6 +164,8 @@ async def wipe_all_data() -> int:
                 )
             )
         ).scalars().all()
+        if keep_admins:
+            tables = [t for t in tables if t != "users"]
         keys = (
             await conn.execute(
                 text(
@@ -175,6 +179,8 @@ async def wipe_all_data() -> int:
         if tables:
             # Names come from pg_tables, never from user input; quoting keeps odd names safe.
             await conn.execute(text("TRUNCATE " + ", ".join(f'"{t}"' for t in tables) + " RESTART IDENTITY CASCADE"))
+        if keep_admins:
+            await conn.execute(text("DELETE FROM users WHERE role <> 'admin'"))
         await conn.commit()
     storage = get_storage()
     for key in keys:

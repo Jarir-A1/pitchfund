@@ -136,21 +136,24 @@ MONEY_LOCK_REASON = (
 )
 SCORING_LOCK_REASON = "Results are published. Revise the results before changing how they are scored."
 
-# IR 3.4.6 survey evidence, shown when a lecturer raises the funding weight above 10% (SPEC 4.2).
+# Shown when a lecturer raises the funding weight above 10% (SPEC 4.2). The evidence behind
+# the 10% guideline (IR 3.4.6 survey) belongs in the report, not on the page.
 FUNDING_WEIGHT_NOTE = (
-    "In the project survey, 56.0% of students wanted funding kept outside the grade, and 4 of 7 "
-    "lecturers chose a funding weight of 10% or less. Separate Prize mode keeps funding out of the grade."
+    "A funding weight above 10% lets popularity count for more than the quality of the work. Consider "
+    "10% or less, or use Separate prize mode to keep funding out of the grade."
 )
 
-# FR33 default notice, word for word the SPEC 4.2 template (module A renders the same text
-# for campaigns without a notice, so both paths always show participants identical wording).
+# FR33 default notice (SPEC 4.2). services.auth uses the same template for campaigns without a
+# notice, so participants always see identical wording. Retention is enforced by the worker
+# (services.deletion.purge_expired_campaigns). The legal basis is discussed in the report.
 DATA_NOTICE_TEMPLATE = (
-    "What we collect: your name, university email, team membership, uploaded proposal, slides and "
-    "video link, coaching requests, investments and, after the campaign, rubric scores. Why: to run "
-    "the {title} pitch assignment. AI use: your text is sent to the AI model providers configured by "
-    "the university only to produce hints and scores; it is never used to train or fine-tune any "
-    "model (NFR11). Retention: data is kept for {retention_days} days after the campaign is archived, "
-    "then deleted. Your rights: ask {lecturer} to see or correct your data (Malaysian PDPA 2010)."
+    "What is collected: your name, university email address, team membership, uploaded proposal, "
+    "slides and video link, Pitch Coach requests, investments and, after the campaign, rubric scores. "
+    "Purpose: to run the {title} pitch assignment. Use of AI: your text is sent only to the AI model "
+    "providers configured by the university, only to produce hints and scores, and it is never used to "
+    "train or fine-tune any model. Retention: the data is kept for {retention_days} days after the "
+    "campaign is archived and is then deleted automatically. Your rights: you may ask {lecturer} to "
+    "see or correct your data."
 )
 
 FIELD_LABELS: dict[str, str] = {

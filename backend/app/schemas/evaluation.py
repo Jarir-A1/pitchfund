@@ -38,16 +38,14 @@ def _clean_note(value: str | None) -> str | None:
 # =============================================================================
 # Requests
 # =============================================================================
-class ConsistencyRequest(BaseModel):
-    repeats: int = Field(5, ge=1, le=10, description="Runs per condition (temperature 0.0 and 0.7).")
+class EvaluationRunRequest(BaseModel):
+    preset: Literal["quick", "standard"] = Field(
+        "standard", description="quick: every proposal judged twice; standard: three times."
+    )
 
 
-class OrderProbeRequest(BaseModel):
-    permutations: int = Field(3, ge=2, le=5, description="Number of runs, each with its own random submission order.")
-
-
-class LengthProbeRequest(BaseModel):
-    submission_id: uuid.UUID
+class MoreRunsRequest(BaseModel):
+    runs: int = Field(1, ge=1, le=3, description="Extra consistency runs to add to the latest study.")
 
 
 class CitationAuditRequest(BaseModel):
@@ -84,7 +82,12 @@ class StudyStarted(BaseModel):
     purpose: str
     runs: list[JudgeRunOut]
     probe_variants: list[ProbeVariantOut] = []
-    note: str | None = Field(None, description="Honest caveat about what the study can measure (NFR13).")
+    note: str | None = Field(None, description="A caveat about what the study can measure with this model.")
+
+
+class StudyStopped(BaseModel):
+    cancelled: int = Field(description="Unfinished runs that were cancelled.")
+    kept: int = Field(description="Finished runs of the stopped evaluation; their results stay in the lab.")
 
 
 # =============================================================================
@@ -118,7 +121,7 @@ class CriterionConsistency(BaseModel):
     mean_sd: float | None = Field(description="Mean, over submissions, of the SD of the repeated scores.")
     share_beyond_one_band: float | None = Field(description="Share of submissions whose scores spread > one band.")
     icc: StatOut = Field(description="ICC(2,1): submissions as targets, runs as raters.")
-    passes_nfr4: bool | None = Field(description="False when any submission varied by more than one band.")
+    consistent: bool | None = Field(description="False when any submission's repeated scores spread by more than one band.")
 
 
 class ConsistencyCondition(BaseModel):
@@ -134,6 +137,9 @@ class ConsistencyStudy(BaseModel):
     study_id: uuid.UUID
     created_at: datetime
     model: str
+    preset: str | None = Field(description="quick or standard.")
+    baseline_run_id: uuid.UUID | None = Field(description="The official run counted as the first repeat, if any.")
+    planned_repeats: int = Field(description="Judgements of every proposal the preset planned, official run included.")
     complete: bool
     note: str | None
     conditions: list[ConsistencyCondition]
@@ -251,11 +257,51 @@ class Fairness(BaseModel):
     note: str | None
 
 
+class PresetPlan(BaseModel):
+    key: Literal["quick", "standard"]
+    label: str
+    description: str
+    repeats: int = Field(description="Judgements of every proposal in the consistency study, official run included.")
+    new_runs: int = Field(description="Judging runs the preset starts, the length run included.")
+    ai_calls: int
+    minutes_low: int = Field(description="Estimated duration, safety margin included (lower end).")
+    minutes_high: int
+    tokens: int = Field(description="Estimated tokens (prompt and answer) for all the preset's calls.")
+    over_budget: bool = Field(description="True when the tokens would exceed the provider's daily allowance.")
+
+
+class EvaluationPlan(BaseModel):
+    proposals: int
+    criteria: int
+    official_run_reused: bool = Field(description="The latest official run counts as the first repeat.")
+    seconds_per_call: float
+    speed_measured: bool = Field(description="True when the pace was measured on this model's runs in this campaign.")
+    daily_token_budget: int | None
+    tokens_used_24h: int
+    length_team: str | None = Field(description="Code of the team whose proposal the length study uses.")
+    presets: list[PresetPlan]
+
+
+class ActiveStudy(BaseModel):
+    study_id: uuid.UUID | None
+    preset: str | None
+    runs_total: int
+    runs_done: int
+    tasks_total: int
+    tasks_done: int
+    minutes_left: int
+    waiting_for_model: bool
+
+
 class EvaluationSummary(BaseModel):
     campaign_id: uuid.UUID
     status: str
     can_start_studies: bool
     start_problem: str | None
+    can_add_runs: bool
+    add_runs_problem: str | None
+    plan: EvaluationPlan | None = Field(description="Present while the evaluation can run (locked or in review).")
+    active: ActiveStudy | None
     official_run_id: uuid.UUID | None
     running: list[StudyRun]
     consistency: list[ConsistencyStudy]
@@ -289,7 +335,7 @@ class CitationSampleItem(BaseModel):
 
 class CitationSample(BaseModel):
     run_id: uuid.UUID
-    seed: int = Field(description="The run's seed: the same sample is returned every time (NFR13).")
+    seed: int = Field(description="The run's seed: the same sample is returned every time.")
     size: int
     total_verified: int
     audited: int

@@ -56,19 +56,23 @@ async def create_admin_command(email: str, name: str, password: str) -> int:
     return 0
 
 
-async def reset_data_command(confirmed: bool) -> int:
-    from app.services.bootstrap import ensure_bootstrap_admin, wipe_all_data
+async def reset_data_command(confirmed: bool, keep_admins: bool = False) -> int:
+    from app.services.bootstrap import admin_count, ensure_bootstrap_admin, wipe_all_data
 
     if not confirmed:
         print(
-            "This deletes ALL accounts, campaigns, submissions, scores and uploaded files.\n"
+            f"This deletes {'every account except the administrators' if keep_admins else 'ALL accounts'}, and all "
+            "campaigns, submissions, scores, audit entries and uploaded files.\n"
             "Run again with --yes to confirm.",
             file=sys.stderr,
         )
         return 2
     if settings.is_production:
         print(f"Warning: ENVIRONMENT=production. Wiping the database at {_database_host()}.", file=sys.stderr)
-    tables = await wipe_all_data()
+    tables = await wipe_all_data(keep_admins=keep_admins)
+    if keep_admins and await admin_count() > 0:
+        print(f"All data was deleted except the administrator accounts ({tables} tables emptied).")
+        return 0
     print(f"All data was deleted ({tables} tables emptied).")
     status = await ensure_bootstrap_admin()
     if status == "created":
@@ -122,6 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
     admin.add_argument("--password", help="omit to be asked for it (recommended)")
     reset = sub.add_parser("reset-data", help="delete ALL data and uploaded files (keeps the schema)")
     reset.add_argument("--yes", action="store_true", help="confirm that ALL data will be deleted")
+    reset.add_argument("--keep-admins", action="store_true", help="keep the administrator accounts (and nothing else)")
     sub.add_parser("migrate-check", help="exit 1 unless the database is at the latest migration")
     return parser
 
@@ -142,7 +147,7 @@ async def run(args: argparse.Namespace) -> int:
                 return 1
             return await create_admin_command(args.email, args.name, password)
         if args.command == "reset-data":
-            return await reset_data_command(args.yes)
+            return await reset_data_command(args.yes, keep_admins=args.keep_admins)
         return await migrate_check_command()
     finally:
         await dispose_engine()
