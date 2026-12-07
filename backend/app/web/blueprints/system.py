@@ -29,14 +29,15 @@ async def health() -> dict[str, str]:
 @bp.get("/ready", roles=PUBLIC, transaction=False, summary="Ready", responses=_READY_DOC)
 async def ready() -> Response:
     """Readiness: database reachable, schema migrated, pgvector installed. Live updates are
-    polled (GET /campaigns/{id}/pulse), so there is no event listener to check any more."""
+    polled (GET /campaigns/{id}/pulse), so there is no event listener to check any more.
+    Public, so it reports "ok" or "missing", never a version number."""
     checks: dict[str, object] = {}
     healthy = True
     try:
         async with tenant_session(SecurityContext.anonymous()) as session:
             checks["database"] = "ok"
             version = (await session.execute(text("SELECT extversion FROM pg_extension WHERE extname = 'vector'"))).scalar()
-            checks["pgvector"] = version or "missing"
+            checks["pgvector"] = "ok" if version else "missing"
             healthy = healthy and bool(version)
     except Exception as exc:  # pragma: no cover - environment dependent
         checks["database"] = f"error: {exc.__class__.__name__}"
