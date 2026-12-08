@@ -29,7 +29,6 @@ export type LevelBand = S['LevelBand'];
 export type BriefView = S['BriefView'];
 export type IntegrityReport = S['IntegrityReport'];
 export type AuditPage = S['AuditPage'];
-export type AuditEntry = S['AuditEntryOut'];
 
 /** Query keys. Everything for one campaign sits under ["campaign", id] so live events refresh it all. */
 export const campaignKeys = {

@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { injectMutation, injectQuery } from '@tanstack/angular-query';
 import { LucideUser } from '@lucide/angular';
 import { Api, ApiError } from '../../core/api';
@@ -100,7 +100,6 @@ type Errors = { full_name?: string; password?: string; form?: string };
 export class InvitePage {
   private readonly api = inject(Api);
   private readonly auth = inject(AuthService);
-  private readonly router = inject(Router);
   private readonly toast = inject(ToastService);
 
   readonly token = input.required<string>();

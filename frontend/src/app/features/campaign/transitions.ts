@@ -3,7 +3,7 @@ import { Router } from '@angular/router';
 import { injectMutation } from '@tanstack/angular-query';
 import { Api, errorMessage } from '../../core/api';
 import type { components } from '../../core/api-types';
-import { injectRefreshCampaign, type CampaignDetail, type TransitionOption } from '../../core/queries/campaign';
+import { injectRefreshCampaign, type TransitionOption } from '../../core/queries/campaign';
 import { ToastService } from '../../core/toast';
 import { ConfirmService } from '../../ui/dialog';
 import { campaignHref } from './paths';

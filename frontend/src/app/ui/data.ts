@@ -154,25 +154,6 @@ export class CapMeter {
   });
 }
 
-/** A two-column list of labels and values. Values are plain text; use <dl> directly for rich values. */
-@Component({
-  selector: 'pf-key-value',
-  changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'block' },
-  template: `
-    <dl [class]="dense() ? 'grid grid-cols-[minmax(120px,40%)_1fr] gap-y-2 text-[13.5px]' : 'grid grid-cols-[minmax(120px,40%)_1fr] gap-y-3 text-[13.5px]'">
-      @for (item of items(); track $index) {
-        <dt class="pr-4 text-fg-muted">{{ item.label }}</dt>
-        <dd class="min-w-0 text-fg">{{ item.value }}</dd>
-      }
-    </dl>
-  `,
-})
-export class KeyValue {
-  readonly items = input.required<{ label: string; value: string | number | null | undefined }[]>();
-  readonly dense = input(false, { transform: booleanAttribute });
-}
-
 /**
  * Key/value list with rich values:
  *   <dl pfKv dense><div pfKvItem label="Model"><code>…</code></div></dl>

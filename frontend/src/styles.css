@@ -37,7 +37,6 @@
 
   /* brand: institutional navy (logo) + a richer action blue that holds up on glass */
   --brand: #1e3a5f;
-  --brand-2: #2b4f80;
   --primary: #2459cc;
   --primary-hover: #1f50bd;
   --primary-press: #1a45a6;
@@ -101,7 +100,6 @@
   /* glass material */
   --glass-fill: rgba(255, 255, 255, 0.66);
   --glass-fill-strong: rgba(255, 255, 255, 0.84);
-  --glass-fill-subtle: rgba(255, 255, 255, 0.42);
   --glass-border: rgba(255, 255, 255, 0.7);
   --glass-outline: rgba(15, 23, 42, 0.07);
   --glass-highlight: rgba(255, 255, 255, 0.95);
@@ -138,14 +136,12 @@
   /* motion */
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
-  --t-fast: 120ms;
   --t: 180ms;
   --t-slide: 360ms;
 
   /* layout */
   --sidebar-w: 248px;
   --topbar-h: 56px;
-  --content-max: 1200px;
   --content-wide: 1400px;
 }
 
@@ -167,7 +163,6 @@
     --fg-subtle: #8d96a5;
     --fg-on-fill: #ffffff;
     --brand: #23466f;
-    --brand-2: #2f5a8f;
     --primary: #2f6bdc;
     --primary-hover: #3570e6;
     --primary-press: #275fcf;
@@ -222,7 +217,6 @@
 
     --glass-fill: rgba(20, 26, 38, 0.7);
     --glass-fill-strong: rgba(22, 28, 41, 0.88);
-    --glass-fill-subtle: rgba(28, 36, 52, 0.46);
     --glass-border: rgba(255, 255, 255, 0.09);
     --glass-outline: rgba(0, 0, 0, 0.45);
     --glass-highlight: rgba(255, 255, 255, 0.16);
@@ -411,8 +405,6 @@ mark.evidence {
    Liquid Glass material
    .glass         navigation chrome: sidebar, top bar
    .glass-strong  text-heavy floating panels: menus, dialogs, drawers, toasts, sign-in card
-   .glass-subtle  light accents over the backdrop
-   .glass-pill    small floating capsules
    Glass = translucent fill + backdrop blur/saturation + a bright 1px rim (specular
    highlight, drawn by ::before as a gradient border) + soft inner glow + a gentle,
    large drop shadow. Never on list items, tables or text blocks, and never on an
@@ -420,9 +412,7 @@ mark.evidence {
    ============================================================================= */
 @layer components {
   .glass,
-  .glass-strong,
-  .glass-subtle,
-  .glass-pill {
+  .glass-strong {
     --_fill: var(--glass-fill);
     position: relative;
     background-color: var(--_fill);
@@ -442,13 +432,6 @@ mark.evidence {
       inset 0 0 18px 0 var(--glass-glow),
       0 0 0 0.5px var(--glass-outline),
       var(--glass-shadow-lg);
-  }
-  .glass-subtle {
-    --_fill: var(--glass-fill-subtle);
-  }
-  .glass-pill {
-    --_fill: var(--glass-fill-strong);
-    border-radius: 999px;
   }
   /* The specular rim: bright along the top edge, fading towards the bottom. */
   .glass::before,
@@ -531,23 +514,6 @@ mark.evidence {
       radial-gradient(45% 40% at 100% 0%, rgba(30, 170, 160, 0.14), transparent 70%),
       linear-gradient(165deg, #1f3d66, #162d4c 55%, #10233d);
     box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.08);
-  }
-
-  /* Brand mark: navy tile with a specular top highlight. */
-  .pf-logo {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    border-radius: 10px;
-    color: #ffffff;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-    background: linear-gradient(155deg, var(--brand-2), var(--brand) 70%);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.28),
-      inset 0 -1px 0 rgba(0, 0, 0, 0.2),
-      0 4px 12px -4px rgba(30, 58, 95, 0.5);
   }
 
   /* Buttons: primary is tinted glass (brand gradient, specular top, inner shadow). */
@@ -765,8 +731,11 @@ mark.evidence {
 ::view-transition-new(root) {
   animation: none;
 }
-/* The old page leaves at once (it never paints over the glass top bar); the new one fades
-   in and rises a few pixels. */
+/* The old page leaves at once (it never paints over the glass top bar). The new one unfolds
+   from the top edge of the page area downwards: a clip that opens top to bottom, with a light
+   fade and a slight vertical stretch anchored at the top. Nothing moves sideways or upwards,
+   so the page never covers the sidebar or the top bar while it animates. The clip travels one
+   screen height (not the whole page), so long and short pages open at the same speed. */
 ::view-transition-group(pf-main) {
   animation: none;
 }
@@ -775,35 +744,22 @@ mark.evidence {
   opacity: 0;
 }
 ::view-transition-new(pf-main) {
-  animation: pf-vt-in 260ms var(--ease) both;
+  transform-origin: top center;
+  animation: pf-vt-unfold 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-@keyframes pf-vt-in {
-  from { opacity: 0; transform: translateY(8px); }
-}
-/* Opened from the sidebar (core/genie.ts): the page grows out of the clicked link like a
-   window from the macOS dock. It leaves the link as a thin sliver, widens like a funnel as it
-   travels (the clip-path trapezoid: narrow on the sidebar side) and settles into place. */
-:root.pf-vt-genie::view-transition-new(pf-main) {
-  transform-origin: var(--pf-genie-x, 0) var(--pf-genie-y, 50%);
-  animation: pf-genie-in 520ms cubic-bezier(0.32, 0.72, 0, 1) both;
-}
-@keyframes pf-genie-in {
-  0% {
+@keyframes pf-vt-unfold {
+  from {
     opacity: 0;
-    transform: scale(0.04, 0.06);
-    clip-path: polygon(0 46%, 100% 0, 100% 100%, 0 54%);
+    transform: scaleY(0.97);
+    clip-path: inset(0 0 100% 0);
   }
-  18% {
+  35% {
     opacity: 1;
   }
-  55% {
-    transform: scale(0.72, 0.82);
-    clip-path: polygon(0 12%, 100% 0, 100% 100%, 0 88%);
-  }
-  100% {
+  to {
     opacity: 1;
     transform: none;
-    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+    clip-path: inset(0 0 max(0px, calc(100% - 100vh)) 0);
   }
 }
 :root.pf-vt-instant::view-transition-group(*),
@@ -861,15 +817,12 @@ mark.evidence {
   :root[data-theme="dark"] {
     --glass-fill: var(--surface);
     --glass-fill-strong: var(--surface);
-    --glass-fill-subtle: var(--surface-2);
     --glass-thumb: var(--surface);
     --card: var(--surface);
     --amb-opacity: 0.5;
   }
   .glass,
-  .glass-strong,
-  .glass-subtle,
-  .glass-pill {
+  .glass-strong {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     border-color: var(--line);
@@ -887,12 +840,9 @@ mark.evidence {
   :root[data-theme="dark"] {
     --glass-fill: var(--surface);
     --glass-fill-strong: var(--surface);
-    --glass-fill-subtle: var(--surface-2);
   }
   .glass,
-  .glass-strong,
-  .glass-subtle,
-  .glass-pill {
+  .glass-strong {
     border-color: var(--line);
   }
 }
@@ -939,8 +889,6 @@ mark.evidence {
   }
   .glass,
   .glass-strong,
-  .glass-subtle,
-  .glass-pill,
   .pf-card {
     background: Canvas;
     border: 1px solid CanvasText;
@@ -983,8 +931,6 @@ mark.evidence {
   }
   .glass,
   .glass-strong,
-  .glass-subtle,
-  .glass-pill,
   .pf-card {
     background: #ffffff !important;
     -webkit-backdrop-filter: none !important;
@@ -996,10 +942,6 @@ mark.evidence {
   .glass-strong::before {
     display: none;
   }
-  .print-full {
-    margin: 0 !important;
-    max-width: none !important;
-  }
   .pf-vt-main {
     view-transition-name: none;
   }
@@ -1008,7 +950,7 @@ mark.evidence {
 /* =============================================================================
    Angular additions
    ============================================================================= */
-/* Self-hosted fonts (@fontsource, listed in angular.json): the same faces next/font loaded. */
+/* Self-hosted fonts (@fontsource, listed in angular.json). */
 :root {
   --font-plex-sans: "IBM Plex Sans";
   --font-plex-mono: "IBM Plex Mono";
@@ -1027,7 +969,3 @@ mark.evidence {
   backdrop-filter: blur(6px) saturate(120%);
 }
 
-/* Component hosts that only group content should not create a box of their own. */
-.contents-host {
-  display: contents;
-}

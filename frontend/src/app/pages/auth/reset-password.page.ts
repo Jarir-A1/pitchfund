@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { injectMutation } from '@tanstack/angular-query';
 import { Api, ApiError } from '../../core/api';
 import { AuthService, homeFor } from '../../core/auth';
@@ -55,7 +55,6 @@ type Errors = { password?: string; confirm?: string; form?: string };
 export class ResetPasswordPage {
   private readonly api = inject(Api);
   private readonly auth = inject(AuthService);
-  private readonly router = inject(Router);
   private readonly toast = inject(ToastService);
 
   readonly token = input.required<string>();

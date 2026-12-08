@@ -261,17 +261,6 @@ export class Segmented<T extends string = string> {
   }
 }
 
-@Component({
-  selector: 'pf-kbd',
-  changeDetection: ChangeDetectionStrategy.OnPush,
-  host: {
-    class:
-      'rounded-[5px] border border-line-strong bg-surface-2 px-1 py-px font-mono text-[11px] text-fg-muted shadow-[0_1px_0_var(--line-strong)]',
-  },
-  template: `<ng-content />`,
-})
-export class Kbd {}
-
 /**
  * Focuses the element once it is on screen (the HTML autofocus attribute only works on page load).
  * Inside a dialog the CDK focus trap decides the first focus; cdkFocusInitial tells it to pick

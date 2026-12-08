@@ -63,10 +63,10 @@ def test_missing_key_falls_back_to_offline_with_a_warning() -> None:
     assert any("ANTHROPIC_API_KEY is empty" in w for w in config.warnings)
 
 
-def test_free_preset_warns_about_gemini_free_tier() -> None:
+def test_free_preset_uses_gemini_and_groq_without_warnings() -> None:
     config = resolve_ai_config(_settings("free", gemini_api_key="g-fake", groq_api_key="gsk-fake"))
     assert (config.coach.family, config.judge.family) == ("google", "openai")  # gpt-oss on Groq is OpenAI's
-    assert any("Gemini free tier" in w for w in config.warnings)
+    assert not config.warnings
     assert not config.errors
 
 

@@ -5,14 +5,14 @@ The table DDL below was generated from app/db/models.py. The security block at t
 guarantees structural (see the module docstring there).
 
 Revision ID: 0001
-Revises: 
+Revises:
 Create Date: 2026-11-18 21:44:18.053812
 """
 from collections.abc import Sequence
 
+import pgvector.sqlalchemy
 import sqlalchemy as sa
 from alembic import op
-import pgvector.sqlalchemy
 from sqlalchemy.dialects import postgresql
 
 from app.config import settings
