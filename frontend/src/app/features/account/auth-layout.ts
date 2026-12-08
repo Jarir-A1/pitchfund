@@ -8,9 +8,9 @@ import { AuthBrand } from './auth-brand';
   imports: [AuthBrand, LogoMark],
   changeDetection: ChangeDetectionStrategy.OnPush,
   // A large glass card over the ambient backdrop (".pf-auth" strengthens it, styles.css).
-  host: { class: 'pf-auth flex min-h-dvh items-center justify-center px-3 py-6 sm:px-6 sm:py-10' },
+  host: { class: 'pf-auth flex min-h-dvh items-center justify-center px-3 py-6 sm:px-6 sm:py-10 lg:py-4' },
   template: `
-    <div class="glass-strong grid w-full max-w-[1120px] overflow-hidden rounded-[28px] lg:min-h-[660px] lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+    <div class="glass-strong grid w-full max-w-[1120px] overflow-hidden rounded-[28px] lg:min-h-[min(740px,calc(100dvh-2rem))] lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
     <pf-auth-brand [linkHome]="true" />
 
     <section class="flex items-center justify-center px-5 py-10 sm:px-12">

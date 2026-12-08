@@ -32,8 +32,6 @@ export type Award = NonNullable<S['PodiumEntry']['award']>;
 
 export type ParticipantRole = 'student' | 'investor';
 
-export const CAMPAIGN_ACTIVE = ['open', 'funding'];
-
 type Id = () => string | null | undefined;
 type On = () => boolean;
 const always: On = () => true;

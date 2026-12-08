@@ -438,11 +438,6 @@ def resolve_ai_config(cfg: Settings | None = None) -> AIConfig:
             "different model family than the Coach, so that it does not share the Coach's blind spots. Use "
             "models from different families, or set AI_ALLOW_SAME_FAMILY=true for testing only."
         )
-    if coach.provider == "gemini" and not coach.is_offline:
-        warnings.append(
-            "Gemini free tier: Google may use the prompts it receives to improve its products. Use "
-            "synthetic or consented data, or a paid Gemini key, for real student work."
-        )
     return AIConfig(preset=preset, coach=coach, judge=judge, warnings=tuple(warnings), errors=tuple(errors))
 
 

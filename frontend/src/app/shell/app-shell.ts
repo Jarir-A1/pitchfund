@@ -7,7 +7,6 @@ import { LucideChevronRight, LucideDynamicIcon, LucideLock, LucideMenu, LucideMo
 import { errorMessage } from '../core/api';
 import { AuthService, ROLE_LABEL, homeFor } from '../core/auth';
 import { money } from '../core/format';
-import { primeGenie } from '../core/genie';
 import { injectWallet } from '../core/queries/participant';
 import { ThemeService } from '../core/theme';
 import { cn } from '../core/utils';
@@ -107,7 +106,6 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
                         [queryParams]="link.query"
                         [attr.aria-current]="active ? 'page' : null"
                         [class]="active ? activeLink : idleLink"
-                        (click)="primeGenie($event)"
                       >
                         <svg [lucideIcon]="item.icon" [class]="active ? 'size-4 text-link' : 'size-4 text-fg-subtle group-hover:text-fg-muted'" aria-hidden="true"></svg>
                         <span class="flex-1 truncate">{{ item.label }}</span>
@@ -212,7 +210,6 @@ const AREA_ROLE: Record<string, string> = { admin: 'admin', lecturer: 'lecturer'
   `,
 })
 export class AppShell {
-  protected readonly primeGenie = primeGenie;
   protected readonly auth = inject(AuthService);
   protected readonly shell = inject(ShellState);
   protected readonly theme = inject(ThemeService);

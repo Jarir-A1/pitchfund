@@ -87,4 +87,3 @@ export class ChoiceList<T extends string = string> {
   }
 }
 
-export const FORM_BITS = [NumberField, ChoiceList] as const;

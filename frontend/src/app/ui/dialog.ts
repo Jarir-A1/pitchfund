@@ -356,4 +356,3 @@ export class ConfirmService {
   }
 }
 
-export const DIALOG = [Dialog, Drawer] as const;

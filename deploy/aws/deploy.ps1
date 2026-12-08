@@ -215,6 +215,7 @@ $prefix = $out["ParameterPrefix"]
 $bucket = $out["UploadsBucketName"]
 $instance = $out["InstanceId"]
 $siteUrl = $out["SiteUrl"]
+$cloudFront = $out["CloudFrontDomain"]
 $backendRepo = $out["BackendRepositoryUri"]
 $webRepo = $out["WebRepositoryUri"]
 $registry = $backendRepo.Split("/")[0]
@@ -383,3 +384,9 @@ if (-not $ok) { Write-Host "The site did not answer yet through CloudFront; try 
 
 Write-Host ""
 Write-Host "PitchFund version $Tag is live at: $siteUrl" -ForegroundColor Green
+if ($cloudFront -and $siteUrl -notlike "*$cloudFront*") {
+  # Own domain: the DNS records that point it at CloudFront (they stay the same on every deploy).
+  Write-Host "Your domain's DNS records (Namecheap: Advanced DNS) must point at CloudFront:"
+  Write-Host "  ALIAS  Host: @    Value: $cloudFront"
+  Write-Host "  CNAME  Host: www  Value: $cloudFront"
+}

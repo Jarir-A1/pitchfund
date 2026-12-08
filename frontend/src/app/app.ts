@@ -14,10 +14,9 @@ import { mountToaster } from './ui/toaster';
   `,
 })
 export class App {
-  // Created at start-up so the theme follows the OS setting and other tabs from the first page.
-  private readonly theme = inject(ThemeService);
-
   constructor() {
+    // Created at start-up so the theme follows the OS setting and other tabs from the first page.
+    inject(ThemeService);
     // The notices layer lives under <body>, outside <pf-root>, so dialogs never cover or hide it.
     mountToaster();
   }
