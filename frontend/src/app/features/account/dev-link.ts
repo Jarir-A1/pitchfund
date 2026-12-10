@@ -5,8 +5,8 @@ import { Button } from '../../ui/button';
 import { Notice } from '../../ui/feedback';
 
 /**
- * Shown when the server has no email service yet (EMAIL_BACKEND=console, outside production)
- * and returns the link directly instead of emailing it.
+ * Shown when the server returns the link directly instead of emailing it
+ * (EMAIL_BACKEND=console, outside production).
  */
 @Component({
   selector: 'pf-dev-link',
@@ -14,7 +14,7 @@ import { Notice } from '../../ui/feedback';
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block' },
   template: `
-    <pf-notice tone="info" title="Email is not set up on this server yet, so here is the link:">
+    <pf-notice tone="info" title="Here is your link:">
       <div class="mt-2 flex items-center gap-2">
         <input
           readonly

@@ -9,7 +9,7 @@ project's `docs` folder (Part 4). This page is the short version for someone who
 Browser ──HTTPS──> CloudFront (free *.cloudfront.net address and certificate)
                       │  HTTP + secret header (X-PF-Origin-Verify)
                       ▼
-                 EC2 t3.micro, Ubuntu 24.04, Docker Compose          Session Manager shell
+                 EC2 (t3.small live; t3.micro is the cheapest), Ubuntu 24.04, Docker Compose
                    web (Caddy + Angular) :80 ──> backend (Flask API) + worker ──> db (PostgreSQL 17 + pgvector)
                       │ IAM role (no access keys)
                       ├── S3 bucket: uploads (versioned) + nightly database backups
@@ -40,6 +40,19 @@ aws login                                                     # sign in the AWS 
 
 `deploy.ps1` creates `SECRET_KEY` and `POSTGRES_PASSWORD` once and never changes them.
 
+## Own domain (live: https://pitchfund.xyz)
+
+```powershell
+.\deploy\aws\domain.ps1 -DomainName pitchfund.xyz      # free certificate (us-east-1); add its 2 CNAME records
+.\deploy\aws\deploy.ps1 -CreateStack -SkipBuild -DomainName pitchfund.xyz -CertificateArn <arn>
+```
+
+Then point the domain at CloudFront at the DNS provider: `ALIAS @` and `CNAME www` to the
+CloudFront address that `deploy.ps1` prints. `www` redirects to the domain. The CloudFront
+address itself stays open as a **backup address**: if the domain ever stops resolving, people
+keep working there (each address has its own sign-in). `-DomainName "" -CertificateArn ""`
+goes back to the CloudFront address only.
+
 ## Everyday tasks
 
 | Task | Command |
@@ -50,7 +63,7 @@ aws login                                                     # sign in the AWS 
 | Shell on the server | EC2 console -> instance -> Connect -> Session Manager, then `sudo -i; cd /opt/pitchfund` |
 | Logs | `docker compose logs -f backend` (in that shell) |
 | Backup now / restore | `server/backup.sh` / `server/restore.sh <key>` |
-| Bigger server | `deploy.ps1 -CreateStack -InstanceType t3.small`: this REPLACES the server (new empty disk), so back up first, add `-AllowServerReplacement`, then restore |
+| Bigger server | `deploy.ps1 -CreateStack -InstanceType t3.medium`: this REPLACES the server (new empty disk), so back up first, add `-AllowServerReplacement`, then restore |
 | Stop paying for it | Delete the stack. The S3 bucket is kept on purpose: empty and delete it by hand. |
 
 ## Scaling up later
@@ -58,7 +71,7 @@ aws login                                                     # sign in the AWS 
 The app is stateless apart from PostgreSQL and S3: rate limits, the email outbox and the job
 queue live in the database, migrations take a database lock, and the images come from ECR.
 
-1. **Bigger server:** `InstanceType=t3.small` or larger.
+1. **Bigger server:** `InstanceType=t3.medium` or larger.
 2. **Managed database:** create Amazon RDS for PostgreSQL 17 (pgvector is available there).
    Connect as the RDS master user, because the first migration creates the `vector` extension
    and the `pitchfund_app` role. Restore a dump with `pg_restore`, set `DATABASE_URL` in

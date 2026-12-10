@@ -1,8 +1,8 @@
 """Hint-only Pitch Coach (SPEC 4.8; IR 3.7.3; FR9-FR12, FR28, NFR3, NFR7, NFR10).
 
 A Coach request is a BACKGROUND JOB (migration 0005), so a slow AI provider never holds a
-web request or a database transaction open (SPEC 3), and the API stays inside the time
-limits of CloudFront (60 s) and API Gateway (29 s, for a later move to AWS Lambda):
+web request or a database transaction open (SPEC 3), and the API stays well inside
+CloudFront's 60-second time limit:
 
   web request (review / ask)
     1. short user_session  access and lifecycle checks, the confirmed rubric and the draft;

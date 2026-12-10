@@ -1,8 +1,8 @@
 """the Pitch Coach runs as a background job
 
 Until now a Coach request waited for the AI model inside the web request. A free-tier model
-can take more than a minute, which is longer than CloudFront (60 s) and API Gateway (29 s)
-let a request run, so a slow answer was lost even though the model finished. The web
+can take more than a minute, which is longer than CloudFront (60 s)
+lets a request run, so a slow answer was lost even though the model finished. The web
 request now only checks access and the hourly limit, reserves the coach_sessions row and
 queues a `coach_request` job; the worker calls the model and stores the result, and the
 browser polls GET /api/teams/{team}/coach/sessions/{session}.

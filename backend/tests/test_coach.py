@@ -198,7 +198,7 @@ async def test_an_answer_that_does_not_fit_the_schema_is_retried_once(client, fa
 
 # ----------------------------------------------------------------------------- the background job
 async def test_the_web_request_never_waits_for_the_model(client, factory, owner_db, monkeypatch):
-    """CloudFront allows 60 s and API Gateway 29 s: the POST only reserves and queues."""
+    """CloudFront allows 60 s: the POST only reserves and queues."""
     world = await coach_world(factory)
     fake = FakeClient({"items": [GOOD_ITEM]})
     use_model(monkeypatch, fake)

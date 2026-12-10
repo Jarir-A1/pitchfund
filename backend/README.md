@@ -41,9 +41,6 @@ for `alembic upgrade head`). Notes:
   seconds: per-viewer counters that move when something changes (`app/services/pulse.py`).
 * **Worker health.** The worker writes `WORKER_HEARTBEAT_FILE` (default
   `/tmp/pf-worker-alive`) every 5 seconds; a health check reads its age.
-* **AWS Lambda ready.** `app/lambda_handlers.py` has `sqs_handler` (runs the jobs named in an
-  SQS batch), `scheduled_handler` (clean-up) and `migrate_handler`. With `JOB_DISPATCH=sqs`
-  and `SQS_QUEUE_URL`, every queued job is also sent to SQS after its transaction commits.
 
 ## Operator commands
 
@@ -79,8 +76,7 @@ app/services/       business rules (ledger, lifecycle, judge, coach, awards, pul
 app/rag/            extract -> sanitise -> chunk -> embed -> retrieve (IR 3.7)
 app/ai/             model presets, provider clients, prompts, Coach filter, Judge evidence gate
 app/evaluation/     statistics, the retrieval benchmark and its saved results
-app/worker/         the Postgres job queue, the worker process, clean-up, SQS dispatch
-app/lambda_handlers.py   AWS Lambda entry points (SQS worker, schedule, migrations)
+app/worker/         the Postgres job queue, the worker process and its clean-up
 migrations/         Alembic migrations; security_sql.py holds RLS, triggers and the audit chain
 tests/              pytest suite (real PostgreSQL)
 ```

@@ -53,7 +53,7 @@ _model: Any = None  # fastembed.TextEmbedding once loaded
 # WHICH process computes vectors. The model takes about 250 MB of memory, so on a small server
 # (1 GiB) it must exist once only: in the background worker, which calls enable_local_model()
 # at start. The API process stores new chunks WITHOUT vectors and queues an `embed_chunks` job
-# (app/rag/ingest.py), so it never loads the model and stays small (also on AWS Lambda).
+# (app/rag/ingest.py), so it never loads the model and stays small.
 _local_model = False
 
 

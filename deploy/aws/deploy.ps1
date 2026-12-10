@@ -389,4 +389,5 @@ if ($cloudFront -and $siteUrl -notlike "*$cloudFront*") {
   Write-Host "Your domain's DNS records (Namecheap: Advanced DNS) must point at CloudFront:"
   Write-Host "  ALIAS  Host: @    Value: $cloudFront"
   Write-Host "  CNAME  Host: www  Value: $cloudFront"
+  Write-Host "Backup address (keeps working if the domain ever stops): https://$cloudFront" -ForegroundColor Green
 }

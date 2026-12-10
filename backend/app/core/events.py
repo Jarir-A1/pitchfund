@@ -11,8 +11,8 @@ change - and a rolled-back change never moves them.
 
 Browsers poll GET /api/campaigns/{id}/pulse (services/pulse.py) every few seconds; it
 returns only the counters the viewer may see and refetches a view when one moved. Why not
-Server-Sent Events any more: the API now runs on gunicorn (and later on AWS Lambda), where
-a request may not hold a connection open for minutes, and polling one indexed row is cheap.
+Server-Sent Events any more: the API runs on gunicorn with a fixed number of threads, so
+a request should not hold a connection open for minutes, and polling one indexed row is cheap.
 
 Event types: funding | lifecycle | submission | judge_progress | results | settings. The
 `data` argument is kept for the callers' readability but is never stored or sent: a

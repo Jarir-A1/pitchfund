@@ -157,14 +157,13 @@ export class AIRoleCard {
       <pf-card-body class="space-y-3">
         @if (!requested()) {
           <p class="text-[13px] text-fg-muted">
-            Use this while email is not set up: open a message and copy its link for the person. Each time you open the list it is written to
-            the audit log.
+            Open a message and copy its link for the person. Each time you open the list it is written to the audit log.
           </p>
         } @else if (outbox.isError()) {
           <pf-notice tone="danger">{{ outboxError() }}</pf-notice>
         } @else if (outbox.data(); as o) {
           @if (o.messages.length === 0) {
-            <p class="text-[13px] text-fg-muted">No messages yet. The list is kept in memory and empties when the server restarts.</p>
+            <p class="text-[13px] text-fg-muted">No messages yet.</p>
           } @else {
             <ul class="divide-y divide-line rounded-[var(--r)] border border-line">
               @for (m of o.messages; track $index) {

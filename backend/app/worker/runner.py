@@ -1,8 +1,7 @@
 """The worker loop: claims jobs with SELECT ... FOR UPDATE SKIP LOCKED and runs handlers.
 
-Runs as its own process (`python -m app.worker`, app/worker/process.py); on AWS Lambda one
-job at a time through `run_job_by_id` (app/lambda_handlers.py). Several workers can run at
-once: SKIP LOCKED guarantees a job is claimed by one only.
+Runs as its own process (`python -m app.worker`, app/worker/process.py). Several workers
+can run at once: SKIP LOCKED guarantees a job is claimed by one only.
 
 Error policy (NFR14 - degrade safely):
   ProviderUnavailable (rate limit, outage, timeout) -> status 'waiting', retried after the
@@ -48,7 +47,6 @@ from app.ai.base import ProviderConfigError, ProviderUnavailable
 from app.config import settings
 from app.db.enums import JobKind
 from app.db.session import SecurityContext, tenant_session
-from app.worker.dispatch import send_jobs, sqs_enabled
 from app.worker.queue import (
     FAILURE_HOOKS,
     HANDLERS,
@@ -106,9 +104,9 @@ async def recover_stale_jobs() -> int:
     return int(result.rowcount or 0)
 
 
-async def _claim(job_id: uuid.UUID | None = None, skip_kinds: tuple[str, ...] = ()) -> JobInfo | None:
-    """Claim the next due job, or (job_id given, the SQS path) that job if it is due.
-    Jobs of `skip_kinds` are left for later (the long-job slots are full)."""
+async def _claim(skip_kinds: tuple[str, ...] = ()) -> JobInfo | None:
+    """Claim the next due job. Jobs of `skip_kinds` are left for later (the long-job
+    slots are full)."""
     await recover_stale_jobs()
     async with tenant_session(SecurityContext.system(())) as session:
         row = (
@@ -119,14 +117,13 @@ async def _claim(job_id: uuid.UUID | None = None, skip_kinds: tuple[str, ...] = 
                                     attempts = attempts + 1, updated_at = now()
                      WHERE id = (SELECT id FROM jobs
                                   WHERE status IN ('queued', 'waiting') AND run_after <= now()
-                                    AND (CAST(:job AS uuid) IS NULL OR id = CAST(:job AS uuid))
                                     AND kind <> ALL (CAST(:skip AS varchar[]))
                                   ORDER BY run_after, created_at
                                   FOR UPDATE SKIP LOCKED LIMIT 1)
                     RETURNING id, kind, campaign_id, owner_lecturer_id, payload, attempts, max_attempts, progress
                     """
                 ),
-                {"w": WORKER_ID, "job": job_id, "skip": list(skip_kinds)},
+                {"w": WORKER_ID, "skip": list(skip_kinds)},
             )
         ).first()
     if row is None:
@@ -223,10 +220,6 @@ async def _finish(job: JobInfo, outcome: JobOutcome) -> bool:
     if not result.rowcount:
         log.warning("job %s (%s): outcome '%s' not stored, the lock was lost", job.id, job.kind, status)
         return False
-    if status in ("queued", "waiting") and sqs_enabled():
-        # No worker polls on Lambda: the retry goes back to SQS with its delay (waits longer
-        # than SQS allows are sent again by the scheduled handler when they are due).
-        send_jobs([job.id], delay_s=outcome.delay_s)
     if status == "failed" and job.kind in FAILURE_HOOKS:
         # Let the owner of the job kind clean up (e.g. mark a proposal 'failed' instead of
         # leaving it 'processing' for ever, or a judging run 'failed' instead of 'waiting').
@@ -272,17 +265,6 @@ async def _process(job: JobInfo) -> None:
         await _finish(job, outcome)
     except Exception:  # pragma: no cover - logged; stale-lock recovery will requeue the job
         log.exception("could not record the outcome of job %s", job.id)
-
-
-async def run_job_by_id(job_id: uuid.UUID) -> bool:
-    """Run one job if it is due and nobody else runs it (the SQS / Lambda path). Returns
-    False when there was nothing to do (already done, running elsewhere or not due yet)."""
-    _load_handlers()
-    job = await _claim(job_id)
-    if job is None:
-        return False
-    await _process(job)
-    return True
 
 
 async def run_pending_jobs(limit: int = 100) -> int:
@@ -367,6 +349,6 @@ async def stop_worker() -> None:
 
 
 __all__ = [
-    "WORKER_ID", "recover_stale_jobs", "requeue_own_jobs", "run_job", "run_job_by_id", "run_pending_jobs",
+    "WORKER_ID", "recover_stale_jobs", "requeue_own_jobs", "run_job", "run_pending_jobs",
     "start_worker", "stop_worker",
 ]

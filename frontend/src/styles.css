@@ -731,11 +731,19 @@ mark.evidence {
 ::view-transition-new(root) {
   animation: none;
 }
-/* The old page leaves at once (it never paints over the glass top bar). The new one unfolds
-   from the top edge of the page area downwards: a clip that opens top to bottom, with a light
-   fade and a slight vertical stretch anchored at the top. Nothing moves sideways or upwards,
-   so the page never covers the sidebar or the top bar while it animates. The clip travels one
-   screen height (not the whole page), so long and short pages open at the same speed. */
+/* The old page leaves at once (it never paints over the glass top bar). The new one opens
+   from the top of the page area downwards, behind a SOFT edge: a mask whose fade band
+   (--pf-vt-band) sweeps from the top to just past the bottom of the screen, so the content
+   appears row by row with no hard line. At the same time the page settles into place from
+   a few pixels lower and fades in. It never sits higher or wider than its final position, so
+   it never covers the sidebar or the top bar. The sweep covers one screen height (not the
+   whole page), so long and short pages open at the same calm speed (680 ms, easing out). */
+@property --pf-vt-edge {
+  syntax: '<length>';
+  inherits: false;
+  /* Without the animation (same-page change, reduced motion) the whole page is visible. */
+  initial-value: 100000px;
+}
 ::view-transition-group(pf-main) {
   animation: none;
 }
@@ -744,22 +752,33 @@ mark.evidence {
   opacity: 0;
 }
 ::view-transition-new(pf-main) {
+  --pf-vt-band: 22vh;
   transform-origin: top center;
-  animation: pf-vt-unfold 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 calc(var(--pf-vt-edge) - var(--pf-vt-band)),
+    transparent var(--pf-vt-edge)
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 calc(var(--pf-vt-edge) - var(--pf-vt-band)),
+    transparent var(--pf-vt-edge)
+  );
+  animation: pf-vt-open 680ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
-@keyframes pf-vt-unfold {
+@keyframes pf-vt-open {
   from {
-    opacity: 0;
-    transform: scaleY(0.97);
-    clip-path: inset(0 0 100% 0);
+    --pf-vt-edge: 0px;
+    opacity: 0.35;
+    transform: translateY(10px) scale(0.994);
   }
-  35% {
+  45% {
     opacity: 1;
   }
   to {
+    --pf-vt-edge: calc(100vh + 22vh);
     opacity: 1;
     transform: none;
-    clip-path: inset(0 0 max(0px, calc(100% - 100vh)) 0);
   }
 }
 :root.pf-vt-instant::view-transition-group(*),
@@ -808,6 +827,8 @@ mark.evidence {
   ::view-transition-old(*),
   ::view-transition-new(*) {
     animation: none !important;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
   }
 }
 

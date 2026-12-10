@@ -11,7 +11,7 @@ escape its directory.
 Direct uploads (decision D10, S3 only): the browser sends a proposal or slides STRAIGHT to
 the bucket with a pre-signed POST form (`presigned_post`), under `incoming/...`; the API
 then checks the file and copies it to its final key. So a large file never passes through
-the web server (and AWS Lambda, which accepts at most 6 MB per request, can serve the API).
+the web server, whose threads stay free for short API requests.
 Files that are uploaded but never confirmed expire from `incoming/` after a day (bucket
 lifecycle rule).
 """
@@ -178,8 +178,8 @@ class S3Storage:
 
     async def presigned_post(self, key: str, *, max_bytes: int, expires_s: int) -> tuple[str, dict[str, str]]:
         """A form the browser can POST one file with, to exactly `key`, at most `max_bytes`,
-        within `expires_s` seconds. Signed with the server's own credentials (the EC2 or
-        Lambda role); nothing else in the bucket can be read or written with it."""
+        within `expires_s` seconds. Signed with the server's own credentials (the EC2
+        instance role); nothing else in the bucket can be read or written with it."""
 
         def _sign() -> dict[str, Any]:
             return self._signer.generate_presigned_post(  # type: ignore[no-any-return]

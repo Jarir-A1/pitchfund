@@ -124,12 +124,14 @@ Resources:
       VersioningConfiguration:
         Status: Enabled
       # Browsers upload proposals and slides straight to S3 with a short-lived pre-signed form
-      # (the server never handles the bytes, and Lambda's 6 MB request limit never applies).
-      # The signature authorises one key only; with a domain, only the site itself may use it.
+      # (the server never handles the bytes).
+      # The signature authorises one key only; with a domain, only the site's two addresses may
+      # use it (the domain and the cloudfront.net backup; the backup's exact name is not known
+      # here without a circular reference, so the pattern allows *.cloudfront.net).
       CorsConfiguration:
         CorsRules:
           - AllowedMethods: [POST, PUT, GET, HEAD]
-            AllowedOrigins: !If [HasDomain, [!Sub "https://${DomainName}"], ["*"]]
+            AllowedOrigins: !If [HasDomain, [!Sub "https://${DomainName}", "https://*.cloudfront.net"], ["*"]]
             AllowedHeaders: ["*"]
             ExposedHeaders: [ETag]
             MaxAge: 3000
@@ -376,9 +378,10 @@ Resources:
         - { Key: Project, Value: !Ref ProjectName }
 
   # ------------------------------------------------------------------ HTTPS in front
-  # With a domain: one canonical address. www.<domain> and the cloudfront.net address answer
-  # with a permanent redirect to https://<domain>, keeping the path and the query string, so
-  # bookmarks keep working and every visitor ends up on the same origin (cookies, CORS).
+  # With a domain: https://<domain> is the main address and the cloudfront.net address stays
+  # open as a BACKUP (if the domain ever stops resolving, people keep working there). Any other
+  # host name (www.<domain>) answers with a permanent redirect to https://<domain>, keeping the
+  # path and the query string. Each address keeps its own sign-in cookie.
   CanonicalHostFunction:
     Type: AWS::CloudFront::Function
     Condition: HasDomain
@@ -386,13 +389,13 @@ Resources:
       Name: !Sub "${ProjectName}-${StageName}-canonical-host"
       AutoPublish: true
       FunctionConfig:
-        Comment: Redirect every other host name to the canonical domain
+        Comment: Redirect www and other host names to the domain; keep the cloudfront.net backup
         Runtime: cloudfront-js-2.0
       FunctionCode: !Sub |
         function handler(event) {
           var request = event.request;
           var host = request.headers.host ? request.headers.host.value : '';
-          if (host === '${DomainName}') {
+          if (host === '${DomainName}' || host.slice(-15) === '.cloudfront.net') {
             return request;
           }
           var query = '';
@@ -421,8 +424,8 @@ Resources:
         IPV6Enabled: true
         # Edge locations in North America, Europe, Asia, the Middle East and Africa.
         PriceClass: PriceClass_200
-        # The domain and its www name (the certificate covers both); the function below sends
-        # every other host name (www, the cloudfront.net address) to the one canonical address.
+        # The domain and its www name (the certificate covers both); the function above sends
+        # www to the domain and leaves the cloudfront.net backup address open.
         Aliases: !If [HasDomain, [!Ref DomainName, !Sub "www.${DomainName}"], !Ref "AWS::NoValue"]
         ViewerCertificate: !If
           - HasDomain
@@ -501,7 +504,8 @@ Resources:
     Properties:
       Name: !Sub "/${ProjectName}/${StageName}/ALLOWED_ORIGINS"
       Type: String
-      Value: !If [HasDomain, !Sub "https://${DomainName}", !Sub "https://${Distribution.DomainName}"]
+      # With a domain the backup address (cloudfront.net) is allowed too.
+      Value: !If [HasDomain, !Sub "https://${DomainName},https://${Distribution.DomainName}", !Sub "https://${Distribution.DomainName}"]
   ParamCookieSecure:
     Type: AWS::SSM::Parameter
     Properties:
