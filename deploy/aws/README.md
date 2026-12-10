@@ -1,7 +1,7 @@
 # PitchFund on AWS
 
 The full step-by-step guide with screenshots is the **Setup and Deployment Guide** in the
-project's `docs` folder (Part 4). This page is the short version for someone who knows AWS.
+project's `Report` folder next to the repository (Part 4). This page is the short version for someone who knows AWS.
 
 ## What gets created
 
