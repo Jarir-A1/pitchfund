@@ -737,12 +737,17 @@ mark.evidence {
    appears row by row with no hard line. At the same time the page settles into place from
    a few pixels lower and fades in. It never sits higher or wider than its final position, so
    it never covers the sidebar or the top bar. The sweep covers one screen height (not the
-   whole page), so long and short pages open at the same calm speed (680 ms, easing out). */
+   whole page), so long and short pages open at the same calm speed. Two curves: the sweep
+   moves at an even pace (820 ms, soft start and stop), the settling eases out. Clicks pass
+   through the animation to the new page, so it never makes the app feel slower. */
 @property --pf-vt-edge {
   syntax: '<length>';
   inherits: false;
   /* Without the animation (same-page change, reduced motion) the whole page is visible. */
   initial-value: 100000px;
+}
+::view-transition {
+  pointer-events: none;
 }
 ::view-transition-group(pf-main) {
   animation: none;
@@ -764,19 +769,27 @@ mark.evidence {
     #000 calc(var(--pf-vt-edge) - var(--pf-vt-band)),
     transparent var(--pf-vt-edge)
   );
-  animation: pf-vt-open 680ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation:
+    pf-vt-sweep 820ms cubic-bezier(0.35, 0, 0.25, 1) both,
+    pf-vt-settle 820ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
-@keyframes pf-vt-open {
+@keyframes pf-vt-sweep {
   from {
     --pf-vt-edge: 0px;
-    opacity: 0.35;
-    transform: translateY(10px) scale(0.994);
-  }
-  45% {
-    opacity: 1;
   }
   to {
     --pf-vt-edge: calc(100vh + 22vh);
+  }
+}
+@keyframes pf-vt-settle {
+  from {
+    opacity: 0.3;
+    transform: translateY(12px) scale(0.993);
+  }
+  50% {
+    opacity: 1;
+  }
+  to {
     opacity: 1;
     transform: none;
   }

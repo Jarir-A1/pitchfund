@@ -23,6 +23,7 @@ const VIDEO = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';
 
 // New addresses for every run, so the same database can be used again and again.
 // PF_RUN_ID="" on an EMPTY database uses exactly the names and emails of the Testing Guide.
+// PF_KEEP_CAMPAIGN=1 skips the last step (deleting the campaign), e.g. to retake the guide's screenshots.
 const RUN = process.env.PF_RUN_ID ?? `${Date.now().toString(36).slice(-4)}${Math.floor(Math.random() * 90 + 10)}`;
 const base = 90000 + Math.floor(Math.random() * 9000);
 const staff = (local: string, domain: string) => `${local}${RUN ? `.${RUN}` : ''}@${domain}`;
@@ -195,8 +196,9 @@ test('the full TST101 journey works for every role', async ({ browser }) => {
         dialog.getByRole('button', { name: 'Send invitation' }).click(),
       );
       links[who.email] = body.invite?.dev_link ?? body.dev_link;
-      expect(links[who.email], 'the invitation link is shown while email is not set up').toMatch(/\/invite\//);
-      await expect(admin.page.getByRole('dialog').getByText(/not set up on this server/i)).toBeVisible();
+      expect(links[who.email], 'the invitation link is shown on screen (console email)').toMatch(/\/invite\//);
+      await expect(admin.page.getByRole('dialog').getByText('Here is your link:')).toBeVisible();
+      await expect(admin.page.getByRole('dialog').getByText(/not set up/i)).toHaveCount(0); // no "email is not set up" notice
       await admin.page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
     }
     await expect(admin.page.getByText(P.lecturer.email)).toBeVisible();
@@ -565,6 +567,7 @@ test('the full TST101 journey works for every role', async ({ browser }) => {
   });
 
   await test.step('18. The lecturer deletes the campaign; its participants are told it is gone', async () => {
+    if (process.env.PF_KEEP_CAMPAIGN) return; // keep it for docs/tools/screenshots.js
     const page = lecturer.page;
     await page.goto(`/lecturer/campaigns/${campaignId}?tab=controls`);
     await page.getByRole('button', { name: 'Delete campaign' }).click();

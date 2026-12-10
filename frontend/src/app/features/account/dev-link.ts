@@ -5,8 +5,8 @@ import { Button } from '../../ui/button';
 import { Notice } from '../../ui/feedback';
 
 /**
- * Shown when the server returns the link directly instead of emailing it
- * (EMAIL_BACKEND=console, outside production).
+ * Shown when the server returns a link instead of emailing it (EMAIL_BACKEND=console): an
+ * invitation that a staff member created, or, outside production, a visitor's own link.
  */
 @Component({
   selector: 'pf-dev-link',
