@@ -1,8 +1,7 @@
 """campaign activity counters for the pulse endpoint (live updates without a socket)
 
-Semester 2 moved the web layer to Flask, which runs on gunicorn and later on AWS Lambda:
-neither keeps a long-lived Server-Sent Events connection or a LISTEN connection per
-process. Live updates therefore became POLLING: the browser asks
+Semester 2 moved the web layer to Flask on gunicorn, which keeps no long-lived Server-Sent
+Events connection or LISTEN connection per process. Live updates therefore became POLLING: the browser asks
 GET /api/campaigns/{id}/pulse every few seconds and refetches a view when a counter moved.
 
     campaign_activity    one row per campaign, a counter per kind of change. Every

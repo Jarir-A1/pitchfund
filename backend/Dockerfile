@@ -27,15 +27,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     EMBEDDING_CACHE_DIR=/app/models \
     STORAGE_LOCAL_DIR=/app/data/uploads \
     # Fewer malloc arenas: a threaded Python process then keeps far less idle memory, which
-    # matters on a 1 GB server (AWS t3.micro).
-    MALLOC_ARENA_MAX=2 \
-    # Only read on AWS Lambda (ignored everywhere else): where the adapter finds the API.
-    AWS_LWA_PORT=8000 \
-    AWS_LWA_READINESS_CHECK_PATH=/api/health
-
-# Lambda-ready: the AWS Lambda Web Adapter lets this same image run on AWS Lambda behind API
-# Gateway. Lambda starts it as an extension; on EC2, Docker or a laptop it is never started.
-COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:1.0.0 /lambda-adapter /opt/extensions/lambda-adapter
+    # matters on a small server (the AWS t3.small has 2 GB for four containers).
+    MALLOC_ARENA_MAX=2
 
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \

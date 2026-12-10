@@ -298,11 +298,6 @@ def deployment_warnings() -> list[str]:
         )
     if not settings.cookie_secure:
         warnings.append("COOKIE_SECURE is off: the session cookie could travel over plain HTTP.")
-    if settings.email_backend == "console":
-        warnings.append(
-            "EMAIL_BACKEND is console: no email is sent, so students cannot verify their address or "
-            "reset a password themselves."
-        )
     if "localhost" in settings.public_base_url or "127.0.0.1" in settings.public_base_url:
         warnings.append("PUBLIC_BASE_URL points at this computer: links in invitation and reset emails will not open.")
     return warnings
@@ -342,8 +337,9 @@ def _email_info() -> ComponentOut:
     return ComponentOut(
         backend=backend,
         ok=True,
-        detail=f"Emails are not sent. Staff see invitation links on screen, and every message is kept for "
-        f"{settings.email_outbox_days} days in the Email outbox below (staff password-reset links excepted).",
+        detail=f"On-screen links: staff copy invitation links on screen, and every message is kept for "
+        f"{settings.email_outbox_days} days in the Email outbox below (staff password-reset links excepted). "
+        "To send real email, set EMAIL_BACKEND to smtp or resend.",
     )
 
 
@@ -354,8 +350,8 @@ OUTBOX_STATUSES = (EmailStatus.CONSOLE.value, EmailStatus.QUEUED.value, EmailSta
 STAFF_ROLES = (Role.LECTURER.value, Role.ADMIN.value)
 WITHHELD_NOTE = (
     "Password-reset links of staff accounts are never shown here, so an administrator cannot take "
-    "over a lecturer's account. Set up an email service (EMAIL_BACKEND=smtp or resend) so staff can "
-    "reset their own password."
+    "over a lecturer's account. With an email service (EMAIL_BACKEND=smtp or resend), staff reset "
+    "their own password."
 )
 
 

@@ -40,7 +40,8 @@ function leaf(snapshot: ActivatedRouteSnapshot): ActivatedRouteSnapshot {
 }
 
 /**
- * Page changes fade and slide gently (styles.css, view-transition "pf-main"). Staying on the same
+ * A new page opens from the top down behind a soft edge (styles.css, view-transition "pf-main"); the
+ * sidebar and the top bar stay still. Staying on the same
  * page (a tab or filter in the query string) plays no animation ("pf-vt-instant"), so switching
  * tabs stays instant. (Skipping the transition instead would log an AbortError in development.)
  */

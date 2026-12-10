@@ -9,7 +9,7 @@ A Coach request is a background job (app.services.coach): the two POST endpoints
 access and the hourly limit, reserve the session and answer at once with HTTP 202 and the
 session `in_progress`; the browser then polls GET .../coach/sessions/{session_id} until it
 is completed, refused or failed. So no web request ever waits for an AI model (CloudFront
-allows 60 s, API Gateway 29 s). A question the boundary rules refuse is answered at once
+allows 60 s). A question the boundary rules refuse is answered at once
 with HTTP 200. The POST views take the signed-in user rather than a request-wide
 transaction, because the service opens its own short transactions.
 """

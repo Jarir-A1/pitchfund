@@ -331,8 +331,9 @@ async def test_system_status_warns_about_unsafe_production_settings(client, fact
     monkeypatch.setattr(settings, "environment", "production")
     warnings = (await client.get("/api/admin/system")).json()["warnings"]
     joined = " ".join(warnings)
-    for setting in ("SECRET_KEY", "COOKIE_SECURE", "EMAIL_BACKEND", "PUBLIC_BASE_URL"):
+    for setting in ("SECRET_KEY", "COOKIE_SECURE", "PUBLIC_BASE_URL"):
         assert setting in joined
+    assert "EMAIL_BACKEND" not in joined  # on-screen links are a supported setup, not a problem
 
 
 @pytest.mark.parametrize(
@@ -342,7 +343,7 @@ async def test_system_status_warns_about_unsafe_production_settings(client, fact
         ("change-me-to-a-long-random-string", True),  # the .env.example placeholder
         ("dev-only-change-me", True),
         ("short-but-random-7Hq", True),  # under 32 characters
-        ("4f1c9e2b7a6d3c8e0f5a1b2c3d4e5f60718293a4b5c6d7e8", False),  # what configure.sh generates
+        ("4f1c9e2b7a6d3c8e0f5a1b2c3d4e5f60718293a4b5c6d7e8", False),  # a 48-character random hex value
     ],
 )
 def test_weak_secret_keys_are_recognised(secret, weak):
@@ -355,8 +356,7 @@ async def test_a_strong_production_setup_has_no_warnings(client, factory, monkey
     await login(client, user["email"])  # over the test client's plain HTTP, before cookies become Secure
     monkeypatch.setattr(settings, "environment", "production")
     monkeypatch.setattr(settings, "cookie_secure", True)
-    monkeypatch.setattr(settings, "email_backend", "smtp")
-    monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
+    monkeypatch.setattr(settings, "email_backend", "console")  # on-screen links, no email service
     monkeypatch.setattr(settings, "public_base_url", "https://pitchfund.example.com")
     assert (await client.get("/api/admin/system")).json()["warnings"] == []
 

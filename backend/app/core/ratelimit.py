@@ -4,7 +4,7 @@ Used where a request is cheap for an attacker but valuable to them: password gue
 sign-in, mass sign-ups, password-reset email floods and join-code guessing.
 
 Algorithm - sliding window log
-    For every key (for example "203.0.113.7|tp080392@mail.apu.edu.my") the limiter keeps
+    For every key (for example "203.0.113.7|tp012345@mail.apu.edu.my") the limiter keeps
     the times of the attempts made in the last `window_s` seconds. An attempt is allowed
     while fewer than `limit` attempts happened inside that window. Refused attempts are NOT
     recorded, so a client that keeps hammering is let back in as soon as its oldest attempt

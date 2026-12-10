@@ -5,12 +5,7 @@
 #   2. docker compose up -d --build
 #   3. open http://localhost:3000 and sign in with BOOTSTRAP_ADMIN_EMAIL / _PASSWORD
 #
-# On a rented Linux server (Azure VM, Hostinger VPS, ...) with a domain name, add automatic HTTPS:
-#   set DOMAIN, PUBLIC_BASE_URL=https://<domain>, COOKIE_SECURE=true and WEB_BIND=127.0.0.1 in .env,
-#   point the domain's DNS A record at the server, then:
-#   docker compose --profile https up -d --build
-#
-# On AWS use deploy/aws/ instead: the same images, built once and pulled from Amazon ECR.
+# On AWS (EC2) use deploy/aws/: the same images, built once and pulled from Amazon ECR.
 
 name: pitchfund
 
@@ -97,34 +92,12 @@ services:
     environment:
       BACKEND_INTERNAL_URL: http://backend:8000
     ports:
-      # WEB_BIND=127.0.0.1 keeps port 3000 private when the HTTPS proxy below is in front.
       - "${WEB_BIND:-0.0.0.0}:${WEB_PORT:-3000}:3000"
     depends_on:
       backend:
         condition: service_healthy
     logging: *logging
 
-  # Optional HTTPS reverse proxy with automatic Let's Encrypt certificates.
-  caddy:
-    image: caddy:2
-    profiles: ["https"]
-    restart: unless-stopped
-    environment:
-      DOMAIN: ${DOMAIN:-localhost}
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
-    volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      - frontend
-    logging: *logging
-
 volumes:
   pgdata:
   uploads:
-  caddy_data:
-  caddy_config:

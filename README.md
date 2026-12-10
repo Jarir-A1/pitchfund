@@ -17,7 +17,7 @@ flowchart LR
     UI[Angular 22 · Liquid Glass UI<br/>TypeScript · Signals · Tailwind]
   end
   UI -- "/api/* (same origin, httpOnly cookie)<br/>pulse check every 4 s" --> API
-  subgraph Server["Server (AWS EC2 today, Lambda-ready)"]
+  subgraph Server["Server (AWS EC2)"]
     API[Flask 3 API · gunicorn<br/>Python 3.12]
     W[Worker process<br/>Postgres job queue]
     E[Local embeddings<br/>bge-small, ONNX]
@@ -82,9 +82,7 @@ administrator finds verification and password-reset links under **System status 
 
 | Where | How |
 |---|---|
-| **AWS** (recommended): EC2 t3.micro + CloudFront HTTPS + S3 + ECR + Parameter Store | `deploy/aws/` (CloudFormation template, `deploy.ps1`, `set-secret.ps1`); see `deploy/aws/README.md` |
-| Any Ubuntu server (Azure VM, Hostinger VPS, ...) | `bash deploy/server-setup.sh`, `bash deploy/configure.sh`, then `docker compose --profile https up -d --build` |
-| AWS Lambda later | the same image (AWS Lambda Web Adapter inside), `app/lambda_handlers.py` for SQS jobs, `JOB_DISPATCH=sqs` |
+| **AWS** (recommended): EC2 t3.small + CloudFront HTTPS + S3 + ECR + Parameter Store | `deploy/aws/` (CloudFormation template, `deploy.ps1`, `set-secret.ps1`); see `deploy/aws/README.md` |
 
 The step-by-step guide with screenshots is in the project's `docs` folder next to this repository.
 
@@ -108,7 +106,7 @@ backend/    Flask app (app/web = HTTP layer, services, rag, ai, worker, db), Ale
             tests/, docker-entrypoint.sh (roles: api | worker | migrate)
 frontend/   Angular app (src/app/pages routes, src/app/ui glass design system, src/app/core API client)
 e2e/        Playwright end-to-end test of the whole journey, with the test campaign's files
-deploy/     aws/ (CloudFormation, deploy scripts, server scripts), generic server scripts, HTTPS Caddyfile
+deploy/aws/ the AWS EC2 deployment: CloudFormation template, deploy scripts, server scripts
 scripts/    local development helpers (Windows PowerShell and bash)
 docker-compose.yml · .github/workflows/ci.yml · .env.example
 ```

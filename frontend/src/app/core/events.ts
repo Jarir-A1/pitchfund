@@ -28,9 +28,9 @@ const MAX_BACKOFF_MS = 30000;
  * change counters (one indexed row in PostgreSQL). When a counter has moved since the last
  * check, the cached queries that depend on it are refreshed, so every page updates itself.
  *
- * Why polling and not a permanent stream: Flask and AWS Lambda serve short requests well and
- * long-lived connections badly (API Gateway closes requests after about 30 seconds), and a
- * counter check is cheaper than holding a connection open per viewer. Hidden tabs do not poll.
+ * Why polling and not a permanent stream: Flask on gunicorn serves short requests well and
+ * long-lived connections badly (each one would hold a server thread), and a counter check is
+ * cheaper than holding a connection open per viewer. Hidden tabs do not poll.
  *
  * Call it from a component's field initialiser (it needs the injection context). `onEvent` lets a
  * page react directly, for example to flash a funding number. `live()` is true while pulses work.

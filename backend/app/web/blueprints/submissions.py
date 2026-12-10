@@ -10,7 +10,7 @@ Files reach the server in one of two ways:
   direct      (S3 storage, decision D10) POST .../submission/<slot>/direct-upload for a signed
               upload form, the browser POSTs the file straight to S3, then
               POST .../submission/<slot>/direct-upload/complete. A file never passes through
-              the web server, so the API also fits AWS Lambda's 6 MB request limit.
+              the web server.
 """
 
 from __future__ import annotations

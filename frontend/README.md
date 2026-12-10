@@ -9,8 +9,7 @@ high contrast and print.
 
 The browser only talks to this app's own address: every `/api/*` request is forwarded to the
 Flask backend, so the session cookie is first-party. Live campaign updates use a tiny "pulse"
-check every few seconds while a tab is visible (`src/app/core/events.ts`), which works the same on
-a server and on AWS Lambda.
+check every few seconds while a tab is visible (`src/app/core/events.ts`).
 
 ## Run it on your computer
 

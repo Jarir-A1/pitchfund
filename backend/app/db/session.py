@@ -23,12 +23,10 @@ Use `tenant_session(ctx)` for every unit of work:
 
 Connections: NullPool by default, a pool only in the worker
 -----------------------------------------------------------
-Flask runs every `async def` view in its own short-lived event loop, and AWS Lambda runs
-every invocation the same way. An asyncpg connection belongs to the event loop that opened
+Flask runs every `async def` view in its own short-lived event loop. An asyncpg connection belongs to the event loop that opened
 it, so a connection kept in a pool and reused by the next request's loop would fail. The
 default engine therefore uses NullPool: each transaction opens its own connection and
-closes it at the end, so nothing is ever shared between event loops. This is also what a
-Lambda function needs (no connections left open between invocations).
+closes it at the end, so nothing is ever shared between event loops.
 
 A long-running process with ONE event loop (the background worker, `python -m app.worker`)
 calls `use_connection_pool()` once at start and gets a small pool (DB_POOL_SIZE +

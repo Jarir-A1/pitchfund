@@ -8,9 +8,6 @@
 #
 # Migrations take a PostgreSQL advisory lock (migrations/env.py), so several containers may
 # start together safely. RUN_MIGRATIONS=false skips them in the api role.
-#
-# The same image runs on AWS Lambda unchanged: the AWS Lambda Web Adapter (copied into
-# /opt/extensions by the Dockerfile) starts the api role and forwards requests to gunicorn.
 set -e
 role="${1:-api}"
 

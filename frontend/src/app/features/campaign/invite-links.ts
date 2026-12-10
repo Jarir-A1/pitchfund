@@ -21,7 +21,7 @@ export type Invite = components['schemas']['InviteOut'];
     >
       <div class="space-y-4">
         @if (withLinks().length > 0) {
-          <pf-notice tone="info" title="Email is not set up on this server">No emails are sent. Copy each link and send it to the person, who opens it to finish the account.</pf-notice>
+          <pf-notice tone="info" title="Share the invitation links">Copy each link and send it to the person, who opens it to finish the account.</pf-notice>
         } @else if (pending().length > 0) {
           <pf-notice tone="success">Invitation emails are on their way.</pf-notice>
         }

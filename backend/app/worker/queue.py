@@ -49,7 +49,6 @@ from app.config import settings
 from app.db.enums import JobStatus
 from app.db.models import Job
 from app.db.session import SecurityContext, tenant_session
-from app.worker.dispatch import dispatch_after_commit
 
 # jobs.progress keys of the wait bookkeeping (see "Waiting is not failing" above).
 WAITING_SINCE = "waiting_since"
@@ -216,8 +215,6 @@ async def enqueue(
     )
     session.add(job)
     await session.flush()
-    # JOB_DISPATCH=sqs: the job id also goes to SQS once this transaction commits.
-    dispatch_after_commit(session, job.id, delay_s=delay_s)
     return job
 
 
@@ -247,10 +244,7 @@ async def wake_jobs(session: AsyncSession, *, kind: str, payload_key: str, paylo
         ),
         {"k": str(kind), "pk": payload_key, "pv": payload_value, "since": WAITING_SINCE, "waits": WAITS},
     )
-    woken = list(result.scalars())
-    for job_id in woken:
-        dispatch_after_commit(session, job_id)
-    return len(woken)
+    return len(result.scalars().all())
 
 
 async def queue_counts(session: AsyncSession) -> dict[str, int]:

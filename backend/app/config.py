@@ -181,7 +181,7 @@ class Settings(BaseSettings):
     groq_api_key: str | None = None
     groq_base_url: str = "https://api.groq.com/openai/v1"
     # Amazon Bedrock (AI_PRESET=bedrock, or AI_COACH_PROVIDER / AI_JUDGE_PROVIDER = bedrock).
-    # No API key: boto3 uses the server's IAM role (EC2 instance profile or Lambda role), or the
+    # No API key: boto3 uses the server's IAM role (the EC2 instance profile), or the
     # developer's `aws login` session on a laptop. Region: this value, else S3_REGION, else AWS_REGION.
     bedrock_region: str | None = None
 
@@ -212,7 +212,7 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------------ worker
     # The worker is its own process (`python -m app.worker`, the "worker" container). True
     # starts the job loop in a thread of the API process instead: a convenience for a single
-    # development server only (never with several gunicorn workers, never on Lambda).
+    # development server only (never with several gunicorn workers).
     run_worker_in_process: bool = False
     worker_poll_interval_s: float = 1.0
     # A running job refreshes its lock every heartbeat; a lock older than the stale limit
@@ -221,11 +221,6 @@ class Settings(BaseSettings):
     worker_stale_lock_minutes: int = 5
     # The worker touches this file every few seconds; Docker's health check reads its age.
     worker_heartbeat_file: str = "/tmp/pf-worker-alive"
-    # How jobs reach a worker. "database": workers poll the jobs table (EC2 / Docker).
-    # "sqs": after commit, each job id is also sent to SQS_QUEUE_URL, whose messages start
-    # the worker Lambda (app/lambda_handlers.py). The jobs table stays the source of truth.
-    job_dispatch: Literal["database", "sqs"] = "database"
-    sqs_queue_url: str | None = None
 
     @field_validator("allowed_origins", "student_email_domains", mode="before")
     @classmethod
@@ -238,7 +233,7 @@ class Settings(BaseSettings):
         "s3_secret_access_key", "smtp_host", "smtp_username", "smtp_password", "resend_api_key",
         "ai_coach_provider", "ai_coach_model", "ai_coach_fallback_model", "ai_coach_effort",
         "ai_judge_provider", "ai_judge_model", "ai_judge_fallback_model", "ai_judge_effort", "ai_judge_concurrency",
-        "openai_api_key", "openai_base_url", "anthropic_api_key", "gemini_api_key", "groq_api_key", "sqs_queue_url",
+        "openai_api_key", "openai_base_url", "anthropic_api_key", "gemini_api_key", "groq_api_key",
         "bedrock_region",
         mode="before",
     )
