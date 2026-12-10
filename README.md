@@ -87,7 +87,8 @@ administrator finds verification and password-reset links under **System status 
 |---|---|
 | **AWS** (recommended): EC2 t3.small + CloudFront HTTPS + S3 + ECR + Parameter Store | `deploy/aws/` (CloudFormation template, `deploy.ps1`, `set-secret.ps1`); see `deploy/aws/README.md` |
 
-The step-by-step guide with screenshots is in the project's `docs` folder next to this repository.
+The step-by-step guide with screenshots (the Setup and Deployment Guide) is in the `Report` folder that
+sits next to this repository in the project's `Deliverables` folder; it is not part of this repository.
 
 ## Tests
 
