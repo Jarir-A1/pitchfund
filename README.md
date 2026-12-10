@@ -3,7 +3,10 @@
 **A simulated crowdfunding platform with an AI-based Coach and Judge for business pitches.**
 Final Year Project, BSc (Hons) Computer Science (Artificial Intelligence), Asia Pacific University.
 
-Student teams pitch their business ideas to classmates and invited alumni, who back them with
+**Live:** https://pitchfund.xyz (backup address: https://d2gzuqruhjlww6.cloudfront.net, the same
+site and data, for when the main address cannot be reached).
+
+Student teams pitch their business ideas to classmates and external investors, who back them with
 virtual dollars. While the campaign is open, a **hint-only Pitch Coach** tells each team which
 rubric criteria its draft does not yet address, and never writes the work for them. After the
 campaign locks, an **evidence-cited AI Judge** scores every criterion. Each score comes with two
