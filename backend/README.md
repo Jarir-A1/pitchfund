@@ -58,7 +58,7 @@ In Docker, run the same commands without `uv run`, e.g.
 
 ```bash
 uv run ruff check app tests
-uv run pytest            # 750+ tests against a real PostgreSQL (see tests/conftest.py)
+uv run pytest            # 832 tests against a real PostgreSQL (see tests/conftest.py)
 ```
 
 The tests create and drop their own database (`pitchfund_test`, or `PF_TEST_DB`) on the server
