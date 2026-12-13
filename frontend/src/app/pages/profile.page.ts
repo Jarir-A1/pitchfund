@@ -8,7 +8,6 @@ import { accountKeys, type Profile } from '../core/queries/account';
 import {
   ChangePasswordDialog,
   EditNameDialog,
-  FairnessCard,
   NoticesCard,
   SessionCard,
   WalletsCard,
@@ -35,7 +34,6 @@ const INVESTOR_TYPE: Record<string, string> = {
     LucidePencil,
     ChangePasswordDialog,
     EditNameDialog,
-    FairnessCard,
     NoticesCard,
     SessionCard,
     WalletsCard,
@@ -93,9 +91,6 @@ const INVESTOR_TYPE: Record<string, string> = {
 
           @if (participant() && participantMemberships().length > 0) {
             <pf-wallets-card [memberships]="participantMemberships()" />
-          }
-          @if (me.user.role === 'student') {
-            <pf-fairness-card />
           }
           @if (participant() && participantMemberships().length > 0) {
             <pf-notices-card [memberships]="participantMemberships()" />

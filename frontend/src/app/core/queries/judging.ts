@@ -18,9 +18,6 @@ export type AwardLabel = NonNullable<ProposalRow['final_award']>;
 export type EvaluationSummary = S['EvaluationSummary'];
 export type StudyStarted = S['StudyStarted'];
 export type StudyStopped = S['StudyStopped'];
-export type CitationSample = S['CitationSample'];
-export type CitationSampleItem = S['CitationSampleItem'];
-export type CitationVerdict = NonNullable<CitationSampleItem['verdict']>;
 export type BlindMarking = S['BlindMarking'];
 export type IntegrityReport = S['IntegrityReport'];
 
@@ -75,7 +72,7 @@ export function injectEvaluation(id: Id, enabled: On = always) {
     queryKey: ['evaluation', id()],
     queryFn: () => api.get<EvaluationSummary>(`/campaigns/${id()}/evaluation`),
     enabled: !!id() && enabled(),
-    refetchInterval: (q: { state: { data?: EvaluationSummary } }) => (q.state.data?.running.length ? 5000 : false),
+    refetchInterval: (q: { state: { data?: EvaluationSummary } }) => (q.state.data?.progress ? 5000 : false),
   }));
 }
 
@@ -84,15 +81,6 @@ export function injectBlindMarking(id: Id, enabled: On = always) {
   return injectQuery(() => ({
     queryKey: ['evaluation', id(), 'blind'],
     queryFn: () => api.get<BlindMarking>(`/campaigns/${id()}/evaluation/blind-marking`),
-    enabled: !!id() && enabled(),
-  }));
-}
-
-export function injectCitationSample(id: Id, enabled: On, size: () => number = () => 50) {
-  const api = inject(Api);
-  return injectQuery(() => ({
-    queryKey: ['evaluation', id(), 'citations', size()],
-    queryFn: () => api.get<CitationSample>(`/campaigns/${id()}/evaluation/citation-sample`, { size: size() }),
     enabled: !!id() && enabled(),
   }));
 }

@@ -25,8 +25,8 @@ from tests.test_judge import judged_campaign
 # Every table that holds campaign data (the audit log is checked separately: it is kept).
 CAMPAIGN_TABLES = (
     "rubrics", "rubric_criteria", "briefs", "notice_acknowledgements", "teams", "team_members", "submissions",
-    "document_chunks", "probe_variants", "wallets", "ledger_entries", "coach_sessions", "coach_hints",
-    "judge_runs", "judge_scores", "score_overrides", "awards", "lecturer_marks", "citation_audits",
+    "document_chunks", "wallets", "ledger_entries", "coach_sessions", "coach_hints",
+    "judge_runs", "judge_scores", "score_overrides", "awards", "lecturer_marks",
     "campaign_activity", "jobs",
 )
 
@@ -88,7 +88,7 @@ async def test_a_running_campaign_needs_its_title_and_then_everything_goes(clien
     error_of(await client.request("DELETE", url), 422, "CONFIRMATION_MISMATCH", "confirm_title")
     error_of(await client.request("DELETE", url, json={"confirm_title": title.upper() + "x"}), 422, "CONFIRMATION_MISMATCH")
     before = await leftovers(owner_db, campaign)
-    assert before["ledger_entries"] and before["judge_scores"] and before["probe_variants"]  # append-only rows exist
+    assert before["ledger_entries"] and before["judge_scores"]  # append-only rows exist
 
     response = await client.request("DELETE", url, json={"confirm_title": f"  {title} "})
     assert response.status_code == 200, response.text

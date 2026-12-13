@@ -1,6 +1,5 @@
-"""The signed-in user's own account: profile, sessions, the optional demographics
-self-declaration (NFR6) and campaign data notices (FR33). Password changes live in
-services/auth.py."""
+"""The signed-in user's own account: profile, sessions and campaign data notices
+(FR33). Password changes live in services/auth.py."""
 
 from __future__ import annotations
 
@@ -12,12 +11,9 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core import audit
 from app.core.context import Scope
-from app.core.errors import AppError
-from app.db.enums import CampaignStatus, LanguageBackground, Residency
-from app.db.models import AuthSession, Campaign, NoticeAcknowledgement, User, UserDemographics
+from app.db.enums import CampaignStatus
+from app.db.models import AuthSession, Campaign, NoticeAcknowledgement, User
 from app.schemas.me import (
-    DemographicsIn,
-    DemographicsOut,
     NoticeOut,
     ProfileOut,
     RevokedOut,
@@ -37,13 +33,6 @@ NOTICE_ACK_STATES = (
     CampaignStatus.PUBLISHED,
 )
 
-# NFR6: the purpose shown with the optional fairness declaration.
-DEMOGRAPHICS_PURPOSE = (
-    "Optional. Your answers are used only to check that the AI Judge scores different groups of "
-    "students consistently. Nobody can see individual answers: results are reported only for groups "
-    "of at least three teams, and smaller groups are hidden. You can change or delete your answers "
-    "at any time."
-)
 
 
 # ----------------------------------------------------------------------------- profile
@@ -100,69 +89,6 @@ async def revoke_other_sessions(s: Scope) -> RevokedOut:
             entity_id=s.user.id, payload={"sessions_revoked": revoked}, ip=s.ip,
         )
     return RevokedOut(message=f"Signed out of {revoked} other session{'s' if revoked != 1 else ''}.", sessions_revoked=revoked)
-
-
-# ----------------------------------------------------------------------------- demographics (NFR6)
-def _demographics_out(row: UserDemographics | None) -> DemographicsOut:
-    return DemographicsOut(
-        declared=row is not None,
-        language_background=LanguageBackground(row.language_background) if row else None,
-        residency=Residency(row.residency) if row else None,
-        consented_at=row.consented_at if row else None,
-        purpose=DEMOGRAPHICS_PURPOSE,
-        language_options=list(LanguageBackground),
-        residency_options=list(Residency),
-    )
-
-
-async def _my_demographics(s: Scope) -> UserDemographics | None:
-    # Row-level security returns only the caller's own row (policy pf_own_row).
-    return await s.session.get(UserDemographics, s.user.id)
-
-
-async def demographics(s: Scope) -> DemographicsOut:
-    return _demographics_out(await _my_demographics(s))
-
-
-async def save_demographics(s: Scope, body: DemographicsIn) -> DemographicsOut:
-    """Consent must be given explicitly (PDPA). The audit entry records THAT consent was
-    given, never the answers themselves."""
-    if body.consent is not True:
-        raise AppError(
-            "Tick the consent box to save this information.", code="CONSENT_REQUIRED", field="consent", status_code=422
-        )
-    row = await _my_demographics(s)
-    now = datetime.now(UTC)
-    if row is None:
-        row = UserDemographics(
-            user_id=s.user.id,
-            language_background=body.language_background.value,
-            residency=body.residency.value,
-            consented_at=now,
-        )
-        s.session.add(row)
-    else:
-        row.language_background = body.language_background.value
-        row.residency = body.residency.value
-        row.consented_at = now  # consent is given again with every save
-    await s.session.flush()
-    await audit.record(
-        s.session, s.ctx, "account.demographics_consented", owner_lecturer_id=None, entity_type="user",
-        entity_id=s.user.id, ip=s.ip,
-    )
-    return _demographics_out(row)
-
-
-async def delete_demographics(s: Scope) -> DemographicsOut:
-    row = await _my_demographics(s)
-    if row is not None:
-        await s.session.delete(row)
-        await s.session.flush()
-        await audit.record(
-            s.session, s.ctx, "account.demographics_withdrawn", owner_lecturer_id=None, entity_type="user",
-            entity_id=s.user.id, ip=s.ip,
-        )
-    return _demographics_out(None)
 
 
 # ----------------------------------------------------------------------------- data notices (FR33)

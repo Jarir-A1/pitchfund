@@ -90,6 +90,7 @@ const METER_FILLS = {
   ai: 'bg-ai',
   warning: 'bg-warning',
   danger: 'bg-danger',
+  success: 'bg-success',
   neutral: 'bg-fg-subtle',
 };
 export type MeterTone = keyof typeof METER_FILLS;

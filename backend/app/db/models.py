@@ -3,8 +3,8 @@
 The sixteen tables from the Investigation Report (Section 3.6.2, Figure 52) are marked
 [IR]. The remaining tables are infrastructure that a working system needs (sessions,
 email tokens, the job queue) or that implement a requirement whose storage the ER
-diagram did not draw (score overrides FR30, the agreement study, the fairness audit
-NFR6, length-bias probe variants, data-notice acknowledgements FR33).
+diagram did not draw (score overrides FR30, the lecturer's blind marks for the
+evaluation lab, data-notice acknowledgements FR33).
 
 Integrity rules that must hold even if application code is wrong live in the database
 itself (see migrations/versions/0001_initial.py):
@@ -32,7 +32,6 @@ from app.db.base import Base, created_at_col, enum_check, owner_fk, updated_at_c
 from app.db.enums import (
     BackerVisibility,
     CampaignStatus,
-    CitationVerdict,
     CoachMode,
     CoachStatus,
     EmailKind,
@@ -41,12 +40,9 @@ from app.db.enums import (
     FundingVisibility,
     HintStatus,
     JobStatus,
-    LanguageBackground,
     OverrideReason,
     ParseMethod,
-    ProbeVariantKind,
     ProcessingStatus,
-    Residency,
     Role,
     RubricStatus,
     RunPurpose,
@@ -127,24 +123,6 @@ class EmailToken(Base):
     used_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     created_by: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, sa.ForeignKey("users.id"))
     created_at: Mapped[datetime] = created_at_col()
-
-
-class UserDemographics(Base):
-    """Optional, self-declared, consented attributes used ONLY in aggregate for the
-    fairness audit (NFR6). Lecturers never read individual rows: the database exposes
-    them only through a k-anonymous aggregate function."""
-
-    __tablename__ = "user_demographics"
-    __table_args__ = (
-        enum_check("language_background", LanguageBackground),
-        enum_check("residency", Residency),
-    )
-
-    user_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    language_background: Mapped[str] = mapped_column(sa.String(24), nullable=False)
-    residency: Mapped[str] = mapped_column(sa.String(24), nullable=False)
-    consented_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False)
-    updated_at: Mapped[datetime] = updated_at_col()
 
 
 # =============================================================================
@@ -483,23 +461,6 @@ class DocumentChunk(Base):
     created_at: Mapped[datetime] = created_at_col()
 
 
-class ProbeVariant(Base):
-    """Padded / trimmed copies of a proposal used by the length-bias probe (IR 3.8).
-    Kept apart from real submissions so a team's version history stays truthful."""
-
-    __tablename__ = "probe_variants"
-    __table_args__ = (enum_check("kind", ProbeVariantKind),)
-
-    id: Mapped[uuid.UUID] = uuid_pk()
-    campaign_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("campaigns.id", ondelete="CASCADE"), index=True)
-    owner_lecturer_id: Mapped[uuid.UUID] = owner_fk()
-    base_submission_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("submissions.id", ondelete="CASCADE"))
-    kind: Mapped[str] = mapped_column(sa.String(12), nullable=False)
-    text: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    word_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
-    created_at: Mapped[datetime] = created_at_col()
-
-
 # =============================================================================
 # Virtual dollar ledger (IR 3.6.3)
 # =============================================================================
@@ -590,9 +551,6 @@ class CoachSession(Base):
     items_generated: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default="0")
     items_filtered: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default="0")
     error: Mapped[str | None] = mapped_column(sa.Text)
-    # Migration 0005 (the Coach runs as a background job): a pasted draft waits here for the
-    # worker and is cleared as soon as the request finishes; never copied into jobs.payload.
-    pending_input: Mapped[str | None] = mapped_column(sa.Text)
     neutralised_passages: Mapped[int] = mapped_column(sa.Integer, nullable=False, server_default="0")
     created_at: Mapped[datetime] = created_at_col()
 
@@ -681,16 +639,8 @@ class JudgeScore(Base):
     __tablename__ = "judge_scores"
     __table_args__ = (
         enum_check("status", ScoreStatus),
-        # One score per (run, submission, criterion, probe variant). COALESCE makes the
-        # NULL probe variant (a normal scoring task) participate in uniqueness.
-        sa.Index(
-            "uq_judge_scores_task",
-            "run_id",
-            "submission_id",
-            "criterion_id",
-            sa.text("coalesce(probe_variant_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
-            unique=True,
-        ),
+        # One score per (run, submission, criterion): a resumed run never scores a task twice.
+        sa.Index("uq_judge_scores_task", "run_id", "submission_id", "criterion_id", unique=True),
         sa.CheckConstraint(
             "status <> 'verified' OR (score IS NOT NULL AND rubric_quote IS NOT NULL AND proposal_quote IS NOT NULL "
             "AND char_start IS NOT NULL AND char_end IS NOT NULL AND rubric_char_start IS NOT NULL "
@@ -704,7 +654,6 @@ class JudgeScore(Base):
     id: Mapped[uuid.UUID] = uuid_pk()
     run_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("judge_runs.id", ondelete="CASCADE"), index=True)
     submission_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("submissions.id"), index=True)
-    probe_variant_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, sa.ForeignKey("probe_variants.id"))
     criterion_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("rubric_criteria.id"), index=True)
     team_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("teams.id"), index=True)
     campaign_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("campaigns.id", ondelete="CASCADE"), index=True)
@@ -803,7 +752,7 @@ class Award(Base):
 
 
 class LecturerMark(Base):
-    """Blind lecturer marks for the agreement study (weighted kappa, ICC, Spearman)."""
+    """Blind lecturer marks for the Agreement check (weighted kappa and Spearman)."""
 
     __tablename__ = "lecturer_marks"
     __table_args__ = (sa.UniqueConstraint("submission_id", "criterion_id", "marked_by"),)
@@ -818,22 +767,6 @@ class LecturerMark(Base):
     marked_by: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = created_at_col()
     updated_at: Mapped[datetime] = updated_at_col()
-
-
-class CitationAudit(Base):
-    """Manual audit verdict on one verified citation (IR 3.8 citation accuracy study)."""
-
-    __tablename__ = "citation_audits"
-    __table_args__ = (enum_check("verdict", CitationVerdict), sa.UniqueConstraint("score_id", "auditor_id"))
-
-    id: Mapped[uuid.UUID] = uuid_pk()
-    score_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("judge_scores.id"), index=True)
-    campaign_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("campaigns.id", ondelete="CASCADE"), index=True)
-    owner_lecturer_id: Mapped[uuid.UUID] = owner_fk()
-    auditor_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid, sa.ForeignKey("users.id"), nullable=False)
-    verdict: Mapped[str] = mapped_column(sa.String(20), nullable=False)
-    note: Mapped[str | None] = mapped_column(sa.Text)
-    created_at: Mapped[datetime] = created_at_col()
 
 
 # =============================================================================
@@ -986,7 +919,6 @@ TENANT_TABLES: tuple[str, ...] = (
     "team_members",
     "submissions",
     "document_chunks",
-    "probe_variants",
     "wallets",
     "ledger_entries",
     "coach_sessions",
@@ -996,7 +928,6 @@ TENANT_TABLES: tuple[str, ...] = (
     "score_overrides",
     "awards",
     "lecturer_marks",
-    "citation_audits",
 )
 
 # Tables whose rows may never be updated or deleted.

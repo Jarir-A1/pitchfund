@@ -6,7 +6,8 @@
 # It can also be run by hand in a Session Manager shell (sudo).
 #
 # Steps: settings from Parameter Store -> .env, CloudFront address ranges -> .env, log in to
-# ECR, pull the images, start them, wait until the API answers, install the nightly backup.
+# ECR, pull the images, back up the database, start them, wait until the API answers, install
+# the nightly backup.
 set -euo pipefail
 
 APP_DIR=/opt/pitchfund
@@ -67,6 +68,11 @@ chmod 600 .env
 # ---------------------------------------------------------------- 2. images
 aws ecr get-login-password | docker login --username AWS --password-stdin "$PF_REGISTRY" > /dev/null
 docker compose pull --quiet
+# A database backup first: starting the new version applies any new migration, and some
+# migrations delete data (0007 removed the old evaluation studies). No backup, no update.
+if docker compose ps --services --status running 2>/dev/null | grep -qx db; then
+  bash server/backup.sh || { echo "BACKUP_FAILED: the backup before the update failed, so nothing was changed."; exit 6; }
+fi
 docker compose up -d --remove-orphans
 
 # ---------------------------------------------------------------- 3. wait until it answers

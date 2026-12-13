@@ -1,12 +1,14 @@
-"""API shapes for the evaluation lab (module I; IR 3.8; NFR4, NFR5, NFR6, NFR13).
+"""API shapes for the evaluation lab (IR 3.8; NFR4, NFR13).
 
-The lab is lecturer-only research tooling: it measures the AI Judge against itself
-(repeated and re-ordered runs, padded and trimmed proposals), against the evidence it
-quotes (citation audit) and against a blind human marker (agreement), and checks that
-outcomes do not differ by student background (fairness, k-anonymous aggregates only).
+The lab answers one question for the lecturer: can the AI Judge be trusted? It runs three
+checks and reports each one as a card with a plain verdict:
 
-Every statistic is reported with its `n` and a `note` explaining a missing value, so the
-lab page renders honestly for a cohort with two teams or identical scores (NFR13).
+    consistency  is the same proposal given the same score when it is judged again?
+    evidence     are the Judge's scores backed by quotations found word for word?
+    agreement    does the Judge agree with the lecturer's own (blind) marks?
+
+Every number comes with what it was measured on, so a cohort of two teams still renders
+honestly ("not enough data" rather than a misleading 100%).
 """
 
 from __future__ import annotations
@@ -19,12 +21,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.schemas.judging import ContextSnippet, JudgeRunOut
+from app.schemas.judging import JudgeRunOut
 
 # NUL and other control characters cannot be stored in PostgreSQL text; refuse them as a
-# form error instead of a 500 (the regression class found by the phase-1 tests).
+# form error instead of a 500.
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-Verdict = Literal["supports", "partial", "does_not_support"]
+
+PresetKey = Literal["quick", "standard"]
+# pass / fail: measured and judged. not_run: nothing measured yet. running: being measured.
+CheckStatus = Literal["pass", "fail", "not_run", "running"]
 
 
 def _clean_note(value: str | None) -> str | None:
@@ -39,20 +44,7 @@ def _clean_note(value: str | None) -> str | None:
 # Requests
 # =============================================================================
 class EvaluationRunRequest(BaseModel):
-    preset: Literal["quick", "standard"] = Field(
-        "standard", description="quick: every proposal judged twice; standard: three times."
-    )
-
-
-class MoreRunsRequest(BaseModel):
-    runs: int = Field(1, ge=1, le=3, description="Extra consistency runs to add to the latest study.")
-
-
-class CitationAuditRequest(BaseModel):
-    verdict: Verdict
-    note: str | None = Field(None, max_length=2000)
-
-    _note = field_validator("note")(_clean_note)
+    preset: PresetKey = Field("quick", description="quick: every proposal judged twice; standard: three times.")
 
 
 class MarkIn(BaseModel):
@@ -69,20 +61,11 @@ class MarksRequest(BaseModel):
 
 
 # =============================================================================
-# Starting studies
+# Starting and stopping
 # =============================================================================
-class ProbeVariantOut(BaseModel):
-    id: uuid.UUID
-    kind: str
-    word_count: int
-
-
 class StudyStarted(BaseModel):
     study_id: uuid.UUID
-    purpose: str
     runs: list[JudgeRunOut]
-    probe_variants: list[ProbeVariantOut] = []
-    note: str | None = Field(None, description="A caveat about what the study can measure with this model.")
 
 
 class StudyStopped(BaseModel):
@@ -91,266 +74,100 @@ class StudyStopped(BaseModel):
 
 
 # =============================================================================
-# Summary building blocks
+# The dashboard
 # =============================================================================
-class StatOut(BaseModel):
-    value: float | None
-    p_value: float | None = None
-    n: int = 0
-    note: str | None = None
-
-
-class StudyRun(BaseModel):
-    run_id: uuid.UUID
-    purpose: str
-    study_id: uuid.UUID | None
-    condition_label: str | None
-    run_index: int
-    status: str
-    completed_tasks: int
-    total_tasks: int
-    status_message: str | None
-
-
-class CriterionConsistency(BaseModel):
-    criterion_id: uuid.UUID
-    code: str
-    title: str
-    band_width: float = Field(description="max_score / number of levels (or max_score / 5 without levels).")
-    items: int = Field(description="Submissions with at least two verified scores in this condition.")
-    mean_sd: float | None = Field(description="Mean, over submissions, of the SD of the repeated scores.")
-    share_beyond_one_band: float | None = Field(description="Share of submissions whose scores spread > one band.")
-    icc: StatOut = Field(description="ICC(2,1): submissions as targets, runs as raters.")
-    consistent: bool | None = Field(description="False when any submission's repeated scores spread by more than one band.")
-
-
-class ConsistencyCondition(BaseModel):
-    label: str
-    temperature: float | None
-    temperature_applied: bool
-    completed_runs: int
-    criteria: list[CriterionConsistency]
-    failing_criteria: list[str]
-
-
-class ConsistencyStudy(BaseModel):
-    study_id: uuid.UUID
-    created_at: datetime
-    model: str
-    preset: str | None = Field(description="quick or standard.")
-    baseline_run_id: uuid.UUID | None = Field(description="The official run counted as the first repeat, if any.")
-    planned_repeats: int = Field(description="Judgements of every proposal the preset planned, official run included.")
-    complete: bool
-    note: str | None
-    conditions: list[ConsistencyCondition]
-
-
-class OrderStudy(BaseModel):
-    study_id: uuid.UUID
-    created_at: datetime
-    complete: bool
-    completed_runs: int
-    distinct_orders: int
-    position_vs_score: StatOut = Field(description="Spearman rho of position_in_batch vs score / max_score.")
-    position_vs_deviation: StatOut = Field(
-        description="Spearman rho of position vs the score's deviation from the same task's mean across runs."
-    )
-    note: str | None
-
-
-class LengthVariant(BaseModel):
-    variant_id: uuid.UUID
-    kind: str
-    word_count: int
-    ai_score: float | None = Field(description="Weighted AI score 0-100 over the verified criteria.")
-    verified: int
-    escalated: int
-    criterion_scores: dict[str, float | None]
-
-
-class LengthStudy(BaseModel):
-    study_id: uuid.UUID
-    created_at: datetime
-    complete: bool
-    submission_id: uuid.UUID | None
-    team_code: str | None
-    variants: list[LengthVariant]
-    padded_change: float | None = Field(description="ai_score(padded) - ai_score(original).")
-    trimmed_change: float | None = Field(description="ai_score(trimmed) - ai_score(original).")
-    note: str | None
-
-
-class LengthRegression(BaseModel):
-    run_id: uuid.UUID | None
-    n: int
-    slope: float | None = Field(description="Change in AI score (0-100) per extra word.")
-    intercept: float | None
-    r: float | None
-    r_squared: float | None
-    p: float | None
-    note: str | None
-
-
-class CitationAccuracy(BaseModel):
-    run_id: uuid.UUID | None
-    run_is_stale: bool
-    tasks: int
-    verified: int
-    escalated: int
-    first_attempt_pass_rate: float | None
-    verified_share: float | None
-    escalation_rate: float | None
-    audit_target: int
-    audited: int
-    supports: int
-    partial: int
-    does_not_support: int
-    supportive_rate: float | None = Field(description="supports / audited.")
-    note: str | None
-
-
-class CriterionAgreement(BaseModel):
-    criterion_id: uuid.UUID
-    code: str
-    pairs: int
-    kappa: StatOut = Field(description="Quadratic weighted kappa on level bands.")
-    label: str
-
-
-class Agreement(BaseModel):
-    available: bool
-    run_id: uuid.UUID | None
-    marked_items: int
-    paired_items: int
-    overall_kappa: StatOut
-    overall_label: str
-    icc: StatOut = Field(description="ICC(2,1) on score / max_score, lecturer and AI as the two raters.")
-    ranking: StatOut = Field(description="Spearman rho between the lecturer's and the AI's submission totals.")
-    criteria: list[CriterionAgreement]
-    note: str | None
-
-
-class FairnessGroup(BaseModel):
-    dimension: Literal["language", "residency"]
-    group: str
-    teams: int
-    mean_rubric_score: float | None
-    mean_funding: float | None
-    note: str | None = None
-
-
-class FairnessComparison(BaseModel):
-    dimension: Literal["language", "residency"]
-    group_a: str
-    group_b: str
-    rubric_cohens_d: StatOut
-    rubric_mann_whitney: StatOut
-    funding_cohens_d: StatOut
-    funding_mann_whitney: StatOut
-    note: str | None
-
-
-class Fairness(BaseModel):
-    min_group_teams: int
-    groups: list[FairnessGroup]
-    comparisons: list[FairnessComparison]
-    note: str | None
-
-
-class PresetPlan(BaseModel):
-    key: Literal["quick", "standard"]
+class PresetOption(BaseModel):
+    key: PresetKey
     label: str
     description: str
-    repeats: int = Field(description="Judgements of every proposal in the consistency study, official run included.")
-    new_runs: int = Field(description="Judging runs the preset starts, the length run included.")
-    ai_calls: int
-    minutes_low: int = Field(description="Estimated duration, safety margin included (lower end).")
+    judgements: int = Field(description="How many times every proposal is judged, the official run included.")
+    new_runs: int = Field(description="Judging runs this preset starts now (the official run may count as one).")
+    minutes_low: int
     minutes_high: int
-    tokens: int = Field(description="Estimated tokens (prompt and answer) for all the preset's calls.")
-    over_budget: bool = Field(description="True when the tokens would exceed the provider's daily allowance.")
 
 
-class EvaluationPlan(BaseModel):
-    proposals: int
-    criteria: int
-    official_run_reused: bool = Field(description="The latest official run counts as the first repeat.")
-    seconds_per_call: float
-    speed_measured: bool = Field(description="True when the pace was measured on this model's runs in this campaign.")
-    daily_token_budget: int | None
-    tokens_used_24h: int
-    length_team: str | None = Field(description="Code of the team whose proposal the length study uses.")
-    presets: list[PresetPlan]
+class Progress(BaseModel):
+    """The running evaluation."""
 
-
-class ActiveStudy(BaseModel):
-    study_id: uuid.UUID | None
-    preset: str | None
+    preset: PresetKey | None
     runs_total: int
     runs_done: int
     tasks_total: int
     tasks_done: int
     minutes_left: int
-    waiting_for_model: bool
+    waiting_for_model: bool = Field(description="The AI provider is busy or rate-limited; the runs resume by themselves.")
+
+
+class CriterionConsistency(BaseModel):
+    code: str
+    title: str
+    band_width: float = Field(description="One rubric band in points (max score / number of levels).")
+    items: int = Field(description="Proposals judged at least twice on this criterion.")
+    within_band: int = Field(description="Of those, how many never moved by more than one band.")
+    largest_change: float | None = Field(description="The largest score change between judgements, in points.")
+
+
+class ConsistencyCheck(BaseModel):
+    status: CheckStatus
+    measured_at: datetime | None
+    preset: PresetKey | None
+    judgements: int = Field(description="Completed judgements of every proposal that were compared.")
+    items: int
+    within_band: int
+    criteria: list[CriterionConsistency]
+    note: str | None
+
+
+class EvidenceCheck(BaseModel):
+    status: CheckStatus
+    run_id: uuid.UUID | None
+    scores: int = Field(description="Scoring tasks in the latest official run.")
+    verified: int = Field(description="Scores whose rubric and proposal quotations were found word for word.")
+    escalated: int = Field(description="Tasks without valid evidence, sent to the lecturer to mark by hand.")
+    first_try: int = Field(description="Verified on the Judge's first attempt.")
+    verified_share: float | None
+    note: str | None
+
+
+class CriterionAgreement(BaseModel):
+    code: str
+    title: str
+    pairs: int
+    kappa: float | None
+    label: str
+
+
+class AgreementCheck(BaseModel):
+    status: CheckStatus
+    marked_items: int = Field(description="Proposal x criterion cells the lecturer has marked.")
+    total_items: int
+    compared: int = Field(description="Marked cells that also have a verified AI score.")
+    kappa: float | None = Field(description="Weighted kappa between the lecturer's and the AI's rubric bands.")
+    kappa_label: str = Field(description="Landis and Koch's words for the kappa value, e.g. 'substantial'.")
+    mean_difference: float | None = Field(description="Average gap between the two scores, in % of the criterion maximum.")
+    ranking: float | None = Field(description="Spearman correlation of the two rankings of the proposals.")
+    criteria: list[CriterionAgreement]
+    note: str | None
 
 
 class EvaluationSummary(BaseModel):
     campaign_id: uuid.UUID
     status: str
-    can_start_studies: bool
-    start_problem: str | None
-    can_add_runs: bool
-    add_runs_problem: str | None
-    plan: EvaluationPlan | None = Field(description="Present while the evaluation can run (locked or in review).")
-    active: ActiveStudy | None
+    can_run: bool
+    run_problem: str | None = Field(description="Why the evaluation cannot be started right now, in plain words.")
+    presets: list[PresetOption]
+    progress: Progress | None
     official_run_id: uuid.UUID | None
-    running: list[StudyRun]
-    consistency: list[ConsistencyStudy]
-    order: list[OrderStudy]
-    length: list[LengthStudy]
-    length_regression: LengthRegression
-    citations: CitationAccuracy
-    agreement: Agreement
-    fairness: Fairness
-    retrieval_benchmark: dict[str, Any] | None = Field(
-        description="Saved results of the retrieval benchmark (app/evaluation/results/retrieval_benchmark.json)."
-    )
+    proposals: int
+    checks_passed: int
+    checks_measured: int
+    consistency: ConsistencyCheck
+    evidence: EvidenceCheck
+    agreement: AgreementCheck
 
 
 # =============================================================================
-# Citation audit
-# =============================================================================
-class CitationSampleItem(BaseModel):
-    score_id: uuid.UUID
-    team_code: str
-    criterion_code: str
-    criterion_title: str
-    score: float
-    max_score: float
-    rubric_quote: str
-    proposal_quote: str
-    context: ContextSnippet
-    verdict: Verdict | None
-    note: str | None
-
-
-class CitationSample(BaseModel):
-    run_id: uuid.UUID
-    seed: int = Field(description="The run's seed: the same sample is returned every time.")
-    size: int
-    total_verified: int
-    audited: int
-    items: list[CitationSampleItem]
-
-
-class CitationAuditOut(BaseModel):
-    score_id: uuid.UUID
-    verdict: Verdict
-    note: str | None
-    audited_at: datetime
-
-
-# =============================================================================
-# Blind marking
+# Blind marking (for the agreement check)
 # =============================================================================
 class BlindCriterion(BaseModel):
     id: uuid.UUID

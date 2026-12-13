@@ -495,7 +495,12 @@ async def signup(s: Scope, full_name: str, email: str, password: str) -> SignupO
     await SIGNUP_LIMITER.hit(s.ip or "-")
     require_student_email(email)
     check_new_password(password, email=email)
-    message = f"We sent a link to {email}. Open it to verify your university email address."
+    message = (
+        f"We sent a link to {email}. Open it to confirm your university email address, then join your team."
+        if not console_mode()
+        else "Your account is created. To confirm it, open the invitation link your lecturer sends you when "
+        "they add you to a team."
+    )
 
     existing = await find_user_by_email(s, email)
     if existing is not None:
@@ -582,7 +587,9 @@ async def resend_verification(s: Scope) -> MessageOut:
     await VERIFY_RESEND_LIMITER.hit(str(user.id))
     link = await send_verification_email(s, user)
     return MessageOut(
-        message=f"We sent a new verification link to {user.email}.",
+        message=f"We sent a new verification link to {user.email}."
+        if not console_mode()
+        else "Your account is confirmed by the invitation link your lecturer sends you when they add you to a team.",
         dev_link=link if self_service_links_visible() else None,
     )
 
@@ -694,8 +701,13 @@ async def request_password_reset(s: Scope, email: str) -> MessageOut:
     """Always the same answer, whether or not the account exists (no enumeration)."""
     await FORGOT_IP_LIMITER.hit(s.ip or "-")
     answer = MessageOut(
-        message=f"If an account exists for {email}, we have emailed it a link to reset the password. "
-        f"The link is valid for {settings.reset_valid_hours} hours."
+        message=(
+            f"If an account exists for {email}, we have emailed it a link to reset the password. "
+            if not console_mode()
+            else f"If an account exists for {email}, a link to reset the password has been created. Ask the "
+            "PitchFund administrator to pass it on to you. "
+        )
+        + f"The link is valid for {settings.reset_valid_hours} hours."
     )
     if not await INBOX_LIMITER.try_hit(email):
         return answer  # silently stop emailing this address for a while
@@ -850,7 +862,10 @@ async def join_team(current: CurrentUser, raw_code: str) -> JoinTeamOut:
         if user.email_verified_at is None:
             raise Forbidden(
                 f"Verify your university email before joining a team. Open the link we sent to {user.email}, "
-                "or ask for a new one from your profile.",
+                "or ask for a new one from your profile."
+                if not console_mode()
+                else "Confirm your account first: open the invitation link your lecturer sent you when they added "
+                "you to a team.",
                 code="EMAIL_NOT_VERIFIED",
             )
         if not is_student_email(user.email):

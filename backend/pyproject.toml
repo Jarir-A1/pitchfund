@@ -27,8 +27,7 @@ dependencies = [
     # Retrieval: local sentence-transformer embeddings via ONNX (no student text leaves the server)
     "fastembed>=0.9",
     "numpy>=2.2",
-    # Statistics for the evaluation studies (kappa, ICC, Spearman, Mann-Whitney)
-    "scipy>=1.14",
+    # (The evaluation statistics, weighted kappa and Spearman, are written in plain Python: app/evaluation/stats.py)
     # Language model SDKs (official clients). Coach and Judge use different families (NFR3).
     "anthropic>=2.10",
     "openai>=3.55",

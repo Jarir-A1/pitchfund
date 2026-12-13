@@ -400,7 +400,7 @@ async def _stuffing(s: Scope, campaign_id: uuid.UUID) -> StuffingSection:
         select(JudgeScore, RubricCriterion, Team)
         .join(RubricCriterion, RubricCriterion.id == JudgeScore.criterion_id)
         .join(Team, Team.id == JudgeScore.team_id)
-        .where(JudgeScore.run_id == run.id, JudgeScore.probe_variant_id.is_(None))
+        .where(JudgeScore.run_id == run.id)
         .order_by(Team.code, RubricCriterion.position)
     )
     flags = [

@@ -115,6 +115,10 @@ class MembershipOut(BaseModel):
 class MeOut(BaseModel):
     user: UserOut
     memberships: list[MembershipOut]
+    email_service: bool = Field(
+        description="True when this server sends real email (EMAIL_BACKEND smtp or resend). False when links "
+        "are shown on screen instead: a student then confirms the account with the invitation link from the lecturer."
+    )
 
 
 # ----------------------------------------------------------------------------- sign-up and email links

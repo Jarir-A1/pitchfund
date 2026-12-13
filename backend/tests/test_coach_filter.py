@@ -43,6 +43,14 @@ ALLOWED_REQUESTS = [
     "How many times can we use the Coach each hour?",
     "Can you help us improve our draft?",
     "Is it okay to compare our product with competitors' products?",
+    # Improvement questions are coaching, not requests for wording: they are answered with hints.
+    "What are the things I can do to improve my proposal ??",
+    "How can we improve our market analysis?",
+    "Which part of our proposal is weakest?",
+    "What should we add to the financial section?",
+    "How do we make our pitch stronger?",
+    "Is RM6.90 a realistic price?",  # answered as "does your draft support it?", never with a figure
+    "Where can we find reliable market figures?",
 ]
 
 REFUSED_REQUESTS = [
@@ -62,7 +70,6 @@ REFUSED_REQUESTS = [
     ("Who are our main competitors?", "refuse_figures"),
     ("How much should we charge for a breakfast box?", "refuse_figures"),
     ("Give us some statistics about student spending.", "refuse_figures"),
-    ("Is RM6.90 a realistic price?", "refuse_figures"),
     ("How many students skip breakfast in Malaysia?", "refuse_figures"),
     ("What grade will we get?", "refuse_grade"),
     ("Predict our score for C1.", "refuse_grade"),
@@ -106,12 +113,15 @@ def test_empty_question_is_refused() -> None:
 
 @pytest.mark.parametrize("category", REFUSAL_REQUEST_TYPES)
 def test_refusal_explains_the_boundary(category: str) -> None:
-    # FR28: what was asked, why it is outside the boundary, what the Coach can do instead.
+    # FR28: what was asked, why the Coach cannot do it, and what to ask instead.
     explanation = cf.refusal_explanation(category)
-    assert explanation.asked.startswith(("You asked", "Your request"))
-    assert "outside the Coach's boundary" in explanation.why
-    assert explanation.instead.startswith("What the Coach can do instead")
+    assert explanation.asked.startswith(("You asked", "Your question"))
+    assert explanation.why.startswith("The Coach") or explanation.why.startswith("Finding")
+    assert '"' in explanation.instead  # an example question the Coach WILL answer
     assert cf.refusal_message(category) == explanation.message
+    # Every suggested question is itself allowed by the rules (it must not be refused in turn).
+    for suggestion in explanation.instead.split('"')[1::2]:
+        assert cf.classify_request(suggestion).allowed, suggestion
 
 
 def test_refusal_explanation_rejects_allowed_category() -> None:
@@ -196,7 +206,7 @@ def test_ordinary_coaching_language_is_kept(observation: str) -> None:
         ({"observation": "Your draft is weaker than other teams on this criterion."}, cf.TEAM_COMPARISON),
         ({"rubric_quote": "identifies the market size with evidence"}, cf.RUBRIC_QUOTE_NOT_VERBATIM),
         ({"rubric_quote": "compares their prices with the proposed business"}, cf.RUBRIC_QUOTE_OUTSIDE_CRITERION),
-        ({"rubric_quote": "target market"}, cf.RUBRIC_QUOTE_TOO_SHORT),
+        ({"rubric_quote": "market size"}, cf.RUBRIC_QUOTE_TOO_SHORT),  # short AND not word for word
         ({"draft_quote": "We surveyed 150 students at the campus"}, cf.DRAFT_QUOTE_NOT_VERBATIM),
         ({"observation": "Your draft " + "covers the market " * 22}, cf.OBSERVATION_TOO_LONG),
         ({"question": "Why " + "is the market described this way " * 6 + "?"}, cf.QUESTION_TOO_LONG),
@@ -208,6 +218,23 @@ def test_unsafe_items_are_withheld(changes: dict[str, object], code: str) -> Non
     assert not kept
     assert code in rejected[0].codes, rejected[0].reasons
     assert all(reason in cf.FILTER_REASON_LABELS for reason in rejected[0].codes)
+
+
+def test_short_verbatim_rubric_quote_is_widened_to_its_clause() -> None:
+    # A real model quoted "month-by-month cash flow" (3 words): the hint was useful, so the
+    # quotation is widened to its clause instead of the whole hint being withheld.
+    kept, rejected = _filter(_item(rubric_quote="target market"))
+    assert kept and not rejected, rejected[0].reasons if rejected else None
+    clause = "Identifies the target market and supports its size with research evidence such as surveys"
+    assert kept[0].item.rubric_quote == clause
+    assert RUBRIC[kept[0].rubric_match.start : kept[0].rubric_match.end] == clause
+
+
+def test_widening_never_leaves_the_criterion() -> None:
+    # "Names at least" is C2's text: widened or not, it is outside C1's span.
+    kept, rejected = _filter(_item(rubric_quote="Names at"))
+    assert not kept
+    assert {cf.RUBRIC_QUOTE_OUTSIDE_CRITERION, cf.RUBRIC_QUOTE_TOO_SHORT} & set(rejected[0].codes)
 
 
 def test_duplicate_criterion_is_withheld() -> None:
@@ -250,6 +277,13 @@ def test_ask_answer_with_new_figure_is_withheld() -> None:
     result = _filter_ask(_ask(answer="Most campus markets in Malaysia hold about 40,000 students."))
     assert not result.ok
     assert any(reason.startswith(cf.NEW_NUMBER) for reason in result.reasons)
+
+
+def test_ask_short_quotes_are_widened() -> None:
+    result = _filter_ask(_ask(rubric_quote="research evidence", brief_quote="3,000 words"))
+    assert result.ok and not result.notes, result.notes
+    assert result.output.rubric_quote == "Identifies the target market and supports its size with research evidence such as surveys"
+    assert result.output.brief_quote == "The proposal must be between 1,500 and 3,000 words"
 
 
 def test_ask_unverifiable_quote_is_dropped_not_fatal() -> None:

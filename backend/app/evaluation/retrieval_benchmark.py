@@ -34,6 +34,12 @@ The study ranks with and without it, for the long criterion queries and for SHOR
 (the criterion title alone, standing in for a student's question to the Coach), at the
 production window. rag.embeddings adds it only if it does not hurt.
 
+Student questions study: the Coach's Ask mode searches the team's proposal with a short
+question ("When do we break even?"), not a criterion descriptor. Three questions per
+criterion (QUESTIONS) are ranked against the same labelled passages, at the production
+window, in all three modes. services.coach uses the mode that wins here
+(QUESTION_RETRIEVAL_MODE).
+
 Limitations (stated in the report): 8 queries is a small sample, so the table supports a
 choice of settings, not general claims; BM25 approximates but is not identical to
 PostgreSQL's ranking.
@@ -262,6 +268,7 @@ def evaluate(models: tuple[str, ...] = MODELS, windows: tuple[tuple[int, int], .
     timings: dict[str, float] = {}
     lexical_done: set[tuple[int, int]] = set()
     instruction_study: dict[str, Any] | None = None
+    question_study: dict[str, Any] | None = None
     for model_name in models:
         embedder = Embedder(model_name)
         for window, overlap in windows:
@@ -283,6 +290,7 @@ def evaluate(models: tuple[str, ...] = MODELS, windows: tuple[tuple[int, int], .
                 rows.append(_row("-" if mode == "lexical" else model_name, window, overlap, mode, results[mode], avg_chunks))
             if model_name == PRODUCTION_MODEL and (window, overlap) == _production_window():
                 instruction_study = _instruction_study(embedder, queries, chunked, vectors, bm25)
+                question_study = _question_study(embedder, queries, chunked, vectors, bm25)
         timings[model_name] = round(1000 * embedder.seconds / max(1, embedder.count), 2)
 
     production_rows = [r for r in rows if r.model in (PRODUCTION_MODEL, "-")]
@@ -308,6 +316,7 @@ def evaluate(models: tuple[str, ...] = MODELS, windows: tuple[tuple[int, int], .
             "row": asdict(production) if production else None,
         },
         "query_instruction": instruction_study,
+        "student_questions": question_study,
         "embedding_ms_per_chunk": timings,
         "queries": len(queries),
         "top_k": TOP_K,
@@ -364,6 +373,48 @@ def _instruction_study(
         "short_queries_not_hurt": helps_short,
         "criterion_queries_not_hurt": quality("criterion", True) >= quality("criterion", False),
     }
+
+
+# Questions a student might ask the Coach about one criterion (the Ask mode's queries).
+QUESTIONS: dict[str, tuple[str, ...]] = {
+    "C1": ("Is our market size estimate convincing?", "Who are our target customers and is that clear enough?",
+           "How can we improve our market analysis?"),
+    "C2": ("Are our revenue and cost numbers realistic?", "When do we break even?",
+           "How can we make our financial projection stronger?"),
+    "C3": ("Does our team have the right skills for this?", "Is our day-to-day operations plan clear?",
+           "What is weak in our team and operations section?"),
+    "C4": ("Have we covered the main risks?", "What happens if our supplier fails?",
+           "How can we improve our risk section?"),
+}
+
+
+def _question_study(
+    embedder: Embedder,
+    queries: list[Query],
+    chunked: dict[str, list[Chunk]],
+    vectors: dict[str, np.ndarray],
+    bm25: dict[str, BM25],
+) -> dict[str, Any]:
+    """Rank the production window for student-style questions, in every mode."""
+    results: dict[str, list[dict[str, float]]] = {mode: [] for mode in MODES}
+    for query in queries:
+        for question in QUESTIONS.get(query.criterion, ()):
+            rankings = _rankings(embedder.query(question), vectors[query.proposal], bm25[query.proposal], question)
+            for mode, ranking in rankings.items():
+                results[mode].append(score_query(ranking, chunked[query.proposal], query))
+    rows = [
+        {
+            "mode": mode,
+            "recall_at_1": _mean(scores, "recall@1"),
+            "recall_at_3": _mean(scores, "recall@3"),
+            "recall_at_k": _mean(scores, "recall@k"),
+            "mrr": _mean(scores, "mrr"),
+        }
+        for mode, scores in results.items()
+        if scores
+    ]
+    best = max(rows, key=lambda r: (r["mrr"] + r["recall_at_3"], r["recall_at_1"]))
+    return {"window": list(_production_window()), "queries": len(results["vector"]), "rows": rows, "best_mode": best["mode"]}
 
 
 # =============================================================================
@@ -435,6 +486,29 @@ def to_markdown(result: dict[str, Any]) -> str:
             f"criterion queries: it {'does not hurt' if study['criterion_queries_not_hurt'] else 'HURTS'} "
             f"(sum of MRR + Recall@3 + Recall@{k} over vector and hybrid). PitchFund adds it to short queries "
             "only when it does not hurt them (rag.embeddings.USE_QUERY_INSTRUCTION).",
+        ]
+    questions = result.get("student_questions")
+    if questions:
+        lines += [
+            "",
+            "## Student questions (the Coach's Ask mode)",
+            "",
+            f"Production window {questions['window'][0]}/{questions['window'][1]}; {questions['queries']} questions "
+            "(three per criterion and proposal, for example \"When do we break even?\"), ranked against the same "
+            "labelled passages.",
+            "",
+            f"| Mode | Recall@1 | Recall@3 | Recall@{k} | MRR |",
+            "|---|---|---|---|---|",
+        ]
+        for r in questions["rows"]:
+            lines.append(
+                f"| {r['mode']} | {r['recall_at_1']:.3f} | {r['recall_at_3']:.3f} | {r['recall_at_k']:.3f} | {r['mrr']:.3f} |"
+            )
+        lines += [
+            "",
+            f"Best for questions: **{questions['best_mode']}**. The Coach searches the team's proposal with this mode "
+            "(services.coach.QUESTION_RETRIEVAL_MODE); the Judge keeps the production mode above for its long "
+            "criterion queries.",
         ]
     lines += ["", "Caveat: eight queries are enough to choose settings for this system, not to claim general results.", ""]
     return "\n".join(lines)

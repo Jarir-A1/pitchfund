@@ -109,7 +109,6 @@ _DB_CODES: dict[str, tuple[int, str, str]] = {
     "PF_ARCHIVED": (409, "ARCHIVED", "This campaign is archived and read-only."),
     "PF_AUDIT_SCOPE": (403, "FORBIDDEN", "Not permitted."),
     "PF_ADMIN_ONLY": (403, "FORBIDDEN", "Only administrators can do that."),
-    "PF_FAIRNESS_SCOPE": (403, "FORBIDDEN", "Not permitted."),
     "PF_SCOPE": (403, "FORBIDDEN", "You do not have access to that."),
     "PF_FORBIDDEN": (403, "FORBIDDEN", "Not permitted."),
     "PF_NOT_FOUND": (404, "NOT_FOUND", "That campaign does not exist or you do not have access to it."),

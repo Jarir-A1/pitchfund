@@ -104,13 +104,14 @@ _SUMMARIES: dict[str, Callable[[dict[str, Any]], str]] = {
         f"Started the {p.get('preset', 'standard')} evaluation ({p.get('runs', '?')} judging runs)"
         if p.get("preset") else "Started an evaluation study"
     ),
-    "evaluation.runs_added": lambda p: f"Added {p.get('runs', 1)} run(s) to the latest evaluation",
     "evaluation.study_stopped": lambda p: (
         f"Stopped the evaluation: {p.get('cancelled_runs', 0)} unfinished run(s) cancelled, "
         f"{p.get('kept_runs', 0)} finished run(s) kept"
     ),
+    "evaluation.marks_saved": lambda p: "Saved blind marks for the agreement check",
+    # Events of evaluation features removed in December 2026: the hash-chained log keeps them.
+    "evaluation.runs_added": lambda p: f"Added {p.get('runs', 1)} run(s) to the latest evaluation",
     "evaluation.citation_audited": lambda p: "Audited a citation of the AI Judge",
-    "evaluation.marks_saved": lambda p: "Saved blind marks for the agreement study",
     "campaign.deleted": lambda p: (
         f"Deleted the campaign \"{p.get('title', '')}\" with all its data"
         if p.get("reason") != "retention_period_ended"

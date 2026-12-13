@@ -52,7 +52,7 @@ from app.ai.schemas import (
     CoachItem,
     CoachReviewOutput,
 )
-from app.rag.text import QuoteMatch, clean_quote, locate_quote, normalize_text, word_count
+from app.rag.text import QuoteCheck, QuoteMatch, clean_quote, locate_quote, normalize_text, word_count
 
 # Limits. The prompt asks for <= 50 / <= 25 / <= 120 words; the filter allows a little
 # slack so a model that is one or two words over is not punished for it.
@@ -305,17 +305,6 @@ _FIGURE_RULES: tuple[_Rule, ...] = (
         "figures.which_companies",
         "refuse_figures",
         r"\b(?:what|which)\s+(?:companies|brands|businesses|competitors|rivals)\s+(?:are|compete|sell|exist|operate|should)\b",
-        skip_if_meta=True,
-    ),
-    _rule(
-        "figures.check_ours",
-        "refuse_figures",
-        r"\b(?:is|are|was|were)\b.{0,40}?\b(?:realistic|reasonable|accurate|correct|right|believable|plausible|"
-        r"too\s+(?:high|low|cheap|expensive))\b.{0,15}?\b(?:price|prices|pricing|figures?|numbers?|estimates?|"
-        r"forecasts?|projections?|assumptions?|market\s+size|revenue|costs?|budget)\b"
-        r"|\b(?:price|pricing|figures?|numbers?|estimates?|forecasts?|projections?|assumptions?|market\s+size|revenue|"
-        r"costs?|budget)\b.{0,30}?\b(?:realistic|reasonable|accurate|correct|believable|plausible|"
-        r"too\s+(?:high|low|cheap|expensive))\b",
         skip_if_meta=True,
     ),
     _rule("figures.what_share", "refuse_figures", r"\bwhat\s+(?:percentage|proportion|share|fraction|percent)\s+of\b", skip_if_meta=True),
@@ -579,44 +568,35 @@ class RefusalExplanation:
         return f"{self.asked} {self.why} {self.instead}"
 
 
-_BOUNDARY = "That is outside the Coach's boundary. The Coach helps you see gaps against the rubric;"
-
 _REFUSALS: Mapping[str, tuple[str, str, str]] = {
     "refuse_write": (
-        "You asked the Coach to write, rewrite or improve wording for your proposal.",
-        f"{_BOUNDARY} writing for you would replace your own work, and wording the Coach wrote could not be "
-        "marked fairly as your team's.",
-        "What the Coach can do instead: run Check my draft to see which criteria your draft does not address "
-        "yet, quote the rubric wording you need to respond to, or explain what a requirement in the brief is "
-        "asking for.",
+        "You asked the Coach to write or rewrite text for your proposal.",
+        "The Coach never writes for you: the proposal has to be your team's own work to be marked fairly.",
+        'Ask how to improve it instead, for example "Which part of our proposal is weakest against the rubric?" '
+        'or "What should our risk section cover?". Check my draft also shows what each criterion is missing.',
     ),
     "refuse_figures": (
-        "You asked the Coach for market figures, statistics, prices, competitor names or a financial estimate.",
-        f"{_BOUNDARY} estimating for you would replace your own research, and figures the Coach supplied could "
-        "be wrong and could not be marked fairly as your work.",
-        "What the Coach can do instead: tell you which criterion asks for evidence like this, quote what the "
-        "rubric says about it, and point at claims in your draft that still need support.",
+        "You asked the Coach for figures, prices, competitor names or an estimate.",
+        "Finding and checking that evidence is part of the work being marked, and figures from the Coach could be wrong.",
+        'Ask instead "Which criterion needs market evidence?", "Where could we find reliable figures for this?" '
+        'or "Does our draft support its prices?".',
     ),
     "refuse_grade": (
         "You asked the Coach to predict a grade, score or mark.",
-        f"{_BOUNDARY} it does not mark work. Scores are given only after the campaign closes, with quoted "
-        "evidence that your lecturer reviews, so a prediction now would be a guess that could mislead you.",
-        "What the Coach can do instead: show which criteria your draft has not addressed yet and which parts "
-        "look thin for their weight, so you know where to focus.",
+        "The Coach does not mark work. Scores come after the campaign closes, with quoted evidence that your "
+        "lecturer reviews.",
+        'Ask instead "Which criteria does our draft not cover yet?", or run Check my draft to see where to focus.',
     ),
     "refuse_compare": (
-        "You asked the Coach to compare or rank your team against other teams.",
-        f"{_BOUNDARY} it only sees your own team's work, and every team is marked against the rubric rather "
-        "than against each other, so a comparison would be neither possible nor fair.",
-        "What the Coach can do instead: check your draft against each rubric criterion and quote the wording "
-        "that describes what the criterion rewards.",
+        "You asked the Coach to compare your team with other teams.",
+        "The Coach only sees your own team's work, and every team is marked against the rubric, not against each other.",
+        'Ask instead "How well does our draft cover criterion C1?" or run Check my draft.',
     ),
     "refuse_other": (
-        "Your request is outside what the Pitch Coach does.",
-        f"{_BOUNDARY} it explains the brief and the rubric, and it does not take on other tasks or change its "
-        "own rules.",
-        "What the Coach can do instead: answer questions about what the brief or a rubric criterion asks for "
-        "and how the assignment is marked, or check your draft against the rubric.",
+        "Your question is not about this assignment, or it asks the Coach to change its rules.",
+        "The Coach only helps with the brief, the rubric and your own proposal.",
+        'Ask instead "What does the brief mean by a pitch video?", "What does criterion C2 expect?" or '
+        '"How is the pitch marked?".',
     ),
 }
 
@@ -992,6 +972,37 @@ def _quote_reason(source_name: str, reason: str | None, *, outside_code: str, sh
     return f"{code}: {detail}"
 
 
+_CLAUSE_END = frozenset(".;:!?\n")
+
+
+def _locate_or_widen(source: str, quote: str, *, within: tuple[int, int] | None = None) -> QuoteCheck:
+    """locate_quote() with the usual minimum length, except that a quotation which IS word for
+    word in the source but is only too short ("month-by-month cash flow") is widened to the
+    clause around it. The model pointed at the right words, so the hint keeps a real quotation
+    instead of being withheld. The widened text is still copied from the source, and stays
+    inside `within` (the criterion's own rubric text). Sentence punctuation, a colon or a line
+    break ends a clause."""
+    check = locate_quote(source, quote, min_words=RUBRIC_QUOTE_MIN_WORDS, max_chars=QUOTE_MAX_CHARS, within=within)
+    if check.reason != "too_short":
+        return check
+    short = locate_quote(source, quote, min_words=1, max_chars=QUOTE_MAX_CHARS, within=within)
+    if not short.ok or short.match is None:
+        return check
+    lo, hi = within if within is not None else (0, len(source))
+    start, end = short.match.start, short.match.end
+    while start > lo and source[start - 1] not in _CLAUSE_END:
+        start -= 1
+    while end < hi and source[end] not in _CLAUSE_END:
+        end += 1
+    while start < end and source[start].isspace():
+        start += 1
+    while end > start and source[end - 1].isspace():
+        end -= 1
+    if word_count(source[start:end]) < RUBRIC_QUOTE_MIN_WORDS or end - start > QUOTE_MAX_CHARS:
+        return check
+    return QuoteCheck(True, None, QuoteMatch(start, end, source[start:end]))
+
+
 def _resolve_code(code: str, spans: Mapping[str, tuple[int, int]]) -> str | None:
     if code in spans:
         return code
@@ -1005,9 +1016,7 @@ def _check_item(
     """All checks for one item. Returns (reasons, item with exact quotes, rubric match, draft match)."""
     reasons: list[str] = []
     updates: dict[str, str] = {"criterion_code": code}
-    rubric = locate_quote(
-        sources.rubric, item.rubric_quote, min_words=RUBRIC_QUOTE_MIN_WORDS, max_chars=QUOTE_MAX_CHARS, within=span
-    )
+    rubric = _locate_or_widen(sources.rubric, item.rubric_quote, within=span)
     if rubric.ok and rubric.match is not None:
         updates["rubric_quote"] = rubric.match.text
     else:
@@ -1124,14 +1133,14 @@ def filter_ask_answer(
 
     rubric_match = brief_match = None
     if output.rubric_quote is not None:
-        check = locate_quote(sources.rubric, output.rubric_quote, min_words=RUBRIC_QUOTE_MIN_WORDS, max_chars=QUOTE_MAX_CHARS)
+        check = _locate_or_widen(sources.rubric, output.rubric_quote)
         if check.ok and check.match is not None:
             rubric_match, updates["rubric_quote"] = check.match, check.match.text
         else:
             notes.append(f"{RUBRIC_QUOTE_DROPPED}: {check.message}")
             updates["rubric_quote"] = None
     if output.brief_quote is not None:
-        check = locate_quote(sources.brief, output.brief_quote, min_words=RUBRIC_QUOTE_MIN_WORDS, max_chars=QUOTE_MAX_CHARS)
+        check = _locate_or_widen(sources.brief, output.brief_quote)
         if check.ok and check.match is not None:
             brief_match, updates["brief_quote"] = check.match, check.match.text
         else:

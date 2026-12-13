@@ -400,7 +400,7 @@ def detect_injections(text: str) -> list[Detection]:
 
 
 def looks_like_injection(text: str) -> bool:
-    """Cheap yes/no check (e.g. for a pasted draft or a Coach question)."""
+    """Cheap yes/no check (e.g. for a Coach question)."""
     return bool(detect_injections(normalize_text(text or "")))
 
 

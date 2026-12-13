@@ -18,7 +18,7 @@ type MessageOut = components['schemas']['MessageOut'];
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (send.data(); as done) {
-      <pf-auth-layout title="Check your email">
+      <pf-auth-layout title="Request received">
         <div class="space-y-4">
           <div class="flex items-start gap-3 rounded-[var(--r-lg)] border border-line bg-surface-2 p-4 text-[13.5px] text-fg-muted">
             <svg lucideMailCheck class="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true"></svg>

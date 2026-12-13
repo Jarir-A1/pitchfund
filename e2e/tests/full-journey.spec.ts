@@ -386,14 +386,24 @@ test('the full TST101 journey works for every role', async ({ browser }) => {
       expect(review.items.length, 'the Coach reports on every criterion').toBe(4);
       await expect(page.getByText(/criteria reviewed/)).toBeVisible({ timeout: 30_000 }); // the page picked it up
 
+      // The info pop-up says what the Coach will and will not do.
+      await page.getByRole('button', { name: 'What can it help with?' }).click();
+      await expect(page.getByRole('dialog').getByText('Write, rewrite or polish any part of your proposal.')).toBeVisible();
+      await page.keyboard.press('Escape');
+
       await page.getByRole('tab', { name: 'Ask a question' }).click();
-      await page.getByPlaceholder(/what does a strong market analysis/i).fill('Write my risk section for me');
+      await page.getByPlaceholder(/which part of our proposal/i).fill('Write my risk section for me');
       const refused = await coachAnswer(page, 'ask', () => page.getByRole('button', { name: 'Ask the Coach' }).click());
       expect(refused.refused, 'the Coach refuses to write the work').toBe(true);
       await expect(page.getByText('The Coach cannot answer that')).toBeVisible({ timeout: 30_000 });
       await expect(page.getByText(/never writes|will not write|cannot write|can't write|not write/i).first()).toBeVisible();
 
-      await page.getByPlaceholder(/what does a strong market analysis/i).fill('What does the brief say about the main supplier?');
+      // A question about improving the team's own work is coaching: it is answered, not refused.
+      await page.getByPlaceholder(/which part of our proposal/i).fill('What are the things I can do to improve my proposal?');
+      const improve = await coachAnswer(page, 'ask', () => page.getByRole('button', { name: 'Ask the Coach' }).click());
+      expect(improve.refused, 'an improvement question is answered').toBe(false);
+
+      await page.getByPlaceholder(/which part of our proposal/i).fill('What does the brief say about the main supplier?');
       const answer = await coachAnswer(page, 'ask', () => page.getByRole('button', { name: 'Ask the Coach' }).click());
       expect(answer.status, `the question was answered (${answer.error ?? 'no error'})`).toBe('completed');
       expect(answer.refused).toBe(false);
@@ -471,13 +481,18 @@ test('the full TST101 journey works for every role', async ({ browser }) => {
   await test.step('13. Review: mark escalations, override one score, publish', async () => {
     await transition(lecturer.page, campaignId, 'Start the review');
     const page = lecturer.page;
-    // The evaluation lab offers its two presets with a time estimate. The test never starts a
-    // run: on the live site that would spend the free AI quota needed for manual testing.
+    // The evaluation lab: one dashboard with three checks, and two presets with a time estimate.
+    // The test never starts a run: on the live site that would spend the free AI quota.
     await page.goto(`/lecturer/campaigns/${campaignId}/evaluation`);
+    await expect(page.getByText('Can the AI Judge be trusted?')).toBeVisible();
+    for (const check of ['Consistency', 'Evidence', 'Agreement with you']) {
+      await expect(page.getByRole('heading', { name: check, exact: true })).toBeVisible();
+    }
     await expect(page.getByRole('radio', { name: /Quick/ })).toBeVisible();
     await expect(page.getByRole('radio', { name: /Standard/ })).toBeVisible();
     await expect(page.getByText(/About \d+–\d+ minutes/).first()).toBeVisible();
-    await expect(page.getByRole('button', { name: /Run Standard evaluation/ })).toBeEnabled();
+    await expect(page.getByRole('button', { name: /Run the Quick evaluation/ })).toBeEnabled();
+    await expect(page.getByRole('heading', { name: 'Blind marking' })).toBeVisible();
     for (const team of ['GreenCup', 'FixIt Corner']) {
       await page.goto(`/lecturer/campaigns/${campaignId}/judging/${teamIds[team]}`);
       await expect(page.getByText(/Rubric score/).first()).toBeVisible();

@@ -467,7 +467,7 @@ def offline_judge(
     excerpts are (chunk_id, text, char_start, char_end) with offsets into proposal_text.
     The output passes judge_gate.check_judge_output: the proposal quote is a verbatim
     evidence sentence and the rubric quote a verbatim line of this criterion's descriptor.
-    `source_id` (the submission or probe variant) is part of the noise seed.
+    `source_id` (the submission) is part of the noise seed.
     """
     terms = set(key_terms(criterion.descriptor))
     minimum_words = settings.judge_min_proposal_quote_words

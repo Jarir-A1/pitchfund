@@ -158,8 +158,8 @@ async def run_criteria(session: AsyncSession, run: JudgeRun | None, campaign_id:
 async def _run_scores(
     session: AsyncSession, run_id: uuid.UUID, team_id: uuid.UUID | None = None
 ) -> tuple[list[JudgeScore], dict[uuid.UUID, list[ScoreOverride]]]:
-    """Official scores of a run (never probe variants) and their overrides, oldest first."""
-    query = select(JudgeScore).where(JudgeScore.run_id == run_id, JudgeScore.probe_variant_id.is_(None))
+    """The scores of a run and their overrides, oldest first."""
+    query = select(JudgeScore).where(JudgeScore.run_id == run_id)
     overrides_q = select(ScoreOverride).where(ScoreOverride.run_id == run_id)
     if team_id is not None:
         query = query.where(JudgeScore.team_id == team_id)
@@ -301,7 +301,7 @@ async def _review_facts(session: AsyncSession, run_id: uuid.UUID | None) -> tupl
             JudgeScore.team_id,
             func.count().filter(JudgeScore.status == ScoreStatus.ESCALATED.value, ~has_override).label("open"),
         )
-        .where(JudgeScore.run_id == run_id, JudgeScore.probe_variant_id.is_(None))
+        .where(JudgeScore.run_id == run_id)
         .group_by(JudgeScore.team_id)
     )
     open_counts: dict[uuid.UUID, int] = {}
@@ -627,8 +627,6 @@ async def override_score(s: Scope, score_id: uuid.UUID, body: OverrideRequest) -
     campaign = await lock_campaign(s, score.campaign_id)  # serialises award changes per campaign
     require_lecturer(s, campaign)
     require_status(campaign, (CampaignStatus.REVIEW,), "change a score")
-    if score.probe_variant_id is not None:
-        raise InvalidState("Scores from evaluation probes cannot be overridden.", code="NOT_OFFICIAL")
     rows = await current_awards(s.session, campaign.id)
     if not rows or rows[0].judge_run_id != score.run_id:
         raise InvalidState(

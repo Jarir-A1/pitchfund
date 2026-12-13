@@ -23,7 +23,7 @@ Browser ──HTTPS──> CloudFront (free *.cloudfront.net address and certifi
 | `compose.yml` | The containers on the server (images from ECR, tuned for 1 GiB) |
 | `deploy.ps1` | Laptop: build, push to ECR, ship `server/` and start the new version through Systems Manager |
 | `set-secret.ps1` | Laptop: store one secret (API key, admin password) in Parameter Store, typed at a hidden prompt |
-| `server/deploy.sh` | Server: Parameter Store -> `.env`, pull, start, wait for `/api/ready`, install the backup timer |
+| `server/deploy.sh` | Server: Parameter Store -> `.env`, pull, back up the database, start, wait for `/api/ready`, install the backup timer |
 | `server/backup.sh`, `restore.sh` | Server: database dump to S3 every night; restore from a dump |
 
 ## First deployment

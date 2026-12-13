@@ -235,8 +235,39 @@
     "short_queries_not_hurt": false,
     "criterion_queries_not_hurt": true
   },
+  "student_questions": {
+    "window": [
+      350,
+      60
+    ],
+    "queries": 24,
+    "rows": [
+      {
+        "mode": "vector",
+        "recall_at_1": 0.486,
+        "recall_at_3": 0.875,
+        "recall_at_k": 0.917,
+        "mrr": 0.755
+      },
+      {
+        "mode": "lexical",
+        "recall_at_1": 0.247,
+        "recall_at_3": 0.604,
+        "recall_at_k": 0.701,
+        "mrr": 0.662
+      },
+      {
+        "mode": "hybrid",
+        "recall_at_1": 0.316,
+        "recall_at_3": 0.778,
+        "recall_at_k": 0.931,
+        "mrr": 0.694
+      }
+    ],
+    "best_mode": "vector"
+  },
   "embedding_ms_per_chunk": {
-    "BAAI/bge-small-en-v1.5": 74.29
+    "BAAI/bge-small-en-v1.5": 92.12
   },
   "queries": 8,
   "top_k": 4,

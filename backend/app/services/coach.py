@@ -13,7 +13,10 @@ CloudFront's 60-second time limit:
                            refuse is answered there and then, without any model (FR11, FR28).
 
   worker (run_request), acting as the student who asked: the same row-level security
-    2. short user_session  the rubric, the draft and the brief excerpts (hybrid retrieval)
+    2. short user_session  the rubric, the brief excerpts and the team's proposal: all of it
+                           for a draft check; for a question, only the few passages that
+                           match it (hybrid retrieval), so "what should we improve?" gets
+                           hints about the team's own work
     3. no transaction      the built-in offline heuristics or the provider model, with one
                            retry when the answer does not fit the JSON schema. Provider down:
                            the job waits and tries again for at most COACH_GIVE_UP_AFTER,
@@ -23,14 +26,14 @@ CloudFront's 60-second time limit:
                            quotes are withheld (FR11)
     5. short user_session  store the result in the reserved row, with EVERY hint, including
                            the withheld ones and their reasons, so the guardrail can be
-                           audited (SPEC 4.8); a pasted draft is deleted from the row
+                           audited (SPEC 4.8)
 
   browser                  polls GET /teams/{team}/coach/sessions/{id} until the status is
                            completed, refused or failed.
 
-Privacy: coach rows are readable only by the team (RLS layer 3, FR6). A pasted draft waits
-for the worker in coach_sessions.pending_input (team-only), never in jobs.payload (ids
-only). The lecturer gets counts and timestamps from `usage()`, never content. NFR3: this
+Privacy: coach rows are readable only by the team (RLS layer 3, FR6). The Coach reads the
+team's uploaded proposal (the exact version is recorded in the row); jobs.payload holds ids
+only. The lecturer gets counts and timestamps from `usage()`, never content. NFR3: this
 module never reads judge data, and the Judge never reads coach data.
 
 Audit: coaching is formative and private, and changes no marks, money, settings or
@@ -98,7 +101,6 @@ from app.db.models import Campaign, CoachHint, CoachSession, DocumentChunk, Rubr
 from app.db.session import tenant_session, user_session
 from app.rag.ingest import advisory_lock, load_criteria
 from app.rag.retrieval import RetrievedChunk, retrieve
-from app.rag.sanitize import sanitize_text
 from app.schemas.coach import (
     CoachHintOut,
     CoachLimits,
@@ -134,6 +136,13 @@ MODEL_ATTEMPTS = 2                    # one retry when the answer does not fit t
 BRIEF_WHOLE_MAX_CHARS = 6_000         # a short brief is sent whole; a long one is retrieved per criterion
 BRIEF_TOP_K_PER_CRITERION = 2
 ASK_BRIEF_TOP_K = 4
+ASK_DRAFT_TOP_K = 3  # passages of the team's proposal that a question is answered from
+# How a student's question searches the team's proposal. A short question is not a criterion
+# descriptor: in the retrieval benchmark's student-questions study (app/evaluation/results),
+# vector search found the passages a marker would cite better than hybrid (Recall@3 0.875 vs
+# 0.778, MRR 0.755 vs 0.694), because question words such as "our" and "improve" mislead the
+# keyword ranking. The Judge's long criterion queries keep the hybrid default.
+QUESTION_RETRIEVAL_MODE = "vector"
 
 OFFLINE_PROMPT_VERSION = f"offline-{COACH_PROMPT_VERSION}"
 RULES_PROVIDER = "rules"              # refused by the FR11 rules: no model was called at all
@@ -180,9 +189,10 @@ class _Rubric:
 
 @dataclass(frozen=True)
 class _Draft:
+    """The team's uploaded proposal, the version the request was made on."""
+
     text: str
-    source: str                            # "proposal" | "draft"
-    submission_id: uuid.UUID | None = None
+    submission_id: uuid.UUID
     submission_version: int | None = None
     neutralised: int = 0                   # instruction-like passages replaced (NFR7)
 
@@ -356,36 +366,22 @@ async def _brief_excerpts(s: Scope, campaign_id: uuid.UUID, queries: Sequence[st
     return [chunk.text for chunk in sorted(found.values(), key=lambda c: c.char_start)]
 
 
-async def _load_draft(s: Scope, team_id: uuid.UUID, pasted: str | None) -> _Draft:
-    """The pasted draft, or else the team's current READY proposal."""
-    if pasted is not None:
-        # NFR7: the same sanitiser as uploads, so instruction-like text in a paste never
-        # reaches the model as an instruction.
-        cleaned = sanitize_text(pasted)
-        if not cleaned.text.strip():
-            raise AppError(
-                "There is no readable text in your pasted draft.", code="VALIDATION_ERROR", field="draft_text",
-                status_code=422,
-            )
-        return _Draft(cleaned.text, "draft", neutralised=len(cleaned.spans))
+async def _load_draft(s: Scope, team_id: uuid.UUID) -> _Draft:
+    """The team's current READY proposal: the Coach checks what the team uploaded."""
     submission = await current_submission(s, team_id)
     status = submission.proposal_status if submission is not None else ProcessingStatus.NONE.value
     if status == ProcessingStatus.PROCESSING.value:
-        raise Conflict(
-            "Your proposal is still being processed. Try again in a minute, or paste your draft text instead.",
-            code="PROPOSAL_PROCESSING",
-        )
+        raise Conflict("Your proposal is still being processed. Try again in a minute.", code="PROPOSAL_PROCESSING")
     if status == ProcessingStatus.FAILED.value:
         reason = (submission.proposal_error or "the file could not be read").rstrip(". ")
         raise Conflict(
-            f"Your latest proposal could not be processed ({reason}). Upload a fixed file, or paste your draft text "
-            "instead.",
+            f"Your latest proposal could not be processed ({reason}). Upload a fixed file, then check it again.",
             code="PROPOSAL_FAILED",
         )
     if submission is None or status != ProcessingStatus.READY.value or not submission.proposal_text:
-        raise Conflict("Upload your proposal first, or paste your draft text to check it.", code="NO_DRAFT")
+        raise Conflict("Upload your proposal first: the Coach checks your uploaded proposal.", code="NO_DRAFT")
     spans = (submission.sanitisation or {}).get("injection_spans") or []
-    return _Draft(submission.proposal_text, "proposal", submission.id, submission.version_no, len(spans))
+    return _Draft(submission.proposal_text, submission.id, submission.version_no, len(spans))
 
 
 def _counted() -> Any:
@@ -500,13 +496,13 @@ async def _generate_review(req: _Request, draft: _Draft) -> tuple[CoachReviewOut
     return await _call_model(client, req.spec, prompt, COACH_REVIEW, CoachReviewOutput, usage), usage
 
 
-async def _generate_ask(req: _Request, question: str) -> tuple[CoachAskOutput, _Usage]:
+async def _generate_ask(req: _Request, question: str, draft_excerpt: str | None) -> tuple[CoachAskOutput, _Usage]:
     client = None if req.spec.is_offline else get_client(req.spec)
     usage = _Usage(req.spec.provider, req.spec.model)
     if client is None:
         output = offline_coach_answer(question, req.rubric.criteria, req.brief_excerpts, req.rubric.text)
         return output, usage
-    prompt = coach_ask_prompt(question, req.rubric.criteria, req.brief_excerpts)
+    prompt = coach_ask_prompt(question, req.rubric.criteria, req.brief_excerpts, draft_excerpt)
     return await _call_model(client, req.spec, prompt, COACH_ASK, CoachAskOutput, usage), usage
 
 
@@ -618,7 +614,6 @@ def _session_out(row: CoachSession, items: list[CoachHintOut], now: datetime) ->
         mode=row.mode,  # type: ignore[arg-type]
         status=status,  # type: ignore[arg-type]
         created_at=row.created_at,
-        source=("proposal" if row.submission_id else "draft") if review else None,
         submission_id=row.submission_id,
         items=items,
         withheld=row.items_filtered if review and row.status == CoachStatus.COMPLETED.value else 0,
@@ -701,18 +696,18 @@ def _waited_ms(created_at: datetime, now: datetime) -> int:
 # =============================================================================
 # Public API (web requests)
 # =============================================================================
-async def review(user: CurrentUser, ip: str | None, team_id: uuid.UUID, draft_text: str | None) -> CoachRequestOut:
-    """'Check my draft' (FR9): one gap flag per rubric criterion, never drafted text.
-    Returns the reserved session `in_progress`; the worker answers it (run_request)."""
+async def review(user: CurrentUser, ip: str | None, team_id: uuid.UUID) -> CoachRequestOut:
+    """'Check my draft' (FR9): one gap flag per rubric criterion of the team's uploaded
+    proposal, never drafted text. Returns the reserved session `in_progress`; the worker
+    answers it (run_request)."""
     spec = _coach_spec()
     async with _scope(user, ip) as s:
         team, campaign = await _coach_team(s, team_id)
         await _load_rubric(s, campaign.id)  # RUBRIC_NOT_CONFIRMED now, not a failed job later
-        draft = await _load_draft(s, team.id, draft_text)
+        draft = await _load_draft(s, team.id)
         row = await _reserve(
             s, team, campaign, mode=CoachMode.REVIEW.value, submission_id=draft.submission_id,
-            input_sha256=_sha256(draft.text), neutralised_passages=draft.neutralised,
-            pending_input=draft.text if draft.source == "draft" else None, **_engine(spec),
+            input_sha256=_sha256(draft.text), neutralised_passages=draft.neutralised, **_engine(spec),
         )
         await _enqueue(s, row)
         return await _accepted(s, row, campaign)
@@ -742,9 +737,13 @@ async def ask(user: CurrentUser, ip: str | None, team_id: uuid.UUID, question: s
             )
             return await _accepted(s, row, campaign)
         await _load_rubric(s, campaign.id)
+        # The question is answered with the team's own proposal in view when one is ready, so
+        # "which part of our proposal is weakest?" gets a useful hint. Recorded for the worker.
+        proposal = await current_submission(s, team.id)
+        ready = proposal is not None and proposal.proposal_status == ProcessingStatus.READY.value
         row = await _reserve(
             s, team, campaign, mode=CoachMode.ASK.value, question=question, input_sha256=_sha256(question),
-            **_engine(spec),
+            submission_id=proposal.id if ready and proposal is not None else None, **_engine(spec),
         )
         await _enqueue(s, row)
         return await _accepted(s, row, campaign)
@@ -786,8 +785,9 @@ async def session_history(s: Scope, team_id: uuid.UUID, *, limit: int, offset: i
 @dataclass(frozen=True)
 class _Prepared:
     req: _Request
-    draft: _Draft | None = None   # review mode
-    question: str | None = None   # ask mode
+    draft: _Draft | None = None          # review mode: the whole proposal
+    question: str | None = None          # ask mode
+    draft_excerpt: str | None = None     # ask mode: the proposal passages that match the question
 
 
 def _job_user(job: JobInfo) -> CurrentUser:
@@ -804,18 +804,23 @@ def _job_user(job: JobInfo) -> CurrentUser:
 
 
 async def _draft_of(s: Scope, row: CoachSession) -> _Draft:
-    """The text the student asked about: the pasted draft kept in the row, or the exact
-    proposal version recorded when the request was made."""
-    if row.submission_id is None:
-        if not row.pending_input:
-            raise Conflict("The pasted draft is no longer available. Please paste it again.", code="NO_DRAFT")
-        return _Draft(row.pending_input, "draft", neutralised=row.neutralised_passages or 0)
-    submission = await s.session.get(Submission, row.submission_id)
+    """The exact proposal version recorded when the request was made."""
+    submission = await s.session.get(Submission, row.submission_id) if row.submission_id else None
     if submission is None or not submission.proposal_text:
         raise Conflict("Your proposal is no longer available. Upload it again.", code="NO_DRAFT")
-    return _Draft(
-        submission.proposal_text, "proposal", submission.id, submission.version_no, row.neutralised_passages or 0
+    return _Draft(submission.proposal_text, submission.id, submission.version_no, row.neutralised_passages or 0)
+
+
+async def _draft_passages(s: Scope, campaign_id: uuid.UUID, row: CoachSession) -> str | None:
+    """The few passages of the team's proposal that best match the question (hybrid
+    retrieval over that one proposal, in the student's own session), in reading order."""
+    if row.submission_id is None:
+        return None
+    chunks = await retrieve(
+        s.session, campaign_id=campaign_id, source_type="proposal", query=row.question or "",
+        source_ids=[row.submission_id], top_k=ASK_DRAFT_TOP_K, mode=QUESTION_RETRIEVAL_MODE,
     )
+    return "\n\n".join(chunk.text for chunk in sorted(chunks, key=lambda c: c.char_start)) or None
 
 
 async def _prepare(s: Scope, row: CoachSession) -> _Prepared:
@@ -831,7 +836,10 @@ async def _prepare(s: Scope, row: CoachSession) -> _Prepared:
         return _Prepared(_Request(row.id, campaign.id, spec, rubric, brief), draft=draft)
     question = row.question or ""
     brief = await _brief_excerpts(s, campaign.id, [question], ASK_BRIEF_TOP_K)
-    return _Prepared(_Request(row.id, campaign.id, spec, rubric, brief), question=question)
+    return _Prepared(
+        _Request(row.id, campaign.id, spec, rubric, brief), question=question,
+        draft_excerpt=await _draft_passages(s, campaign.id, row),
+    )
 
 
 async def _fail_row(job: JobInfo, session_id: uuid.UUID, message: str) -> None:
@@ -844,7 +852,6 @@ async def _fail_row(job: JobInfo, session_id: uuid.UUID, message: str) -> None:
             return
         row.status, row.error = CoachStatus.FAILED.value, message
         row.latency_ms = _waited_ms(row.created_at, await _db_now(session))
-        row.pending_input = None
 
 
 def _retry_delay(exc: ProviderUnavailable, waits: int) -> float:
@@ -877,7 +884,7 @@ async def run_request(job: JobInfo) -> JobOutcome:
         if prepared.draft is not None:
             review_output, usage = await _generate_review(req, prepared.draft)
         else:
-            ask_output, usage = await _generate_ask(req, prepared.question or "")
+            ask_output, usage = await _generate_ask(req, prepared.question or "", prepared.draft_excerpt)
     except ProviderUnavailable as exc:
         async with tenant_session(job.system_context()) as session:
             now = await _db_now(session)
@@ -907,14 +914,16 @@ async def run_request(job: JobInfo) -> JobOutcome:
             draft_text=prepared.draft.text, brief_text=req.brief_text,
         )
     elif ask_output is not None:
-        result = filter_ask_answer(ask_output, rubric_canonical_text=rubric.text, brief_text=req.brief_text)
+        result = filter_ask_answer(
+            ask_output, rubric_canonical_text=rubric.text, brief_text=req.brief_text,
+            draft_text=prepared.draft_excerpt or "",
+        )
 
     async with _scope(user, None) as s:  # step 5
         row = await s.session.get(CoachSession, session_id, with_for_update=True)
         if row is None or not _running(row):
             return JobOutcome.done("Already answered (or no longer visible).")
         _complete(row, usage, _waited_ms(row.created_at, await _db_now(s.session)))
-        row.pending_input = None  # a pasted draft is never kept after the answer
         if result is None:
             row.items_generated, row.items_filtered = len(kept) + len(rejected), len(rejected)
             s.session.add_all(_hint_rows(row, rubric, [*kept, *rejected]))

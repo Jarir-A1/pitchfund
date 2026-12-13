@@ -14,7 +14,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-MAX_DRAFT_CHARS = 30_000    # SPEC 5 / brief: a pasted draft is at most 30,000 characters (~5,000 words)
 MAX_QUESTION_CHARS = 800    # one focused question, not a document
 
 BOUNDARY_NOTE = "The Coach will not draft text for you. It quotes the rubric and tells you what is missing."
@@ -32,32 +31,6 @@ def _reject_nul(value: str) -> str:
 # =============================================================================
 # Requests
 # =============================================================================
-class ReviewRequest(BaseModel):
-    """'Check my draft'. Leave draft_text out to check the team's uploaded proposal."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    draft_text: str | None = Field(
-        None,
-        description=f"Pasted draft text (at most {MAX_DRAFT_CHARS:,} characters). Leave empty to check the "
-        "team's current uploaded proposal.",
-    )
-
-    @field_validator("draft_text")
-    @classmethod
-    def _check_draft(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        if not value.strip():
-            return None  # an empty text box means "check my uploaded proposal"
-        if len(value) > MAX_DRAFT_CHARS:
-            raise ValueError(
-                f"Your pasted draft is too long: keep it under {MAX_DRAFT_CHARS:,} characters (about 5,000 words), "
-                "or upload it as your proposal and check that instead."
-            )
-        return _reject_nul(value)
-
-
 class AskRequest(BaseModel):
     """'Explain a requirement'."""
 
@@ -142,9 +115,6 @@ class CoachSessionOut(BaseModel):
     status: SessionStatus
     created_at: datetime
     # review mode
-    source: Literal["proposal", "draft"] | None = Field(
-        None, description="review: proposal = the uploaded proposal; draft = pasted text."
-    )
     submission_id: uuid.UUID | None = None
     items: list[CoachHintOut] = Field(default_factory=list)
     withheld: int = Field(0, description="review: hints the safety filter blocked; they are not shown.")
@@ -219,7 +189,6 @@ class CoachUsage(BaseModel):
 
 __all__ = [
     "BOUNDARY_NOTE",
-    "MAX_DRAFT_CHARS",
     "MAX_QUESTION_CHARS",
     "AskRequest",
     "CoachHintOut",
@@ -231,6 +200,5 @@ __all__ = [
     "CoachUsage",
     "CoachUsageTotals",
     "RefusalOut",
-    "ReviewRequest",
     "TeamCoachUsage",
 ]

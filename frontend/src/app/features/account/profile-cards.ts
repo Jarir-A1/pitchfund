@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, input, output, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { QueryClient, injectMutation, injectQuery } from '@tanstack/angular-query';
 import {
@@ -6,24 +6,21 @@ import {
   LucideFileText,
   LucideKeyRound,
   LucideLogOut,
-  LucidePencil,
-  LucideShieldCheck,
-  LucideTrash2,
   LucideWallet,
 } from '@lucide/angular';
 import { Api, ApiError, errorMessage } from '../../core/api';
 import type { components } from '../../core/api-types';
 import { AuthService, ME_KEY, type Me, type Membership } from '../../core/auth';
 import { date, money, num } from '../../core/format';
-import { accountKeys, type DataNotice, type Demographics, type MyWallet, type Profile } from '../../core/queries/account';
+import { accountKeys, type DataNotice, type MyWallet, type Profile } from '../../core/queries/account';
 import { ToastService } from '../../core/toast';
 import { Badge, StatusBadge } from '../../ui/badge';
 import { Button } from '../../ui/button';
-import { Card, CardBody, CardFooter, CardHeader, IconTile } from '../../ui/card';
+import { Card, CardBody, CardHeader, IconTile } from '../../ui/card';
 import { Meter } from '../../ui/data';
 import { ConfirmService, Dialog } from '../../ui/dialog';
 import { Notice, Skeleton } from '../../ui/feedback';
-import { Autofocus, Checkbox, Field, Input } from '../../ui/field';
+import { Autofocus, Field, Input } from '../../ui/field';
 import { PASSWORD_HINT, PasswordInput, passwordProblem } from './password-input';
 
 /* ------------------------------------------------------------------ rename */
@@ -229,151 +226,6 @@ export class WalletsCard {
   readonly memberships = input.required<Membership[]>();
 }
 
-/* ------------------------------------------------------------------ fairness declaration (NFR6) */
-const LANGUAGE_LABEL: Record<string, string> = {
-  english_first: 'English is my first language',
-  english_additional: 'English is an additional language',
-  prefer_not: 'I prefer not to say',
-};
-const RESIDENCY_LABEL: Record<string, string> = {
-  domestic: 'Domestic student',
-  international: 'International student',
-  prefer_not: 'I prefer not to say',
-};
-
-@Component({
-  selector: 'pf-fairness-card',
-  imports: [Card, CardHeader, CardBody, CardFooter, IconTile, Badge, Skeleton, Notice, Field, Input, Checkbox, Button, LucideShieldCheck, LucideCheck, LucidePencil, LucideTrash2],
-  changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    <pf-card>
-      <pf-card-header title="Fairness study (optional)" description="Supports the check that the AI Judge assesses every group of students equally.">
-        <pf-icon-tile icon tone="ai"><svg lucideShieldCheck></svg></pf-icon-tile>
-        @if (q.data()?.declared) {
-          <pf-badge actions tone="success" dot>Shared</pf-badge>
-        }
-      </pf-card-header>
-      <pf-card-body class="space-y-4">
-        @if (q.isPending()) {
-          <pf-skeleton class="h-24" />
-        } @else if (q.data(); as d) {
-          <p class="text-[13.5px] leading-relaxed text-fg-muted">{{ d.purpose }}</p>
-          @if (!d.declared || editing()) {
-            <form (submit)="$event.preventDefault(); canSave() && save.mutate()" class="space-y-4">
-              <pf-field label="Language background" htmlFor="fair-lang">
-                <select pfInput id="fair-lang" [value]="lang()" (change)="langEdit.set($any($event.target).value)">
-                  <option value="">Choose one</option>
-                  @for (o of d.language_options; track o) {
-                    <option [value]="o" [selected]="o === lang()">{{ languageLabel[o] ?? o }}</option>
-                  }
-                </select>
-              </pf-field>
-              <pf-field label="Residency" htmlFor="fair-res">
-                <select pfInput id="fair-res" [value]="res()" (change)="resEdit.set($any($event.target).value)">
-                  <option value="">Choose one</option>
-                  @for (o of d.residency_options; track o) {
-                    <option [value]="o" [selected]="o === res()">{{ residencyLabel[o] ?? o }}</option>
-                  }
-                </select>
-              </pf-field>
-              <pf-checkbox
-                [checked]="consent()"
-                (checkedChange)="consentEdit.set($event)"
-                label="I agree that my answers are used for this purpose only, and only as group totals."
-                description="You can delete them at any time."
-              />
-              <div class="flex gap-2">
-                <button pfButton type="submit" [disabled]="!canSave()" [loading]="save.isPending()"><svg lucideCheck></svg>Save my answers</button>
-                @if (d.declared) {
-                  <button pfButton type="button" variant="secondary" (click)="editing.set(false)">Cancel</button>
-                }
-              </div>
-            </form>
-          } @else {
-            <dl class="grid grid-cols-[minmax(120px,40%)_1fr] gap-y-2 text-[13.5px]">
-              <dt class="text-fg-muted">Language</dt>
-              <dd>{{ languageLabel[d.language_background ?? ''] ?? d.language_background }}</dd>
-              <dt class="text-fg-muted">Residency</dt>
-              <dd>{{ residencyLabel[d.residency ?? ''] ?? d.residency }}</dd>
-              <dt class="text-fg-muted">Consent given</dt>
-              <dd>{{ date(d.consented_at) }}</dd>
-            </dl>
-          }
-        } @else {
-          <pf-notice tone="warning">{{ errorText() }}</pf-notice>
-        }
-      </pf-card-body>
-      @if (q.data()?.declared && !editing()) {
-        <pf-card-footer>
-          <button pfButton size="sm" variant="secondary" (click)="editing.set(true)"><svg lucidePencil></svg>Change</button>
-          <button pfButton size="sm" variant="ghost" [loading]="remove.isPending()" (click)="ask()"><svg lucideTrash2></svg>Delete my answers</button>
-        </pf-card-footer>
-      }
-    </pf-card>
-  `,
-})
-export class FairnessCard {
-  private readonly api = inject(Api);
-  private readonly qc = inject(QueryClient);
-  private readonly toast = inject(ToastService);
-  private readonly confirm = inject(ConfirmService);
-  protected readonly languageLabel = LANGUAGE_LABEL;
-  protected readonly residencyLabel = RESIDENCY_LABEL;
-  protected readonly date = date;
-
-  protected readonly q = injectQuery(() => ({
-    queryKey: accountKeys.demographics,
-    queryFn: () => this.api.get<Demographics>('/me/demographics'),
-  }));
-  protected readonly langEdit = signal<string | null>(null);
-  protected readonly resEdit = signal<string | null>(null);
-  protected readonly consentEdit = signal<boolean | null>(null);
-  protected readonly editing = signal(false);
-
-  protected readonly lang = computed(() => this.langEdit() ?? this.q.data()?.language_background ?? '');
-  protected readonly res = computed(() => this.resEdit() ?? this.q.data()?.residency ?? '');
-  protected readonly consent = computed(() => this.consentEdit() ?? !!this.q.data()?.declared);
-  protected readonly canSave = computed(() => !!this.lang() && !!this.res() && this.consent());
-  protected readonly errorText = computed(() => errorMessage(this.q.error()));
-
-  private store(data: Demographics): void {
-    this.qc.setQueryData(accountKeys.demographics, data);
-    this.langEdit.set(null);
-    this.resEdit.set(null);
-    this.consentEdit.set(null);
-  }
-
-  protected readonly save = injectMutation(() => ({
-    mutationFn: () =>
-      this.api.put<Demographics>('/me/demographics', { language_background: this.lang(), residency: this.res(), consent: this.consent() }),
-    onSuccess: (data: Demographics) => {
-      this.store(data);
-      this.editing.set(false);
-      this.toast.success('Your answers are saved.');
-    },
-    onError: (e: Error) => this.toast.error(errorMessage(e)),
-  }));
-
-  protected readonly remove = injectMutation(() => ({
-    mutationFn: () => this.api.delete<Demographics>('/me/demographics'),
-    onSuccess: (data: Demographics) => {
-      this.store(data);
-      this.toast.success('Your answers were deleted.');
-    },
-    onError: (e: Error) => this.toast.error(errorMessage(e)),
-  }));
-
-  protected async ask(): Promise<void> {
-    const r = await this.confirm.ask({
-      title: 'Delete your answers?',
-      message: 'This withdraws your consent and removes what you declared. It does not affect your marks or your team.',
-      confirmLabel: 'Delete my answers',
-      tone: 'danger',
-    });
-    if (r.confirmed) this.remove.mutate();
-  }
-}
-
 /* ------------------------------------------------------------------ data notices (FR33) */
 @Component({
   selector: 'pf-notice-row',
@@ -463,9 +315,15 @@ export class NoticesCard {
       <pf-card-header title="Security"><pf-icon-tile icon><svg lucideKeyRound></svg></pf-icon-tile></pf-card-header>
       <pf-card-body class="space-y-3">
         @if (!me().user.email_verified) {
-          <pf-notice tone="warning" title="Your email is not confirmed yet.">
-            <button pfButton size="sm" variant="secondary" class="mt-2" [loading]="resend.isPending()" (click)="resend.mutate()">Send a new link</button>
-          </pf-notice>
+          @if (me().email_service) {
+            <pf-notice tone="warning" title="Your email is not confirmed yet.">
+              <button pfButton size="sm" variant="secondary" class="mt-2" [loading]="resend.isPending()" (click)="resend.mutate()">Send a new link</button>
+            </pf-notice>
+          } @else {
+            <pf-notice tone="warning" title="Your account is not confirmed yet.">
+              Open the invitation link your lecturer sends you when they add you to a team.
+            </pf-notice>
+          }
         }
         <div class="flex flex-wrap gap-2">
           <button pfButton variant="secondary" size="sm" (click)="changePassword.emit()"><svg lucideKeyRound></svg>Change password</button>

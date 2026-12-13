@@ -9,7 +9,7 @@ Rubric workflow (human in the loop, FR4):
 
 Changing the rubric is only possible while the campaign is draft or open. Once funding
 starts, students have planned their work against the published criteria, so the marking
-scheme is frozen (fairness; the lifecycle in SPEC 4.1).
+scheme is frozen (every team is marked against the same scheme; the lifecycle in SPEC 4.1).
 
 The brief can be replaced until submissions close (draft, open, funding): it only feeds
 the Coach (IR Table 16), never the Judge.

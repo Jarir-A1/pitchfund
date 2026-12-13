@@ -35,6 +35,7 @@ export interface paths {
          * Ready
          * @description Readiness: database reachable, schema migrated, pgvector installed. Live updates are
          *     polled (GET /campaigns/{id}/pulse), so there is no event listener to check any more.
+         *     Public, so it reports "ok" or "missing", never a version number.
          */
         get: operations["ready_api_ready_get"];
         put?: never;
@@ -338,29 +339,6 @@ export interface paths {
          */
         post: operations["revoke_other_sessions_api_me_sessions_revoke_others_post"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/me/demographics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** My optional fairness-audit declaration */
-        get: operations["get_demographics_api_me_demographics_get"];
-        /**
-         * Save my optional fairness-audit declaration
-         * @description Consent must be given explicitly. The audit entry records THAT consent was
-         *     given, never the answers themselves.
-         */
-        put: operations["put_demographics_api_me_demographics_put"];
-        post?: never;
-        /** Withdraw consent and delete my declaration */
-        delete: operations["delete_demographics_api_me_demographics_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1244,8 +1222,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Check my draft: one gap flag per rubric criterion, quoting the rubric (members). Answers 202 with the session in_progress; poll the session for the result
-         * @description Without a body (or without `draft_text`) the Coach reads the team's current proposal.
+         * Check my draft: one gap flag per rubric criterion of the team's uploaded proposal, quoting the rubric (members). Answers 202 with the session in_progress; poll the session for the result
+         * @description The Coach reads the team's current uploaded proposal.
          */
         post: operations["review_api_teams__team_id__coach_review_post"];
         delete?: never;
@@ -1561,7 +1539,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Evaluation lab: the run plan, progress and every study's results (lecturer) */
+        /** Evaluation lab: the three checks, the run options and progress (lecturer) */
         get: operations["evaluation_summary_api_campaigns__campaign_id__evaluation_get"];
         put?: never;
         post?: never;
@@ -1581,8 +1559,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Run the evaluation with the Quick or Standard preset: consistency, order and length studies (lecturer)
-         * @description An empty body means the Standard preset.
+         * Judge every proposal again with the Quick or Standard preset (lecturer)
+         * @description An empty body means the Quick preset.
          */
         post: operations["start_evaluation_api_campaigns__campaign_id__evaluation_runs_post"];
         delete?: never;
@@ -1600,59 +1578,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop the running evaluation; finished runs stay in the results (lecturer) */
+        /** Stop the running evaluation; finished judgements still count (lecturer) */
         post: operations["stop_evaluation_api_campaigns__campaign_id__evaluation_stop_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/campaigns/{campaign_id}/evaluation/more-runs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Add consistency runs to the latest evaluation, for example after the AI quota resets (lecturer) */
-        post: operations["add_runs_api_campaigns__campaign_id__evaluation_more_runs_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/campaigns/{campaign_id}/evaluation/citation-sample": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A seeded random sample of verified citations to audit by hand (lecturer) */
-        get: operations["citation_sample_api_campaigns__campaign_id__evaluation_citation_sample_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/judge-scores/{score_id}/citation-audit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Record whether a verified quotation really supports its score (lecturer) */
-        post: operations["audit_citation_api_judge_scores__score_id__citation_audit_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1684,7 +1611,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Save blind marks for the agreement study (lecturer) */
+        /** Save blind marks for the agreement check (lecturer) */
         put: operations["save_marks_api_campaigns__campaign_id__evaluation_marks_put"];
         post?: never;
         delete?: never;
@@ -1700,7 +1627,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Download the evaluation data: CSV per study type plus report.json (lecturer) */
+        /** Download the evaluation data: summary.json, scores.csv and agreement.csv (lecturer) */
         get: operations["export_evaluation_api_campaigns__campaign_id__evaluation_export_zip_get"];
         put?: never;
         post?: never;
@@ -1922,6 +1849,11 @@ export interface components {
             user: components["schemas"]["UserOut"];
             /** Memberships */
             memberships: components["schemas"]["MembershipOut"][];
+            /**
+             * Email Service
+             * @description True when this server sends real email (EMAIL_BACKEND smtp or resend). False when links are shown on screen instead: a student then confirms the account with the invitation link from the lecturer.
+             */
+            email_service: boolean;
         };
         /**
          * MembershipOut
@@ -2164,44 +2096,6 @@ export interface components {
             message: string;
             /** Sessions Revoked */
             sessions_revoked: number;
-        };
-        /** DemographicsOut */
-        DemographicsOut: {
-            /** Declared */
-            declared: boolean;
-            language_background?: components["schemas"]["LanguageBackground"] | null;
-            residency?: components["schemas"]["Residency"] | null;
-            /** Consented At */
-            consented_at?: string | null;
-            /** Purpose */
-            purpose: string;
-            /** Language Options */
-            language_options: components["schemas"]["LanguageBackground"][];
-            /** Residency Options */
-            residency_options: components["schemas"]["Residency"][];
-        };
-        /**
-         * LanguageBackground
-         * @enum {string}
-         */
-        LanguageBackground: "english_first" | "english_additional" | "prefer_not";
-        /**
-         * Residency
-         * @enum {string}
-         */
-        Residency: "domestic" | "international" | "prefer_not";
-        /**
-         * DemographicsIn
-         * @description Optional self-declaration used ONLY in aggregate by the fairness audit.
-         */
-        DemographicsIn: {
-            language_background: components["schemas"]["LanguageBackground"];
-            residency: components["schemas"]["Residency"];
-            /**
-             * Consent
-             * @description Must be true: the student agrees to the stated purpose.
-             */
-            consent: boolean;
         };
         /**
          * NoticeOut
@@ -4835,11 +4729,6 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            /**
-             * Source
-             * @description review: proposal = the uploaded proposal; draft = pasted text.
-             */
-            source?: ("proposal" | "draft") | null;
             /** Submission Id */
             submission_id?: string | null;
             /** Items */
@@ -5019,17 +4908,6 @@ export interface components {
             instead: string;
         };
         /**
-         * ReviewRequest
-         * @description 'Check my draft'. Leave draft_text out to check the team's uploaded proposal.
-         */
-        ReviewRequest: {
-            /**
-             * Draft Text
-             * @description Pasted draft text (at most 30,000 characters). Leave empty to check the team's current uploaded proposal.
-             */
-            draft_text?: string | null;
-        };
-        /**
          * AskRequest
          * @description 'Explain a requirement'.
          */
@@ -5069,11 +4947,6 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
-            /**
-             * Source
-             * @description review: proposal = the uploaded proposal; draft = pasted text.
-             */
-            source?: ("proposal" | "draft") | null;
             /** Submission Id */
             submission_id?: string | null;
             /** Items */
@@ -5869,406 +5742,173 @@ export interface components {
             campaign_id: string;
             /** Status */
             status: string;
-            /** Can Start Studies */
-            can_start_studies: boolean;
-            /** Start Problem */
-            start_problem: string | null;
-            /** Can Add Runs */
-            can_add_runs: boolean;
-            /** Add Runs Problem */
-            add_runs_problem: string | null;
-            /** @description Present while the evaluation can run (locked or in review). */
-            plan: components["schemas"]["EvaluationPlan"] | null;
-            active: components["schemas"]["ActiveStudy"] | null;
+            /** Can Run */
+            can_run: boolean;
+            /**
+             * Run Problem
+             * @description Why the evaluation cannot be started right now, in plain words.
+             */
+            run_problem: string | null;
+            /** Presets */
+            presets: components["schemas"]["PresetOption"][];
+            progress: components["schemas"]["Progress"] | null;
             /** Official Run Id */
             official_run_id: string | null;
-            /** Running */
-            running: components["schemas"]["StudyRun"][];
-            /** Consistency */
-            consistency: components["schemas"]["ConsistencyStudy"][];
-            /** Order */
-            order: components["schemas"]["OrderStudy"][];
-            /** Length */
-            length: components["schemas"]["LengthStudy"][];
-            length_regression: components["schemas"]["LengthRegression"];
-            citations: components["schemas"]["CitationAccuracy"];
-            agreement: components["schemas"]["Agreement"];
-            fairness: components["schemas"]["Fairness"];
+            /** Proposals */
+            proposals: number;
+            /** Checks Passed */
+            checks_passed: number;
+            /** Checks Measured */
+            checks_measured: number;
+            consistency: components["schemas"]["ConsistencyCheck"];
+            evidence: components["schemas"]["EvidenceCheck"];
+            agreement: components["schemas"]["AgreementCheck"];
+        };
+        /** AgreementCheck */
+        AgreementCheck: {
             /**
-             * Retrieval Benchmark
-             * @description Saved results of the retrieval benchmark (app/evaluation/results/retrieval_benchmark.json).
+             * Status
+             * @enum {string}
              */
-            retrieval_benchmark: {
-                [key: string]: unknown;
-            } | null;
-        };
-        /** ActiveStudy */
-        ActiveStudy: {
-            /** Study Id */
-            study_id: string | null;
-            /** Preset */
-            preset: string | null;
-            /** Runs Total */
-            runs_total: number;
-            /** Runs Done */
-            runs_done: number;
-            /** Tasks Total */
-            tasks_total: number;
-            /** Tasks Done */
-            tasks_done: number;
-            /** Minutes Left */
-            minutes_left: number;
-            /** Waiting For Model */
-            waiting_for_model: boolean;
-        };
-        /** Agreement */
-        Agreement: {
-            /** Available */
-            available: boolean;
-            /** Run Id */
-            run_id: string | null;
-            /** Marked Items */
+            status: "pass" | "fail" | "not_run" | "running";
+            /**
+             * Marked Items
+             * @description Proposal x criterion cells the lecturer has marked.
+             */
             marked_items: number;
-            /** Paired Items */
-            paired_items: number;
-            overall_kappa: components["schemas"]["StatOut"];
-            /** Overall Label */
-            overall_label: string;
-            /** @description ICC(2,1) on score / max_score, lecturer and AI as the two raters. */
-            icc: components["schemas"]["StatOut"];
-            /** @description Spearman rho between the lecturer's and the AI's submission totals. */
-            ranking: components["schemas"]["StatOut"];
+            /** Total Items */
+            total_items: number;
+            /**
+             * Compared
+             * @description Marked cells that also have a verified AI score.
+             */
+            compared: number;
+            /**
+             * Kappa
+             * @description Weighted kappa between the lecturer's and the AI's rubric bands.
+             */
+            kappa: number | null;
+            /**
+             * Kappa Label
+             * @description Landis and Koch's words for the kappa value, e.g. 'substantial'.
+             */
+            kappa_label: string;
+            /**
+             * Mean Difference
+             * @description Average gap between the two scores, in % of the criterion maximum.
+             */
+            mean_difference: number | null;
+            /**
+             * Ranking
+             * @description Spearman correlation of the two rankings of the proposals.
+             */
+            ranking: number | null;
             /** Criteria */
             criteria: components["schemas"]["CriterionAgreement"][];
             /** Note */
             note: string | null;
         };
-        /** CitationAccuracy */
-        CitationAccuracy: {
-            /** Run Id */
-            run_id: string | null;
-            /** Run Is Stale */
-            run_is_stale: boolean;
-            /** Tasks */
-            tasks: number;
-            /** Verified */
-            verified: number;
-            /** Escalated */
-            escalated: number;
-            /** First Attempt Pass Rate */
-            first_attempt_pass_rate: number | null;
-            /** Verified Share */
-            verified_share: number | null;
-            /** Escalation Rate */
-            escalation_rate: number | null;
-            /** Audit Target */
-            audit_target: number;
-            /** Audited */
-            audited: number;
-            /** Supports */
-            supports: number;
-            /** Partial */
-            partial: number;
-            /** Does Not Support */
-            does_not_support: number;
+        /** ConsistencyCheck */
+        ConsistencyCheck: {
             /**
-             * Supportive Rate
-             * @description supports / audited.
+             * Status
+             * @enum {string}
              */
-            supportive_rate: number | null;
-            /** Note */
-            note: string | null;
-        };
-        /** ConsistencyCondition */
-        ConsistencyCondition: {
-            /** Label */
-            label: string;
-            /** Temperature */
-            temperature: number | null;
-            /** Temperature Applied */
-            temperature_applied: boolean;
-            /** Completed Runs */
-            completed_runs: number;
+            status: "pass" | "fail" | "not_run" | "running";
+            /** Measured At */
+            measured_at: string | null;
+            /** Preset */
+            preset: ("quick" | "standard") | null;
+            /**
+             * Judgements
+             * @description Completed judgements of every proposal that were compared.
+             */
+            judgements: number;
+            /** Items */
+            items: number;
+            /** Within Band */
+            within_band: number;
             /** Criteria */
             criteria: components["schemas"]["CriterionConsistency"][];
-            /** Failing Criteria */
-            failing_criteria: string[];
-        };
-        /** ConsistencyStudy */
-        ConsistencyStudy: {
-            /**
-             * Study Id
-             * Format: uuid
-             */
-            study_id: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Model */
-            model: string;
-            /**
-             * Preset
-             * @description quick or standard.
-             */
-            preset: string | null;
-            /**
-             * Baseline Run Id
-             * @description The official run counted as the first repeat, if any.
-             */
-            baseline_run_id: string | null;
-            /**
-             * Planned Repeats
-             * @description Judgements of every proposal the preset planned, official run included.
-             */
-            planned_repeats: number;
-            /** Complete */
-            complete: boolean;
             /** Note */
             note: string | null;
-            /** Conditions */
-            conditions: components["schemas"]["ConsistencyCondition"][];
         };
         /** CriterionAgreement */
         CriterionAgreement: {
-            /**
-             * Criterion Id
-             * Format: uuid
-             */
-            criterion_id: string;
             /** Code */
             code: string;
+            /** Title */
+            title: string;
             /** Pairs */
             pairs: number;
-            /** @description Quadratic weighted kappa on level bands. */
-            kappa: components["schemas"]["StatOut"];
+            /** Kappa */
+            kappa: number | null;
             /** Label */
             label: string;
         };
         /** CriterionConsistency */
         CriterionConsistency: {
-            /**
-             * Criterion Id
-             * Format: uuid
-             */
-            criterion_id: string;
             /** Code */
             code: string;
             /** Title */
             title: string;
             /**
              * Band Width
-             * @description max_score / number of levels (or max_score / 5 without levels).
+             * @description One rubric band in points (max score / number of levels).
              */
             band_width: number;
             /**
              * Items
-             * @description Submissions with at least two verified scores in this condition.
+             * @description Proposals judged at least twice on this criterion.
              */
             items: number;
             /**
-             * Mean Sd
-             * @description Mean, over submissions, of the SD of the repeated scores.
+             * Within Band
+             * @description Of those, how many never moved by more than one band.
              */
-            mean_sd: number | null;
+            within_band: number;
             /**
-             * Share Beyond One Band
-             * @description Share of submissions whose scores spread > one band.
+             * Largest Change
+             * @description The largest score change between judgements, in points.
              */
-            share_beyond_one_band: number | null;
-            /** @description ICC(2,1): submissions as targets, runs as raters. */
-            icc: components["schemas"]["StatOut"];
-            /**
-             * Consistent
-             * @description False when any submission's repeated scores spread by more than one band.
-             */
-            consistent: boolean | null;
+            largest_change: number | null;
         };
-        /** EvaluationPlan */
-        EvaluationPlan: {
-            /** Proposals */
-            proposals: number;
-            /** Criteria */
-            criteria: number;
+        /** EvidenceCheck */
+        EvidenceCheck: {
             /**
-             * Official Run Reused
-             * @description The latest official run counts as the first repeat.
-             */
-            official_run_reused: boolean;
-            /** Seconds Per Call */
-            seconds_per_call: number;
-            /**
-             * Speed Measured
-             * @description True when the pace was measured on this model's runs in this campaign.
-             */
-            speed_measured: boolean;
-            /** Daily Token Budget */
-            daily_token_budget: number | null;
-            /** Tokens Used 24H */
-            tokens_used_24h: number;
-            /**
-             * Length Team
-             * @description Code of the team whose proposal the length study uses.
-             */
-            length_team: string | null;
-            /** Presets */
-            presets: components["schemas"]["PresetPlan"][];
-        };
-        /** Fairness */
-        Fairness: {
-            /** Min Group Teams */
-            min_group_teams: number;
-            /** Groups */
-            groups: components["schemas"]["FairnessGroup"][];
-            /** Comparisons */
-            comparisons: components["schemas"]["FairnessComparison"][];
-            /** Note */
-            note: string | null;
-        };
-        /** FairnessComparison */
-        FairnessComparison: {
-            /**
-             * Dimension
+             * Status
              * @enum {string}
              */
-            dimension: "language" | "residency";
-            /** Group A */
-            group_a: string;
-            /** Group B */
-            group_b: string;
-            rubric_cohens_d: components["schemas"]["StatOut"];
-            rubric_mann_whitney: components["schemas"]["StatOut"];
-            funding_cohens_d: components["schemas"]["StatOut"];
-            funding_mann_whitney: components["schemas"]["StatOut"];
-            /** Note */
-            note: string | null;
-        };
-        /** FairnessGroup */
-        FairnessGroup: {
-            /**
-             * Dimension
-             * @enum {string}
-             */
-            dimension: "language" | "residency";
-            /** Group */
-            group: string;
-            /** Teams */
-            teams: number;
-            /** Mean Rubric Score */
-            mean_rubric_score: number | null;
-            /** Mean Funding */
-            mean_funding: number | null;
-            /** Note */
-            note?: string | null;
-        };
-        /** LengthRegression */
-        LengthRegression: {
+            status: "pass" | "fail" | "not_run" | "running";
             /** Run Id */
             run_id: string | null;
-            /** N */
-            n: number;
             /**
-             * Slope
-             * @description Change in AI score (0-100) per extra word.
+             * Scores
+             * @description Scoring tasks in the latest official run.
              */
-            slope: number | null;
-            /** Intercept */
-            intercept: number | null;
-            /** R */
-            r: number | null;
-            /** R Squared */
-            r_squared: number | null;
-            /** P */
-            p: number | null;
-            /** Note */
-            note: string | null;
-        };
-        /** LengthStudy */
-        LengthStudy: {
+            scores: number;
             /**
-             * Study Id
-             * Format: uuid
+             * Verified
+             * @description Scores whose rubric and proposal quotations were found word for word.
              */
-            study_id: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Complete */
-            complete: boolean;
-            /** Submission Id */
-            submission_id: string | null;
-            /** Team Code */
-            team_code: string | null;
-            /** Variants */
-            variants: components["schemas"]["LengthVariant"][];
-            /**
-             * Padded Change
-             * @description ai_score(padded) - ai_score(original).
-             */
-            padded_change: number | null;
-            /**
-             * Trimmed Change
-             * @description ai_score(trimmed) - ai_score(original).
-             */
-            trimmed_change: number | null;
-            /** Note */
-            note: string | null;
-        };
-        /** LengthVariant */
-        LengthVariant: {
-            /**
-             * Variant Id
-             * Format: uuid
-             */
-            variant_id: string;
-            /** Kind */
-            kind: string;
-            /** Word Count */
-            word_count: number;
-            /**
-             * Ai Score
-             * @description Weighted AI score 0-100 over the verified criteria.
-             */
-            ai_score: number | null;
-            /** Verified */
             verified: number;
-            /** Escalated */
+            /**
+             * Escalated
+             * @description Tasks without valid evidence, sent to the lecturer to mark by hand.
+             */
             escalated: number;
-            /** Criterion Scores */
-            criterion_scores: {
-                [key: string]: number | null;
-            };
-        };
-        /** OrderStudy */
-        OrderStudy: {
             /**
-             * Study Id
-             * Format: uuid
+             * First Try
+             * @description Verified on the Judge's first attempt.
              */
-            study_id: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Complete */
-            complete: boolean;
-            /** Completed Runs */
-            completed_runs: number;
-            /** Distinct Orders */
-            distinct_orders: number;
-            /** @description Spearman rho of position_in_batch vs score / max_score. */
-            position_vs_score: components["schemas"]["StatOut"];
-            /** @description Spearman rho of position vs the score's deviation from the same task's mean across runs. */
-            position_vs_deviation: components["schemas"]["StatOut"];
+            first_try: number;
+            /** Verified Share */
+            verified_share: number | null;
             /** Note */
             note: string | null;
         };
-        /** PresetPlan */
-        PresetPlan: {
+        /** PresetOption */
+        PresetOption: {
             /**
              * Key
              * @enum {string}
@@ -6279,72 +5919,42 @@ export interface components {
             /** Description */
             description: string;
             /**
-             * Repeats
-             * @description Judgements of every proposal in the consistency study, official run included.
+             * Judgements
+             * @description How many times every proposal is judged, the official run included.
              */
-            repeats: number;
+            judgements: number;
             /**
              * New Runs
-             * @description Judging runs the preset starts, the length run included.
+             * @description Judging runs this preset starts now (the official run may count as one).
              */
             new_runs: number;
-            /** Ai Calls */
-            ai_calls: number;
-            /**
-             * Minutes Low
-             * @description Estimated duration, safety margin included (lower end).
-             */
+            /** Minutes Low */
             minutes_low: number;
             /** Minutes High */
             minutes_high: number;
-            /**
-             * Tokens
-             * @description Estimated tokens (prompt and answer) for all the preset's calls.
-             */
-            tokens: number;
-            /**
-             * Over Budget
-             * @description True when the tokens would exceed the provider's daily allowance.
-             */
-            over_budget: boolean;
         };
-        /** StatOut */
-        StatOut: {
-            /** Value */
-            value: number | null;
-            /** P Value */
-            p_value?: number | null;
+        /**
+         * Progress
+         * @description The running evaluation.
+         */
+        Progress: {
+            /** Preset */
+            preset: ("quick" | "standard") | null;
+            /** Runs Total */
+            runs_total: number;
+            /** Runs Done */
+            runs_done: number;
+            /** Tasks Total */
+            tasks_total: number;
+            /** Tasks Done */
+            tasks_done: number;
+            /** Minutes Left */
+            minutes_left: number;
             /**
-             * N
-             * @default 0
+             * Waiting For Model
+             * @description The AI provider is busy or rate-limited; the runs resume by themselves.
              */
-            n: number;
-            /** Note */
-            note?: string | null;
-        };
-        /** StudyRun */
-        StudyRun: {
-            /**
-             * Run Id
-             * Format: uuid
-             */
-            run_id: string;
-            /** Purpose */
-            purpose: string;
-            /** Study Id */
-            study_id: string | null;
-            /** Condition Label */
-            condition_label: string | null;
-            /** Run Index */
-            run_index: number;
-            /** Status */
-            status: string;
-            /** Completed Tasks */
-            completed_tasks: number;
-            /** Total Tasks */
-            total_tasks: number;
-            /** Status Message */
-            status_message: string | null;
+            waiting_for_model: boolean;
         };
         /** StudyStarted */
         StudyStarted: {
@@ -6353,39 +5963,15 @@ export interface components {
              * Format: uuid
              */
             study_id: string;
-            /** Purpose */
-            purpose: string;
             /** Runs */
             runs: components["schemas"]["JudgeRunOut"][];
-            /**
-             * Probe Variants
-             * @default []
-             */
-            probe_variants: components["schemas"]["ProbeVariantOut"][];
-            /**
-             * Note
-             * @description A caveat about what the study can measure with this model.
-             */
-            note?: string | null;
-        };
-        /** ProbeVariantOut */
-        ProbeVariantOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Kind */
-            kind: string;
-            /** Word Count */
-            word_count: number;
         };
         /** EvaluationRunRequest */
         EvaluationRunRequest: {
             /**
              * Preset
              * @description quick: every proposal judged twice; standard: three times.
-             * @default standard
+             * @default quick
              * @enum {string}
              */
             preset: "quick" | "standard";
@@ -6402,93 +5988,6 @@ export interface components {
              * @description Finished runs of the stopped evaluation; their results stay in the lab.
              */
             kept: number;
-        };
-        /** MoreRunsRequest */
-        MoreRunsRequest: {
-            /**
-             * Runs
-             * @description Extra consistency runs to add to the latest study.
-             * @default 1
-             */
-            runs: number;
-        };
-        /** CitationSample */
-        CitationSample: {
-            /**
-             * Run Id
-             * Format: uuid
-             */
-            run_id: string;
-            /**
-             * Seed
-             * @description The run's seed: the same sample is returned every time.
-             */
-            seed: number;
-            /** Size */
-            size: number;
-            /** Total Verified */
-            total_verified: number;
-            /** Audited */
-            audited: number;
-            /** Items */
-            items: components["schemas"]["CitationSampleItem"][];
-        };
-        /** CitationSampleItem */
-        CitationSampleItem: {
-            /**
-             * Score Id
-             * Format: uuid
-             */
-            score_id: string;
-            /** Team Code */
-            team_code: string;
-            /** Criterion Code */
-            criterion_code: string;
-            /** Criterion Title */
-            criterion_title: string;
-            /** Score */
-            score: number;
-            /** Max Score */
-            max_score: number;
-            /** Rubric Quote */
-            rubric_quote: string;
-            /** Proposal Quote */
-            proposal_quote: string;
-            context: components["schemas"]["ContextSnippet"];
-            /** Verdict */
-            verdict: ("supports" | "partial" | "does_not_support") | null;
-            /** Note */
-            note: string | null;
-        };
-        /** CitationAuditOut */
-        CitationAuditOut: {
-            /**
-             * Score Id
-             * Format: uuid
-             */
-            score_id: string;
-            /**
-             * Verdict
-             * @enum {string}
-             */
-            verdict: "supports" | "partial" | "does_not_support";
-            /** Note */
-            note: string | null;
-            /**
-             * Audited At
-             * Format: date-time
-             */
-            audited_at: string;
-        };
-        /** CitationAuditRequest */
-        CitationAuditRequest: {
-            /**
-             * Verdict
-             * @enum {string}
-             */
-            verdict: "supports" | "partial" | "does_not_support";
-            /** Note */
-            note?: string | null;
         };
         /** BlindMarking */
         BlindMarking: {
@@ -7532,79 +7031,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevokedOut"];
-                };
-            };
-        };
-    };
-    get_demographics_api_me_demographics_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DemographicsOut"];
-                };
-            };
-        };
-    };
-    put_demographics_api_me_demographics_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DemographicsIn"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DemographicsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    delete_demographics_api_me_demographics_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DemographicsOut"];
                 };
             };
         };
@@ -9416,11 +8842,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["ReviewRequest"] | null;
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {
@@ -10113,109 +9535,6 @@ export interface operations {
             };
         };
     };
-    add_runs_api_campaigns__campaign_id__evaluation_more_runs_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                campaign_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["MoreRunsRequest"] | null;
-            };
-        };
-        responses: {
-            /** @description Accepted */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StudyStarted"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    citation_sample_api_campaigns__campaign_id__evaluation_citation_sample_get: {
-        parameters: {
-            query?: {
-                size?: number;
-            };
-            header?: never;
-            path: {
-                campaign_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CitationSample"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    audit_citation_api_judge_scores__score_id__citation_audit_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                score_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CitationAuditRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CitationAuditOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     blind_marking_api_campaigns__campaign_id__evaluation_blind_marking_get: {
         parameters: {
             query?: never;
@@ -10293,7 +9612,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A zip of CSV files and report.json. */
+            /** @description A zip of summary.json and two CSV files. */
             200: {
                 headers: {
                     [name: string]: unknown;

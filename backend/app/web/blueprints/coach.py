@@ -29,7 +29,6 @@ from app.schemas.coach import (
     CoachSessionList,
     CoachSessionOut,
     CoachUsage,
-    ReviewRequest,
 )
 from app.services import coach as service
 from app.web.params import CampaignPath, TeamPath
@@ -58,14 +57,13 @@ def _accepted(out: CoachRequestOut) -> Response:
 
 @bp.post(
     "/teams/<team_id>/coach/review", response_model=CoachRequestOut, status_code=202, responses=_ACCEPTED,
-    roles=STUDENT, transaction=False, body_optional=True,
-    summary="Check my draft: one gap flag per rubric criterion, quoting the rubric (members). "
-    "Answers 202 with the session in_progress; poll the session for the result",
+    roles=STUDENT, transaction=False,
+    summary="Check my draft: one gap flag per rubric criterion of the team's uploaded proposal, quoting the "
+    "rubric (members). Answers 202 with the session in_progress; poll the session for the result",
 )
-async def review(user: CurrentUser, path: TeamPath, body: ReviewRequest) -> Response:
-    """Without a body (or without `draft_text`) the Coach reads the team's current proposal."""
-    draft_text = body.draft_text if body is not None else None
-    return _accepted(await service.review(user, client_ip(), path.team_id, draft_text))
+async def review(user: CurrentUser, path: TeamPath) -> Response:
+    """The Coach reads the team's current uploaded proposal."""
+    return _accepted(await service.review(user, client_ip(), path.team_id))
 
 
 @bp.post(

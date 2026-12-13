@@ -1,14 +1,13 @@
 """Request and response bodies for the signed-in user's own pages: profile, password,
-sessions, optional demographics (NFR6) and campaign data notices (FR33)."""
+sessions and campaign data notices (FR33)."""
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from app.db.enums import LanguageBackground, Residency
 from app.db.models import User
 from app.schemas.auth import FullName, Password, Role
 
@@ -75,23 +74,6 @@ class RevokedOut(BaseModel):
     message: str
     sessions_revoked: int
 
-
-class DemographicsIn(BaseModel):
-    """Optional self-declaration used ONLY in aggregate by the fairness audit."""
-
-    language_background: LanguageBackground
-    residency: Residency
-    consent: bool = Field(description="Must be true: the student agrees to the stated purpose.")
-
-
-class DemographicsOut(BaseModel):
-    declared: bool
-    language_background: LanguageBackground | None = None
-    residency: Residency | None = None
-    consented_at: datetime | None = None
-    purpose: str
-    language_options: list[LanguageBackground]
-    residency_options: list[Residency]
 
 
 class NoticeOut(BaseModel):

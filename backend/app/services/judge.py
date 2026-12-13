@@ -79,7 +79,6 @@ from app.db.models import (
     Campaign,
     JudgeRun,
     JudgeScore,
-    ProbeVariant,
     Rubric,
     RubricCriterion,
     ScoreOverride,
@@ -125,7 +124,6 @@ MAX_SEED = 2**53 - 1  # a JavaScript-safe integer that also fits BIGINT
 # verdict is as repeatable as the model allows, and the evaluation lab can count the official
 # run as the first repeat of its consistency study instead of paying for one more run.
 OFFICIAL_TEMPERATURE = 0.0
-ORDER_DRAWS = 200  # seeds tried when a study run needs a submission order not used before
 
 
 # =============================================================================
@@ -137,27 +135,6 @@ def submission_order(seed: int, source_ids: Sequence[uuid.UUID | str]) -> list[s
     order = sorted(str(i) for i in source_ids)
     random.Random(seed).shuffle(order)
     return order
-
-
-def counterbalanced_seed(source_ids: Sequence[uuid.UUID | str], avoid_orders: Sequence[Sequence[str]]) -> int:
-    """A random seed whose submission order differs from the orders already used by the
-    other runs of a study (counterbalancing, NFR5). It prefers an order that no run has used;
-    when every order is taken (two proposals, three runs) it still differs from the last one,
-    so a proposal's position changes from run to run."""
-    seed = secrets.randbelow(MAX_SEED) + 1
-    if not avoid_orders or len(source_ids) < 2:
-        return seed
-    used = {tuple(str(i) for i in order) for order in avoid_orders}
-    last = tuple(str(i) for i in avoid_orders[-1])
-    fallback: int | None = None
-    for _ in range(ORDER_DRAWS):
-        order = tuple(submission_order(seed, source_ids))
-        if order not in used:
-            return seed
-        if fallback is None and order != last:
-            fallback = seed
-        seed = secrets.randbelow(MAX_SEED) + 1
-    return fallback or seed
 
 
 def criterion_order(seed: int, source_id: uuid.UUID | str, criteria: Sequence[Any]) -> list[Any]:
@@ -195,7 +172,7 @@ async def _team_sources(
 
     An official run must judge every team that submitted, so it refuses to start while a
     current proposal is still being processed: starting anyway would give that team no
-    score at all. A study run (NFR4/NFR5 evaluation) records such a team as excluded."""
+    score at all. An evaluation run (NFR4) records such a team as excluded."""
     teams = (
         await session.execute(
             select(Team).where(Team.campaign_id == campaign.id, Team.removed_at.is_(None)).order_by(Team.code)
@@ -247,25 +224,6 @@ async def study_sources(session: AsyncSession, campaign: Campaign) -> list[uuid.
     return ready
 
 
-async def _source_ids(
-    session: AsyncSession, campaign: Campaign, probe_variant_ids: Sequence[uuid.UUID] | None, purpose: str
-) -> tuple[list[uuid.UUID], str, list[dict[str, Any]]]:
-    """(ids of what is judged, their kind, excluded teams)."""
-    if probe_variant_ids:
-        found = (
-            await session.execute(
-                select(ProbeVariant.id).where(
-                    ProbeVariant.id.in_(list(probe_variant_ids)), ProbeVariant.campaign_id == campaign.id
-                )
-            )
-        ).scalars().all()
-        if len(set(found)) != len(set(probe_variant_ids)):
-            raise NotFound("One of the probe variants does not exist in this campaign.")
-        return list(found), "probe_variants", []
-    ready, excluded = await _team_sources(session, campaign, purpose)
-    return ready, "submissions", excluded
-
-
 async def start_run(
     session: AsyncSession,
     ctx: SecurityContext,
@@ -276,8 +234,6 @@ async def start_run(
     temperature: float | None = None,
     run_index: int = 1,
     study_id: uuid.UUID | None = None,
-    probe_variant_ids: Sequence[uuid.UUID] | None = None,
-    avoid_orders: Sequence[Sequence[str]] = (),
     study: dict[str, Any] | None = None,
     created_by: uuid.UUID | None,
     ip: str | None = None,
@@ -286,8 +242,8 @@ async def start_run(
     recorded on the run (NFR13): model, prompt version, temperature requested and applied,
     embedding model, retrieval parameters, rubric version and the random seed.
 
-    `avoid_orders` (evaluation studies) makes the run draw a submission order the study's
-    other runs have not used; `study` is stored with the run (preset, baseline run)."""
+    `study` (evaluation runs) is stored with the run: the preset and the official run
+    that counts as the evaluation's first judgement."""
     cfg = get_ai_config()
     blocked = cfg.judge_blocked
     if blocked:
@@ -310,7 +266,7 @@ async def start_run(
     criteria = await awards.run_criteria(session, None, campaign.id)
     if rubric is None or not rubric.canonical_text or not criteria or any(c.char_start is None for c in criteria):
         raise InvalidState("The campaign has no confirmed rubric to judge against.", code="NO_RUBRIC")
-    sources, source_kind, excluded = await _source_ids(session, campaign, probe_variant_ids, str(purpose))
+    sources, excluded = await _team_sources(session, campaign, str(purpose))
     if not sources:
         raise InvalidState("No team has a processed proposal to judge yet.", code="NO_SUBMISSIONS")
 
@@ -322,7 +278,7 @@ async def start_run(
     # Reasoning models ignore temperature; record what was actually applied (NFR13). The
     # offline judge uses it as seeded noise, so it counts as applied there.
     applied = temperature is not None and (client is None or bool(client.supports_temperature))
-    seed = counterbalanced_seed(sources, avoid_orders)
+    seed = secrets.randbelow(MAX_SEED) + 1
     run = JudgeRun(
         campaign_id=campaign.id,
         owner_lecturer_id=campaign.owner_lecturer_id,
@@ -356,7 +312,6 @@ async def start_run(
             "pacing": {"rpm": spec.rpm, "tpm": spec.tpm, "concurrency": spec.concurrency},
             "rubric_id": str(rubric.id),
             "rubric_version": rubric.version_no,
-            "sources": source_kind,
             "excluded_teams": excluded,
             **({"study": study} if study else {}),
         },
@@ -577,7 +532,7 @@ async def trust_checks(session: AsyncSession, run: JudgeRun) -> TrustChecks:
                 )
                 .label("unresolved"),
                 func.coalesce(func.sum(JudgeScore.attempts), 0).label("attempts"),
-            ).where(JudgeScore.run_id == run.id, JudgeScore.probe_variant_id.is_(None))
+            ).where(JudgeScore.run_id == run.id)
         )
     ).one()
     return TrustChecks(
@@ -677,10 +632,8 @@ class _Criterion:
 
 @dataclass(frozen=True)
 class _Source:
-    id: uuid.UUID  # what the chunks belong to: the submission, or the probe variant
-    submission_id: uuid.UUID
+    submission_id: uuid.UUID  # the proposal version judged; its chunks have this source_id
     team_id: uuid.UUID
-    probe_variant_id: uuid.UUID | None
     text: str
     neutralised: list[Any]
 
@@ -779,19 +732,11 @@ def _spec_for(run: JudgeRun) -> ModelSpec:
 
 async def _load_sources(session: AsyncSession, run: JudgeRun) -> list[_Source]:
     ids = [uuid.UUID(str(i)) for i in run.submission_order]
-    if run.retrieval_params.get("sources") == "probe_variants":
-        rows = await session.execute(
-            select(ProbeVariant, Submission.team_id)
-            .join(Submission, Submission.id == ProbeVariant.base_submission_id)
-            .where(ProbeVariant.id.in_(ids))
-        )
-        found = {v.id: _Source(v.id, v.base_submission_id, team_id, v.id, v.text, []) for v, team_id in rows.all()}
-    else:
-        subs = (await session.execute(select(Submission).where(Submission.id.in_(ids)))).scalars().all()
-        found = {
-            s.id: _Source(s.id, s.id, s.team_id, None, s.proposal_text or "", list((s.sanitisation or {}).get("injection_spans") or []))
-            for s in subs
-        }
+    subs = (await session.execute(select(Submission).where(Submission.id.in_(ids)))).scalars().all()
+    found = {
+        s.id: _Source(s.id, s.team_id, s.proposal_text or "", list((s.sanitisation or {}).get("injection_spans") or []))
+        for s in subs
+    }
     return [found[i] for i in ids if i in found]  # keep the run's random order
 
 
@@ -840,15 +785,13 @@ async def _prepare(job: JobInfo) -> _Plan | JobOutcome:
             return JobOutcome.done(run.status_message)
         rubric_text, criteria = await _load_criteria(session, run)
         sources = await _load_sources(session, run)
-        # Vectors the API left to the worker (evaluation variants) are made now, so retrieval
-        # never depends on whether the embed_chunks job has run yet.
-        await embed_missing_chunks(session, [source.id for source in sources])
+        # Vectors the API left to the worker are made now, so retrieval never depends on
+        # whether the embed_chunks job has run yet.
+        await embed_missing_chunks(session, [source.submission_id for source in sources])
         done_rows = await session.execute(
-            select(JudgeScore.submission_id, JudgeScore.probe_variant_id, JudgeScore.criterion_id).where(
-                JudgeScore.run_id == run.id
-            )
+            select(JudgeScore.submission_id, JudgeScore.criterion_id).where(JudgeScore.run_id == run.id)
         )
-        done = {(r.submission_id, r.probe_variant_id, r.criterion_id) for r in done_rows.all()}
+        done = {(r.submission_id, r.criterion_id) for r in done_rows.all()}
         run.status = RunStatus.RUNNING.value
         run.started_at = run.started_at or datetime.now(UTC)
         run.status_message = "Scoring the proposals, one criterion at a time."
@@ -858,8 +801,8 @@ async def _prepare(job: JobInfo) -> _Plan | JobOutcome:
         tasks = [
             _Task(source, criterion, position, criterion_position)
             for position, source in enumerate(sources)
-            for criterion_position, criterion in enumerate(criterion_order(run.random_seed, source.id, criteria))
-            if (source.submission_id, source.probe_variant_id, criterion.id) not in done  # resumable (NFR14)
+            for criterion_position, criterion in enumerate(criterion_order(run.random_seed, source.submission_id, criteria))
+            if (source.submission_id, criterion.id) not in done  # resumable (NFR14)
         ]
         params = run.retrieval_params or {}
         return _Plan(
@@ -937,7 +880,7 @@ async def _retrieve(plan: _Plan, task: _Task, embedding: list[float] | None, top
             campaign_id=plan.campaign_id,
             source_type=SourceType.PROPOSAL.value,
             query=task.criterion.query,
-            source_ids=[task.source.id],  # only THIS proposal: never another team's text
+            source_ids=[task.source.submission_id],  # only THIS proposal: never another team's text
             top_k=top_k,
             mode=plan.mode,
             query_embedding=embedding,
@@ -993,7 +936,7 @@ async def _ask(
             excerpts = [(str(c.id), c.text, c.char_start, c.char_end) for c in chunks]
             output = offline_judge(
                 task.criterion.context, excerpts, task.source.text, seed=plan.seed, temperature=plan.temperature,
-                source_id=task.source.id,
+                source_id=task.source.submission_id,
             )
             outcome.raw = output.model_dump()
             return output
@@ -1079,7 +1022,6 @@ def _score_row(plan: _Plan, task: _Task, outcome: _Outcome) -> JudgeScore:
     row = JudgeScore(
         run_id=plan.run_id,
         submission_id=task.source.submission_id,
-        probe_variant_id=task.source.probe_variant_id,
         criterion_id=task.criterion.id,
         team_id=task.source.team_id,
         campaign_id=plan.campaign_id,
@@ -1495,7 +1437,6 @@ __all__ = [
     "STATUS_LABELS",
     "cancel_active_run",
     "cancel_run",
-    "counterbalanced_seed",
     "criterion_order",
     "execute_run",
     "fail_run_of_job",

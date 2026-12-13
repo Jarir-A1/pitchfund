@@ -122,8 +122,6 @@ class Severity(StrEnum):
 class RunPurpose(StrEnum):
     OFFICIAL = "official"
     CONSISTENCY = "consistency"
-    ORDER_PROBE = "order_probe"
-    LENGTH_PROBE = "length_probe"
 
 
 class RunStatus(StrEnum):
@@ -194,25 +192,3 @@ class EmailStatus(StrEnum):
     FAILED = "failed"    # gave up after the last attempt; the administrator can pass the link on
 
 
-class CitationVerdict(StrEnum):
-    SUPPORTS = "supports"
-    PARTIAL = "partial"
-    DOES_NOT_SUPPORT = "does_not_support"
-
-
-class LanguageBackground(StrEnum):
-    ENGLISH_FIRST = "english_first"
-    ENGLISH_ADDITIONAL = "english_additional"
-    PREFER_NOT = "prefer_not"
-
-
-class Residency(StrEnum):
-    DOMESTIC = "domestic"
-    INTERNATIONAL = "international"
-    PREFER_NOT = "prefer_not"
-
-
-class ProbeVariantKind(StrEnum):
-    ORIGINAL = "original"
-    PADDED = "padded"
-    TRIMMED = "trimmed"

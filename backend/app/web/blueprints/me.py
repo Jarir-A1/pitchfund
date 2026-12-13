@@ -1,6 +1,5 @@
-"""/api/me - the signed-in user's own account: profile, password, sessions, the optional
-demographics self-declaration (NFR6) and campaign data notices (FR33). The rules live in
-services/me.py and services/auth.py."""
+"""/api/me - the signed-in user's own account: profile, password, sessions and campaign
+data notices (FR33). The rules live in services/me.py and services/auth.py."""
 
 from __future__ import annotations
 
@@ -8,8 +7,6 @@ from flask import Response, request
 
 from app.core.context import Scope
 from app.schemas.me import (
-    DemographicsIn,
-    DemographicsOut,
     NoticeOut,
     PasswordChangeIn,
     PasswordChangeOut,
@@ -21,7 +18,7 @@ from app.schemas.me import (
 from app.services import auth as auth_service
 from app.services import me as service
 from app.web.params import CampaignPath
-from app.web.routing import MEMBER, PARTICIPANT, SIGNED_IN, STUDENT, PFBlueprint, respond
+from app.web.routing import MEMBER, PARTICIPANT, SIGNED_IN, PFBlueprint, respond
 from app.web.scope import set_session_cookie
 
 bp = PFBlueprint("me", __name__, tag="me")
@@ -72,30 +69,6 @@ async def revoke_other_sessions(s: Scope) -> RevokedOut:
     return await service.revoke_other_sessions(s)
 
 
-# ----------------------------------------------------------------------------- demographics (NFR6)
-@bp.get(
-    "/me/demographics", response_model=DemographicsOut, roles=STUDENT, summary="My optional fairness-audit declaration"
-)
-async def get_demographics(s: Scope) -> DemographicsOut:
-    return await service.demographics(s)
-
-
-@bp.put(
-    "/me/demographics", response_model=DemographicsOut, roles=STUDENT,
-    summary="Save my optional fairness-audit declaration",
-)
-async def put_demographics(s: Scope, body: DemographicsIn) -> DemographicsOut:
-    """Consent must be given explicitly. The audit entry records THAT consent was
-    given, never the answers themselves."""
-    return await service.save_demographics(s, body)
-
-
-@bp.delete(
-    "/me/demographics", response_model=DemographicsOut, roles=STUDENT,
-    summary="Withdraw consent and delete my declaration",
-)
-async def delete_demographics(s: Scope) -> DemographicsOut:
-    return await service.delete_demographics(s)
 
 
 # ----------------------------------------------------------------------------- data notices (FR33)

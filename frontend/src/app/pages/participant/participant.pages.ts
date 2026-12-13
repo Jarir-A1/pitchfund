@@ -39,9 +39,16 @@ function sorted(memberships: Membership[]): Membership[] {
       <form (submit)="submit($event)" novalidate>
         <pf-card-body class="space-y-4">
           @if (!emailVerified()) {
-            <pf-notice tone="warning" title="Confirm your email first.">
-              You can only join a team after your university email is confirmed. Open the link we emailed you.
-            </pf-notice>
+            @if (emailService()) {
+              <pf-notice tone="warning" title="Confirm your email first.">
+                You can only join a team after your university email is confirmed. Open the link we emailed you.
+              </pf-notice>
+            } @else {
+              <pf-notice tone="warning" title="Confirm your account first.">
+                Open the invitation link your lecturer sent you. Lecturers send it when they add you to a team, and
+                opening it confirms your account. No link yet? Ask your lecturer to add you.
+              </pf-notice>
+            }
           }
           <pf-field label="Join code" htmlFor="join-code" [error]="error()">
             <input
@@ -73,6 +80,8 @@ export class JoinCard {
   readonly title = input('Join a team');
   readonly autofocus = input(false);
   readonly emailVerified = input(true);
+  /** False when the server shows links on screen instead of emailing them (no email service). */
+  readonly emailService = input(true);
   protected readonly code = signal('');
   protected readonly error = signal<string | null>(null);
 
@@ -160,12 +169,12 @@ export class CampaignList {
     } @else if (memberships().length === 0) {
       <div class="mx-auto max-w-[560px]">
         <pf-page-header [title]="'Welcome, ' + firstName()" description="You are not in a team yet. Join one to see your pitch room." />
-        <pf-join-card title="Join your team" [autofocus]="true" [emailVerified]="!!me()!.user.email_verified" />
+        <pf-join-card title="Join your team" [autofocus]="true" [emailVerified]="!!me()!.user.email_verified" [emailService]="!!me()!.email_service" />
       </div>
     } @else if (joinFirst()) {
       <div class="mx-auto max-w-[560px] space-y-5">
         <pf-page-header title="Join a team" description="Enter the join code of the team you want to join." class="!mb-0" />
-        <pf-join-card title="Join a team" [autofocus]="true" [emailVerified]="!!me()!.user.email_verified" />
+        <pf-join-card title="Join a team" [autofocus]="true" [emailVerified]="!!me()!.user.email_verified" [emailService]="!!me()!.email_service" />
         <pf-campaign-list [memberships]="memberships()" />
       </div>
     } @else {
@@ -176,7 +185,7 @@ export class CampaignList {
           class="!mb-0"
         />
         <pf-campaign-list [memberships]="memberships()" />
-        <pf-join-card title="Join a team" [emailVerified]="!!me()!.user.email_verified" />
+        <pf-join-card title="Join a team" [emailVerified]="!!me()!.user.email_verified" [emailService]="!!me()!.email_service" />
       </div>
     }
   `,

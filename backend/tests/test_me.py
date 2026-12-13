@@ -1,5 +1,5 @@
-"""Module A: the signed-in user's own pages - profile, password, sessions, the optional
-demographics declaration (NFR6) and campaign data notices (FR33).
+"""Module A: the signed-in user's own pages - profile, password, sessions and campaign
+data notices (FR33).
 
 Requests go through the real HTTP API, so the security context and row-level security
 apply exactly as in production. Database state is checked as the owner via `owner_db`."""
@@ -7,10 +7,8 @@ apply exactly as in production. Database state is checked as the owner via `owne
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import text
 
 from app.core import ratelimit
-from app.db.session import user_session
 from app.services import auth as auth_service
 from tests.conftest import login
 from tests.test_auth import COOKIE, browser
@@ -148,92 +146,6 @@ async def test_sessions_are_listed_without_tokens_and_others_can_be_revoked(clie
     again = await client.post("/api/me/sessions/revoke-others")
     assert again.json()["sessions_revoked"] == 0
     assert len(await audit_rows(owner_db, "auth.sessions_revoked")) == 1
-
-
-# =============================================================================
-# Demographics (NFR6) - optional, consented, readable only by the person
-# =============================================================================
-async def test_demographics_round_trip(client, factory, owner_db):
-    student = await factory.user("student")
-    await login(client, student["email"])
-
-    empty = (await client.get("/api/me/demographics")).json()
-    assert empty["declared"] is False and empty["language_background"] is None
-    assert "english_additional" in empty["language_options"] and "international" in empty["residency_options"]
-    assert "at least three teams" in empty["purpose"]
-
-    saved = await client.put(
-        "/api/me/demographics",
-        json={"language_background": "english_additional", "residency": "international", "consent": True},
-    )
-    assert saved.status_code == 200, saved.text
-    assert saved.json()["declared"] is True and saved.json()["residency"] == "international"
-    assert saved.json()["consented_at"] is not None
-
-    updated = await client.put(
-        "/api/me/demographics", json={"language_background": "english_first", "residency": "prefer_not", "consent": True}
-    )
-    assert updated.json()["language_background"] == "english_first"
-    row = await owner_db.fetchrow("SELECT * FROM user_demographics WHERE user_id = $1", student["id"])
-    assert (row["language_background"], row["residency"]) == ("english_first", "prefer_not")
-
-    # The audit trail records THAT consent was given, never the answers themselves.
-    consents = await audit_rows(owner_db, "account.demographics_consented")
-    assert len(consents) == 2 and all(r["payload"] in ("{}", {}) for r in consents)
-    assert "english" not in str([dict(r) for r in consents])
-
-    withdrawn = await client.delete("/api/me/demographics")
-    assert withdrawn.status_code == 200 and withdrawn.json()["declared"] is False
-    assert await owner_db.fetchval("SELECT count(*) FROM user_demographics") == 0
-    assert len(await audit_rows(owner_db, "account.demographics_withdrawn")) == 1
-    # Deleting again is harmless.
-    assert (await client.delete("/api/me/demographics")).status_code == 200
-
-
-async def test_demographics_need_explicit_consent_and_valid_answers(client, factory, owner_db):
-    student = await factory.user("student")
-    await login(client, student["email"])
-    no_consent = await client.put(
-        "/api/me/demographics", json={"language_background": "english_first", "residency": "domestic", "consent": False}
-    )
-    assert no_consent.status_code == 422
-    assert no_consent.json()["error"]["code"] == "CONSENT_REQUIRED" and no_consent.json()["error"]["field"] == "consent"
-    missing = await client.put("/api/me/demographics", json={"language_background": "english_first", "residency": "domestic"})
-    assert missing.status_code == 422 and missing.json()["error"]["field"] == "consent"
-    invalid = await client.put(
-        "/api/me/demographics", json={"language_background": "klingon", "residency": "domestic", "consent": True}
-    )
-    assert invalid.status_code == 422 and invalid.json()["error"]["field"] == "language_background"
-    assert await owner_db.fetchval("SELECT count(*) FROM user_demographics") == 0
-
-
-@pytest.mark.parametrize("role", ["lecturer", "investor", "admin"])
-async def test_demographics_are_for_students_only(client, factory, role):
-    user = await factory.user(role)
-    await login(client, user["email"])
-    assert (await client.get("/api/me/demographics")).status_code == 403
-    response = await client.put(
-        "/api/me/demographics", json={"language_background": "english_first", "residency": "domestic", "consent": True}
-    )
-    assert response.status_code == 403 and response.json()["error"]["code"] == "FORBIDDEN"
-
-
-async def test_nobody_else_can_read_an_individual_declaration(client, factory):
-    """Row-level security (policy pf_own_row): even the student's own lecturer cannot read
-    the row; the fairness audit only ever sees k-anonymous team groups."""
-    lecturer = await factory.user("lecturer")
-    campaign = await factory.campaign(lecturer["id"], status="open")
-    student, classmate = await factory.user("student"), await factory.user("student")
-    await factory.team(campaign, lecturer["id"], members=[student["id"], classmate["id"]])
-    await login(client, student["email"])
-    await client.put(
-        "/api/me/demographics", json={"language_background": "english_additional", "residency": "domestic", "consent": True}
-    )
-    for user_id, role in ((lecturer["id"], "lecturer"), (classmate["id"], "student")):
-        async with user_session(user_id, role) as (session, _):
-            assert (await session.execute(text("SELECT count(*) FROM user_demographics"))).scalar() == 0
-    async with user_session(student["id"], "student") as (session, _):
-        assert (await session.execute(text("SELECT count(*) FROM user_demographics"))).scalar() == 1
 
 
 # =============================================================================

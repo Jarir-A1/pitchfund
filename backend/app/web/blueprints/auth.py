@@ -17,6 +17,7 @@ from __future__ import annotations
 from flask import Response, request
 
 from app.core.context import CurrentUser, Scope
+from app.core.email import console_mode
 from app.schemas.auth import (
     AcceptInviteIn,
     ForgotPasswordIn,
@@ -81,7 +82,10 @@ async def me(s: Scope) -> MeOut:
     """Memberships are read under the caller's own row-level security: a lecturer gets the
     campaigns they own, a participant the campaigns they take part in, an admin none."""
     user = await auth_service.load_self(s)
-    return MeOut(user=UserOut.from_user(user), memberships=await auth_service.memberships(s))
+    return MeOut(
+        user=UserOut.from_user(user), memberships=await auth_service.memberships(s),
+        email_service=not console_mode(),
+    )
 
 
 # ----------------------------------------------------------------------------- sign-up and verification

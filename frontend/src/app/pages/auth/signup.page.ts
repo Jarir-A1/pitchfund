@@ -21,11 +21,11 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (signup.data(); as done) {
-      <pf-auth-layout title="Check your email" [subtitle]="'We sent a link to ' + done.email + '.'">
+      <pf-auth-layout title="Your account is created" [subtitle]="done.email">
         <div class="space-y-4">
           <div class="flex items-start gap-3 rounded-[var(--r-lg)] border border-line bg-surface-2 p-4 text-[13.5px] text-fg-muted">
             <svg lucideMailCheck class="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true"></svg>
-            <p>{{ done.message }} Open the link to confirm your address. Then you can join your team.</p>
+            <p>{{ done.message }}</p>
           </div>
           @if (done.dev_link) {
             <pf-dev-link [link]="done.dev_link" />

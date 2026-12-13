@@ -1,7 +1,7 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal, type WritableSignal } from '@angular/core';
 import { QueryClient, injectMutation } from '@tanstack/angular-query';
-import { LucideListChecks, LucideShieldAlert } from '@lucide/angular';
+import { LucideCheck, LucideInfo, LucideListChecks, LucideShieldAlert, LucideX } from '@lucide/angular';
 import { Api, ApiError, errorMessage } from '../../../core/api';
 import { relative, time } from '../../../core/format';
 import {
@@ -18,8 +18,9 @@ import { Badge, type BadgeTone } from '../../../ui/badge';
 import { Button } from '../../../ui/button';
 import { Card, CardBody, CardHeader, IconTile } from '../../../ui/card';
 import { Meter } from '../../../ui/data';
+import { Dialog } from '../../../ui/dialog';
 import { Notice, ProgressLines, Skeleton, type ProgressLine } from '../../../ui/feedback';
-import { Field, Input, Segmented } from '../../../ui/field';
+import { Field, Input } from '../../../ui/field';
 import { Tabs } from '../../../ui/menu';
 import { QuoteBlock } from '../../../ui/quote';
 
@@ -41,7 +42,7 @@ type View = {
   error?: string | null;
   model: CoachSession['model'];
   boundary?: string;
-  source?: 'proposal' | 'draft';
+  submissionId?: string | null;
 };
 
 const fromSession = (s: CoachSession): View => ({
@@ -62,7 +63,7 @@ const fromSession = (s: CoachSession): View => ({
   error: s.error,
   model: s.model,
   boundary: s.boundary_note,
-  source: s.source ?? undefined,
+  submissionId: s.submission_id,
 });
 
 /* The Coach answers in a background job: poll the session until it has finished. */
@@ -84,7 +85,15 @@ const SEVERITY: Record<string, { label: string; tone: BadgeTone }> = {
 };
 
 const REVIEW_STEPS = ['Reading the rubric', 'Reading your draft', 'Matching each criterion to your text', 'Checking every quote against its source'];
-const ASK_STEPS = ['Reading your question', 'Looking in the rubric and the brief', "Checking the answer against the Coach's rules"];
+const ASK_STEPS = ['Reading your question', 'Looking in the rubric, the brief and your proposal', "Checking the answer against the Coach's rules"];
+
+/** Questions the Coach answers well: a click puts one in the box. */
+const EXAMPLES = [
+  'Which part of our proposal is weakest against the rubric?',
+  'What does criterion C1 expect us to show?',
+  'What should our risk section cover?',
+  'How is the proposal marked?',
+];
 
 /** One Coach result (a draft check or an answered question). */
 @Component({
@@ -118,14 +127,14 @@ const ASK_STEPS = ['Reading your question', 'Looking in the rubric and the brief
                 <dd>{{ v.refusal.why }}</dd>
               </div>
               <div>
-                <dt class="text-[12px] font-medium uppercase tracking-[0.04em] text-fg-subtle">What the Coach can do instead</dt>
-                <dd>{{ instead(v.refusal.instead) }}</dd>
+                <dt class="text-[12px] font-medium uppercase tracking-[0.04em] text-fg-subtle">Try this instead</dt>
+                <dd>{{ v.refusal.instead }}</dd>
               </div>
             </dl>
           </div>
         } @else if (v.withheld) {
           <pf-notice tone="warning" title="The answer was withheld">
-            {{ v.withheldNote ?? "It broke the Coach's rules, so it is not shown. Try asking about the brief or the rubric." }}
+            {{ v.withheldNote ?? "It broke the Coach's rules, so it is not shown. Try asking about one criterion, or run Check my draft." }}
           </pf-notice>
         } @else {
           <div class="space-y-2.5">
@@ -145,7 +154,7 @@ const ASK_STEPS = ['Reading your question', 'Looking in the rubric and the brief
     } @else {
       <div class="space-y-4">
         <p class="text-[13px] text-fg-muted">
-          {{ v.source === 'draft' ? 'Checked your pasted text.' : v.source === 'proposal' ? 'Checked your uploaded proposal.' : 'Draft check.' }}
+          {{ v.submissionId ? 'Checked your uploaded proposal.' : 'Draft check.' }}
           <span class="num">{{ v.items.length }}</span> {{ v.items.length === 1 ? 'criterion' : 'criteria' }} reviewed.
         </p>
         @for (g of groups(); track g.status) {
@@ -216,9 +225,6 @@ export class CoachSessionView {
   protected readonly groups = computed(() =>
     GROUPS.map((g) => ({ ...g, items: this.view().items.filter((h) => h.status === g.status) })).filter((g) => g.items.length > 0),
   );
-  protected instead(text: string): string {
-    return text.replace(/^What the Coach can do instead:\s*/i, '');
-  }
 }
 
 @Component({
@@ -234,19 +240,25 @@ export class CoachSessionView {
     Notice,
     ProgressLines,
     Skeleton,
+    Dialog,
     Field,
     Input,
-    Segmented,
     Tabs,
     CoachSessionView,
+    LucideCheck,
+    LucideInfo,
     LucideListChecks,
+    LucideX,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block' },
   template: `
     <pf-card>
-      <pf-card-header title="Pitch Coach" description="Checks your draft against the rubric and tells you what is missing. It never writes your text.">
+      <pf-card-header title="Pitch Coach" description="Helps you improve your own proposal against the rubric. It never writes your text.">
         <pf-icon-tile icon tone="ai"><svg lucideListChecks></svg></pf-icon-tile>
+        <button actions pfButton size="sm" variant="ghost" (click)="infoOpen.set(true)" aria-haspopup="dialog">
+          <svg lucideInfo></svg>What can it help with?
+        </button>
       </pf-card-header>
       <pf-card-body class="space-y-4">
         @if (limits(); as l) {
@@ -270,24 +282,7 @@ export class CoachSessionView {
           <pf-tabs [items]="tabs" [(value)]="tab" />
           <div role="tabpanel" [attr.aria-labelledby]="'tab-' + tab()" class="space-y-4 pt-5">
             @if (tab() === 'review') {
-              <pf-segmented label="Draft source" [(value)]="source" [options]="sourceOptions" />
-              @if (source() === 'proposal') {
-                <p class="text-[13.5px] text-fg-muted">{{ proposalLine() }}</p>
-              } @else {
-                <pf-field label="Your draft" htmlFor="coach-draft" [error]="fieldError()" hint="Paste any part of your proposal. Up to 30,000 characters.">
-                  <span aside class="num">{{ draft().length.toLocaleString('en-MY') }} / 30,000</span>
-                  <textarea
-                    pfInput
-                    id="coach-draft"
-                    rows="8"
-                    maxlength="30000"
-                    [value]="draft()"
-                    (input)="draft.set($any($event.target).value)"
-                    placeholder="Paste your draft here"
-                    [invalid]="!!fieldError()"
-                  ></textarea>
-                </pf-field>
-              }
+              <p class="text-[13.5px] leading-relaxed text-fg-muted">{{ proposalLine() }}</p>
               <button pfButton [loading]="review.isPending()" [disabled]="reviewDisabled()" (click)="review.mutate()">
                 <svg lucideListChecks></svg>{{ latest()?.mode === 'review' ? 'Check my draft again' : 'Check my draft' }}
               </button>
@@ -300,7 +295,12 @@ export class CoachSessionView {
                 </div>
               }
             } @else {
-              <pf-field label="Your question" htmlFor="coach-question" [error]="fieldError()" hint="Ask about the brief or the rubric. The Coach will not write answers for you.">
+              <pf-field
+                label="Your question"
+                htmlFor="coach-question"
+                [error]="fieldError()"
+                hint="Ask about the brief, the rubric or how to improve your proposal. The Coach gives direction, not wording."
+              >
                 <span aside class="num">{{ question().length }} / 800</span>
                 <textarea
                   pfInput
@@ -309,11 +309,18 @@ export class CoachSessionView {
                   maxlength="800"
                   [value]="question()"
                   (input)="question.set($any($event.target).value)"
-                  placeholder="For example: what does a strong market analysis need to show?"
+                  placeholder="For example: which part of our proposal is weakest?"
                   [invalid]="!!fieldError()"
                 ></textarea>
               </pf-field>
-              <button pfButton [loading]="ask.isPending()" [disabled]="blocked() || review.isPending() || question().trim().length < 3" (click)="ask.mutate()">Ask the Coach</button>
+              <div class="flex flex-wrap gap-1.5" aria-label="Example questions">
+                @for (e of examples; track e) {
+                  <button type="button" class="rounded-full border border-line px-2.5 py-1 text-[12px] text-fg-muted hover:border-line-strong hover:bg-surface-2" (click)="question.set(e)">
+                    {{ e }}
+                  </button>
+                }
+              </div>
+              <button pfButton [loading]="ask.isPending()" [disabled]="blocked() || review.isPending() || question().trim().length < 3" (click)="ask.mutate(question().trim())">Ask the Coach</button>
               @if (ask.isPending()) {
                 <div class="space-y-2 rounded-[var(--r-lg)] border border-ai-line bg-ai-soft p-3.5">
                   <pf-progress-lines [lines]="askLines()" active />
@@ -335,6 +342,39 @@ export class CoachSessionView {
             <div class="border-t border-line pt-4" aria-live="polite"><pf-coach-session [view]="v" /></div>
           }
         }
+
+        <pf-dialog [open]="infoOpen()" (openChange)="infoOpen.set($event)" title="What the Pitch Coach can help with" description="It helps you see where your own work falls short of the rubric. It never writes for you.">
+          <div class="space-y-4 text-[13.5px] leading-relaxed">
+            <section>
+              <h3 class="mb-1.5 font-semibold">It can</h3>
+              <ul class="space-y-1">
+                @for (line of canDo; track line) {
+                  <li class="flex gap-2"><svg lucideCheck class="mt-1 size-3.5 shrink-0 text-success" aria-hidden="true"></svg>{{ line }}</li>
+                }
+              </ul>
+            </section>
+            <section>
+              <h3 class="mb-1.5 font-semibold">It will not</h3>
+              <ul class="space-y-1">
+                @for (line of willNot; track line) {
+                  <li class="flex gap-2"><svg lucideX class="mt-1 size-3.5 shrink-0 text-danger" aria-hidden="true"></svg>{{ line }}</li>
+                }
+              </ul>
+            </section>
+            <section>
+              <h3 class="mb-1.5 font-semibold">Good questions to ask</h3>
+              <ul class="list-disc space-y-1 pl-5 text-fg-muted">
+                @for (e of examples; track e) {
+                  <li>{{ e }}</li>
+                }
+              </ul>
+            </section>
+            <p class="rounded-[var(--r)] bg-surface-2 px-3 py-2 text-[12.5px] text-fg-muted">
+              Your team can make {{ limits()?.hourly_limit ?? 'a few' }} requests an hour. A declined question still counts; a request that fails because the AI service is down does not.
+              Your requests are private to your team: your lecturer only sees how many were made.
+            </p>
+          </div>
+        </pf-dialog>
 
         <div class="border-t border-line pt-3">
           <h3 class="mb-2 text-[13px] font-semibold">Your earlier requests</h3>
@@ -385,9 +425,18 @@ export class CoachPanel {
     { value: 'review', label: 'Check my draft' },
     { value: 'ask', label: 'Ask a question' },
   ];
-  protected readonly sourceOptions: { value: 'proposal' | 'paste'; label: string }[] = [
-    { value: 'proposal', label: 'My uploaded proposal' },
-    { value: 'paste', label: 'Paste text' },
+  protected readonly examples = EXAMPLES;
+  protected readonly canDo = [
+    'Check your uploaded proposal against every rubric criterion and say what is missing or thin.',
+    'Explain what the brief or a rubric criterion asks for.',
+    'Tell you which part of your proposal to strengthen first, and what kind of evidence a marker looks for.',
+    'Explain how the assignment is marked and how PitchFund works.',
+  ];
+  protected readonly willNot = [
+    'Write, rewrite or polish any part of your proposal.',
+    'Give market figures, prices or competitor names: finding them is part of your work.',
+    'Predict your grade, or compare you with other teams.',
+    'Answer questions that are not about this assignment.',
   ];
 
   private readonly limitsQuery = injectCoachLimits(this.tid);
@@ -396,8 +445,7 @@ export class CoachPanel {
   protected readonly limits = computed(() => this.limitsQuery.data());
 
   protected readonly tab = signal('review');
-  protected readonly source = signal<'proposal' | 'paste'>('proposal');
-  protected readonly draft = signal('');
+  protected readonly infoOpen = signal(false);
   protected readonly question = signal('');
   protected readonly latest = signal<View | null>(null);
   protected readonly error = signal<string | null>(null);
@@ -417,14 +465,14 @@ export class CoachPanel {
     const l = this.limits();
     return !this.canUse() || !l?.available || l.remaining <= 0;
   });
-  protected readonly reviewDisabled = computed(
-    () => this.blocked() || this.ask.isPending() || (this.source() === 'proposal' ? !this.proposalReady() : this.draft().trim().length < 20),
-  );
+  protected readonly reviewDisabled = computed(() => this.blocked() || this.ask.isPending() || !this.proposalReady());
   protected readonly proposalLine = computed(() => {
     const p = this.proposal();
-    if (this.proposalReady()) return `The Coach will read ${p?.filename}.`;
-    if (p?.status === 'processing') return 'Your proposal is still being checked. Try again in a moment.';
-    return 'Upload a proposal first, or paste some text instead.';
+    if (this.proposalReady()) {
+      return `The Coach reads your uploaded proposal, ${p?.filename}, and tells you criterion by criterion what a marker would find missing.`;
+    }
+    if (p?.status === 'processing') return 'Your proposal is still being read. Try again in a moment.';
+    return 'Upload your proposal first (under Your submission). The Coach then checks it against every rubric criterion.';
   });
   protected readonly history = computed(() =>
     (this.sessions.data()?.sessions ?? [])
@@ -439,8 +487,7 @@ export class CoachPanel {
   protected readonly askLines = computed(() => this.lines(ASK_STEPS, this.askStep()));
 
   protected readonly review = injectMutation(() => ({
-    mutationFn: () =>
-      this.request(`/teams/${this.tid()}/coach/review`, this.source() === 'paste' ? { draft_text: this.draft() } : {}),
+    mutationFn: () => this.request(`/teams/${this.tid()}/coach/review`, undefined),
     onMutate: () => this.started(),
     onSuccess: (s: CoachSession) => {
       this.finished(s);
@@ -450,11 +497,13 @@ export class CoachPanel {
   }));
 
   protected readonly ask = injectMutation(() => ({
-    mutationFn: () => this.request(`/teams/${this.tid()}/coach/ask`, { question: this.question().trim() }),
+    mutationFn: (asked: string) => this.request(`/teams/${this.tid()}/coach/ask`, { question: asked }),
     onMutate: () => this.started(),
-    onSuccess: (s: CoachSession) => {
+    onSuccess: (s: CoachSession, asked: string) => {
       this.finished(s);
-      if (s.status === 'completed') this.question.set('');
+      // Empty the box only if it still holds the question just answered: a student who typed
+      // the next question while waiting must not lose it.
+      if (s.status === 'completed' && this.question().trim() === asked) this.question.set('');
     },
     onError: (e: Error) => this.failed(e),
   }));
